@@ -1,0 +1,121 @@
+import type { AuditEvent, BankMetadata } from "./rbac";
+
+export interface OverviewStats {
+  totalTrials: number;
+  activeSubscriptions: number;
+  openSupportTickets: number;
+  pendingDeletionRequests: number;
+  bankingTransactionsAccessible: boolean;
+}
+
+export interface SupportTicketItem {
+  ticketId: string;
+  uid: string;
+  category: string;
+  message: string;
+  appVersion: string;
+  status: string;
+  createdAtMs: number;
+}
+
+export type AdminApiResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; code: string; message: string };
+
+export type FetchFn = (input: string, init?: RequestInit) => Promise<{
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}>;
+
+export function createAdminApiClient(
+  baseUrl: string,
+  fetchImpl: FetchFn = (url, init) => fetch(url, init),
+) {
+  const normalizedBase = baseUrl.trim().replace(/\/+$/, "");
+
+  async function request<T>(
+    path: string,
+    idToken: string | null,
+    init?: { method?: string; body?: unknown },
+    requireAuth = true,
+  ): Promise<AdminApiResult<T>> {
+    if (!normalizedBase) {
+      return {
+        ok: false,
+        status: 0,
+        code: "API_UNCONFIGURED",
+        message: "Chưa cấu hình VITE_API_BASE_URL cho web quản trị.",
+      };
+    }
+    if (requireAuth && (!idToken || idToken.trim().length === 0)) {
+      return {
+        ok: false,
+        status: 401,
+        code: "UNAUTHENTICATED",
+        message: "Vui lòng đăng nhập quản trị trước khi truy cập dữ liệu.",
+      };
+    }
+
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (idToken && idToken.trim().length > 0) {
+      headers.Authorization = `Bearer ${idToken.trim()}`;
+    }
+    if (init?.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    try {
+      const res = await fetchImpl(`${normalizedBase}${path}`, {
+        method: init?.method ?? "GET",
+        headers,
+        body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+      });
+      const payload = (await res.json()) as Record<string, unknown>;
+      if (!res.ok) {
+        const code = typeof payload?.code === "string" ? payload.code : `HTTP_${res.status}`;
+        const defaultMsg =
+          res.status === 401
+            ? "Phiên đăng nhập không hợp lệ hoặc đã hết hạn."
+            : res.status === 403
+              ? "Tài khoản không có quyền truy cập chức năng quản trị này."
+              : "Không thể tải dữ liệu từ máy chủ quản trị.";
+        const message = typeof payload?.message === "string" ? payload.message : defaultMsg;
+        return { ok: false, status: res.status, code, message };
+      }
+      return { ok: true, data: payload as unknown as T };
+    } catch {
+      return {
+        ok: false,
+        status: 0,
+        code: "NETWORK_ERROR",
+        message: "Không thể kết nối máy chủ backend.",
+      };
+    }
+  }
+
+  return {
+    getPublicConfig: () => request<{ banks: BankMetadata[] }>("/v1/config", null, undefined, false),
+    getOverview: (idToken: string | null) => request<OverviewStats>("/v1/admin/overview", idToken),
+    getSupportTickets: (idToken: string | null) => request<{ items: SupportTicketItem[] }>("/v1/admin/support", idToken),
+    getAuditLogs: (idToken: string | null) => request<{ items: AuditEvent[] }>("/v1/admin/audit", idToken),
+    updateBankMetadata: (
+      idToken: string | null,
+      bankId: string,
+      patch: { status: BankMetadata["status"]; reason: string },
+    ) => {
+      if (!patch.reason || patch.reason.trim().length < 5) {
+        return Promise.resolve<AdminApiResult<BankMetadata>>({
+          ok: false,
+          status: 400,
+          code: "REASON_REQUIRED",
+          message: "Bắt buộc nhập lý do tối thiểu 5 ký tự để ghi nhật ký audit.",
+        });
+      }
+      return request<BankMetadata>(`/v1/admin/banks/${encodeURIComponent(bankId)}`, idToken, {
+        method: "PATCH",
+        body: { status: patch.status, reason: patch.reason.trim() },
+      });
+    },
+  };
+}
