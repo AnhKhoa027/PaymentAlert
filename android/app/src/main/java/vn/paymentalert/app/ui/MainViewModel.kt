@@ -1,0 +1,315 @@
+package vn.paymentalert.app.ui
+
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import vn.paymentalert.app.PaymentAlertApplication
+import vn.paymentalert.app.data.local.AppPreferences
+import vn.paymentalert.app.data.local.MerchantSessionEntity
+import vn.paymentalert.app.data.remote.ApiResult
+import vn.paymentalert.app.service.NotificationAccessHelper
+import vn.paymentalert.app.service.PaymentNotificationListenerService
+import vn.paymentalert.app.service.SubscriptionProductUi
+import vn.paymentalert.app.service.TtsStatus
+import vn.paymentalert.engine.analytics.DashboardStatistics
+import vn.paymentalert.engine.analytics.StatisticsCalculator
+import vn.paymentalert.engine.entitlement.EntitlementStateMachine
+import vn.paymentalert.engine.export.CsvExporter
+import vn.paymentalert.engine.matching.OrderAmountMatcher
+import vn.paymentalert.engine.model.BankDefinition
+import vn.paymentalert.engine.model.MerchantSessionStatus
+import vn.paymentalert.engine.model.OrderMatchResult
+import vn.paymentalert.engine.model.RecordedTransaction
+import vn.paymentalert.engine.speech.AnnouncementFormatter
+import vn.paymentalert.engine.speech.SpeechItem
+import java.util.UUID
+import java.security.MessageDigest
+
+data class MainUiState(
+    val prefs: AppPreferences = AppPreferences(),
+    val transactions: List<RecordedTransaction> = emptyList(),
+    val stats: DashboardStatistics = StatisticsCalculator.calculate(emptyList(), System.currentTimeMillis()),
+    val latestSession: MerchantSessionEntity? = null,
+    val banks: List<BankDefinition> = emptyList(),
+    val notificationAccessGranted: Boolean = false,
+    val listenerConnected: Boolean = false,
+    val ttsStatus: TtsStatus = TtsStatus(),
+    val billingProducts: List<SubscriptionProductUi> = emptyList(),
+    val billingMessage: String? = null,
+    val entitlementActive: Boolean = false,
+    val entitlementStatusLabel: String = "",
+    val mediaVolumePercent: Int = 0,
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as PaymentAlertApplication
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val signedIn = app.session.uid.map { it != null }
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _accessGranted = MutableStateFlow(NotificationAccessHelper.isNotificationAccessGranted(app))
+    private val _volumePercent = MutableStateFlow(app.ttsEngine.getMediaVolumePercent())
+
+    private val baseFlow = combine(
+        combine(app.preferencesRepository.preferencesFlow, app.session.uid) { prefs, uid ->
+            prefs.copy(entitlement = prefs.entitlementFor(uid))
+        },
+        app.repository.transactionsFlow,
+        app.repository.latestSessionFlow,
+        PaymentNotificationListenerService.isConnected,
+        app.ttsEngine.status,
+    ) { prefs, txs, session, connected, tts ->
+        val now = System.currentTimeMillis()
+        val effective = EntitlementStateMachine.effectiveState(prefs.entitlement, now)
+        MainUiState(
+            prefs = prefs,
+            transactions = txs,
+            stats = StatisticsCalculator.calculate(txs, now),
+            latestSession = session,
+            banks = app.bankRegistry.allBanks(),
+            listenerConnected = connected,
+            ttsStatus = tts,
+            entitlementActive = EntitlementStateMachine.canProcessNotifications(prefs.entitlement, now),
+            entitlementStatusLabel = EntitlementStateMachine.statusLabelVi(effective),
+        )
+    }
+
+    val uiState: StateFlow<MainUiState> = combine(
+        baseFlow,
+        _accessGranted,
+        _volumePercent,
+        app.billingManager.products,
+        app.billingManager.statusMessage,
+    ) { state, access, volume, products, billingMsg ->
+        state.copy(
+            notificationAccessGranted = access,
+            mediaVolumePercent = volume,
+            billingProducts = products,
+            billingMessage = billingMsg,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = MainUiState(banks = app.bankRegistry.allBanks()),
+    )
+
+    fun refreshDiagnostics() {
+        _accessGranted.value = NotificationAccessHelper.isNotificationAccessGranted(app)
+        _volumePercent.value = app.ttsEngine.getMediaVolumePercent()
+    }
+
+    fun clearMessage() {
+        _toastMessage.value = null
+    }
+
+    fun completeOnboarding(consentGranted: Boolean) {
+        viewModelScope.launch {
+            app.preferencesRepository.completeOnboardingWithConsent(consentGranted)
+            _toastMessage.value = if (consentGranted) {
+                "Đã lưu đồng ý quyền riêng tư. Hãy cấp quyền truy cập thông báo khi sẵn sàng."
+            } else {
+                "Bạn đã từ chối quyền nghe thông báo. Có thể bật lại trong Cài đặt."
+            }
+        }
+    }
+
+    fun setNotificationConsent(granted: Boolean) {
+        viewModelScope.launch {
+            app.preferencesRepository.setNotificationConsent(granted)
+        }
+    }
+
+    fun toggleBank(bankId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            app.preferencesRepository.toggleBank(bankId, enabled)
+        }
+    }
+
+    fun openNotificationAccessSettings() {
+        NotificationAccessHelper.openNotificationAccessSettings(app)
+    }
+
+    fun startMerchantSession() {
+        viewModelScope.launch {
+            val sessionId = app.repository.startMerchantSession()
+            app.preferencesRepository.setActiveSessionId(sessionId)
+            app.preferencesRepository.setAnnouncementsPaused(false)
+            _toastMessage.value = "Đã bắt đầu phiên bán hàng."
+        }
+    }
+
+    fun togglePauseAnnouncements(paused: Boolean) {
+        viewModelScope.launch {
+            app.preferencesRepository.setAnnouncementsPaused(paused)
+            uiState.value.latestSession?.let { sess ->
+                if (sess.status != MerchantSessionStatus.ENDED.name) {
+                    app.repository.updateMerchantSessionStatus(
+                        sess,
+                        if (paused) MerchantSessionStatus.PAUSED else MerchantSessionStatus.ACTIVE,
+                    )
+                }
+            }
+            _toastMessage.value = if (paused) "Đã tạm dừng đọc thông báo." else "Đã tiếp tục đọc thông báo."
+        }
+    }
+
+    fun endMerchantSession() {
+        viewModelScope.launch {
+            uiState.value.latestSession?.let { sess ->
+                app.repository.updateMerchantSessionStatus(sess, MerchantSessionStatus.ENDED)
+            }
+            app.preferencesRepository.setActiveSessionId(null)
+            _toastMessage.value = "Đã kết thúc phiên bán hàng."
+        }
+    }
+
+    /**
+     * Safe Test Mode (FR20):
+     * Speaks a clearly labeled synthetic announcement starting with "Thông báo thử nghiệm."
+     * NEVER inserts into Room transactions, statistics, or order matching.
+     */
+    fun triggerSafeTestAnnouncement(sampleAmountVnd: Long = 150_000L) {
+        val message = AnnouncementFormatter.formatSafeTest(sampleAmountVnd)
+        viewModelScope.launch {
+            val enqueued = app.speechQueue.enqueue(
+                SpeechItem(
+                    id = "test_${UUID.randomUUID()}",
+                    text = message,
+                    isTest = true,
+                ),
+            )
+            if (!enqueued) {
+                _toastMessage.value = "Hàng đợi đọc đang đầy, vui lòng thử lại sau."
+                return@launch
+            }
+            _toastMessage.value = "Đang đọc mẫu thử (không lưu vào lịch sử giao dịch)."
+            app.speechQueue.drain(app.ttsEngine)
+        }
+    }
+
+    fun updateSpeechSettings(rate: Float, pitch: Float, template: String) {
+        viewModelScope.launch {
+            app.preferencesRepository.updateSpeechSettings(rate, pitch, template)
+            app.ttsEngine.updateVoiceSettings(rate, pitch)
+            _toastMessage.value = "Đã lưu cài đặt giọng đọc."
+        }
+    }
+
+    fun setPrivacyMode(enabled: Boolean) {
+        viewModelScope.launch { app.preferencesRepository.setPrivacyMode(enabled) }
+    }
+
+    fun setDarkTheme(enabled: Boolean) {
+        viewModelScope.launch { app.preferencesRepository.setDarkTheme(enabled) }
+    }
+
+    fun updateQrConfig(label: String, accountHint: String) {
+        viewModelScope.launch {
+            app.preferencesRepository.updateQrConfig(label, accountHint)
+            _toastMessage.value = "Đã lưu thông tin QR cục bộ."
+        }
+    }
+
+    fun deleteTransaction(id: String) {
+        viewModelScope.launch {
+            app.repository.deleteTransaction(id)
+            _toastMessage.value = "Đã xóa bản ghi."
+        }
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch {
+            app.repository.clearAllHistory()
+            _toastMessage.value = "Đã xóa toàn bộ lịch sử giao dịch trên thiết bị."
+        }
+    }
+
+    fun shareCsvExport() {
+        val csv = CsvExporter.export(uiState.value.transactions)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_SUBJECT, "PaymentAlert_LichSuGiaoDich.csv")
+            putExtra(Intent.EXTRA_TEXT, csv)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        app.startActivity(Intent.createChooser(intent, "Xuất CSV lịch sử giao dịch").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun matchOrderAmount(expectedAmountVnd: Long, windowMinutes: Long = 30L): OrderMatchResult {
+        val since = System.currentTimeMillis() - windowMinutes * 60_000L
+        return OrderAmountMatcher.match(expectedAmountVnd, uiState.value.transactions, since)
+    }
+
+    fun refreshBillingProducts() {
+        app.billingManager.connectAndQueryProducts()
+    }
+
+    fun purchaseSubscription(activity: Activity, productId: String) {
+        val uid = app.session.currentUid ?: return
+        val accountId = MessageDigest.getInstance("SHA-256")
+            .digest(uid.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        app.billingManager.launchSubscriptionPurchase(activity, productId, accountId)
+    }
+
+    fun restorePurchases() {
+        app.billingManager.restorePurchases()
+    }
+
+    fun signIn(activity: Activity) {
+        viewModelScope.launch {
+            try {
+                app.session.signIn(activity)
+                syncEntitlementFromServer()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _toastMessage.value = "Không thể đăng nhập Google. Kiểm tra cấu hình và thử lại."
+            }
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            try {
+                app.session.signOut()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _toastMessage.value = "Không thể xóa phiên chọn tài khoản Google trên thiết bị."
+            }
+        }
+    }
+
+    fun activateTrialOnServer() {
+        viewModelScope.launch {
+            when (val res = app.requestAccountEntitlement(app.entitlementApiClient::activateTrial)) {
+                is ApiResult.Success -> {
+                    _toastMessage.value = "Đã kích hoạt dùng thử 7 ngày từ máy chủ."
+                }
+                is ApiResult.Error -> _toastMessage.value = res.messageVi
+            }
+        }
+    }
+
+    fun syncEntitlementFromServer() {
+        viewModelScope.launch {
+            when (val res = app.requestAccountEntitlement(app.entitlementApiClient::fetchEntitlement)) {
+                is ApiResult.Success -> {
+                    _toastMessage.value = "Đã đồng bộ trạng thái thuê bao."
+                }
+                is ApiResult.Error -> _toastMessage.value = res.messageVi
+            }
+        }
+    }
+}

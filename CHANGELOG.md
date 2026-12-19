@@ -1,0 +1,10 @@
+# CHANGELOG.md
+
+## [0.1.0] - 2026-12-19 (Local Development Baseline)
+### Added
+- Khung monorepo PaymentAlert: `android/` (`:engine`, `:app`), `backend/`, `admin-web/`, `landing-web/`, `docs/`, `.github/workflows/ci.yml`.
+- Tài liệu quản trị, kiến trúc, database, API, bảo mật, threat model và ma trận kiểm thử thiết bị thật.
+- Engine xử lý thông báo ngân hàng pure JVM (fail-closed) kèm bộ unit test.
+- Ứng dụng Android Compose Material 3 Việt hóa (Room, DataStore, NotificationListenerService, TTS, Chế độ thử an toàn).
+- Backend Firebase Cloud Functions `/v1` (TypeScript) kèm Firestore Security Rules, RBAC, audit log và unit tests.
+- Web quản trị (`admin-web`) và website công khai (`landing-web`) kèm unit tests.

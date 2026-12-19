@@ -1,0 +1,28 @@
+# API_SPECIFICATION.md — Hợp đồng API Backend `/v1`
+
+Tất cả phản hồi lỗi dùng định dạng thống nhất:
+```json
+{
+  "code": "STRING_ERROR_CODE",
+  "message": "Thông điệp an toàn bằng tiếng Việt",
+  "requestId": "req_...",
+  "retryable": false
+}
+```
+Không trả về stack trace hay thông tin nhạy cảm.
+
+## Endpoint người dùng
+- `GET /v1/entitlement` (Firebase ID token) → trả trạng thái entitlement hiện tại, `validUntil`, `offlineCacheMaxAgeSec`, `serverTimeMs`.
+- `POST /v1/trial/activate` (Firebase ID token) → kích hoạt dùng thử 7 ngày một lần duy nhất trên mỗi tài khoản (idempotent, dùng thời gian server).
+- `POST /v1/purchases/verify` (Firebase ID token, body: `{ purchaseToken, productId, packageName }`) → xác minh purchase token phía server qua Google Play Developer API, kiểm tra idempotency, đánh dấu acknowledge khi hợp lệ và cập nhật `entitlements/{uid}`.
+- `POST /v1/rtdn` (Pub/Sub push đã xác thực) → xử lý sự kiện Google Play Real-time Developer Notifications, chống trùng và chống sự kiện cũ ghi đè sự kiện mới.
+- `GET /v1/config` (công khai) → trả metadata ngân hàng, phiên bản tối thiểu, feature flags, không chứa bí mật.
+- `POST /v1/support` (Firebase ID token, body: `{ category, message, appVersion, diagnosticConsent }`) → từ chối thông tin nhạy cảm/OTP/thông báo ngân hàng thô.
+- `POST /v1/account/deletion-requests` (Firebase ID token yêu cầu `auth_time` gần đây) → tạo yêu cầu xóa tài khoản idempotent.
+
+## Endpoint quản trị (kiểm tra vai trò RBAC phía server + ghi `adminAudit`)
+- `GET /v1/admin/overview` (`super_admin`, `product_admin`, `readonly_analyst`)
+- `GET /v1/admin/support` (`super_admin`, `support_admin`)
+- `PATCH /v1/admin/banks/{bankId}` (`super_admin`, `product_admin`)
+- `GET /v1/admin/audit` (`super_admin`, `readonly_analyst`)
+- Không có endpoint nào truy xuất lịch sử giao dịch ngân hàng hoặc thông báo thô của người bán.

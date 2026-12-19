@@ -1,0 +1,161 @@
+package vn.paymentalert.app.data.local
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import vn.paymentalert.engine.model.EntitlementSnapshot
+import vn.paymentalert.engine.model.EntitlementState
+import vn.paymentalert.engine.speech.AnnouncementFormatter
+
+private val Context.appPreferencesDataStore by preferencesDataStore(name = "paymentalert_prefs")
+
+data class AppPreferences(
+    val onboardingCompleted: Boolean = false,
+    val notificationConsentGranted: Boolean = false,
+    val enabledBankIds: Set<String> = emptySet(),
+    val speechRate: Float = 1.0f,
+    val speechPitch: Float = 1.0f,
+    val announcementTemplate: String = AnnouncementFormatter.DEFAULT_TEMPLATE,
+    val privacyModeEnabled: Boolean = false,
+    val darkThemeEnabled: Boolean = false,
+    val announcementsPaused: Boolean = false,
+    val activeSessionId: String? = null,
+    val entitlement: EntitlementSnapshot = EntitlementSnapshot(
+        state = EntitlementState.TRIAL_ELIGIBLE,
+        validUntilUtcMs = null,
+        lastSyncedAtUtcMs = null,
+    ),
+    val entitlementOwnerUid: String? = null,
+    val qrLabel: String = "",
+    val qrAccountHint: String = "",
+) {
+    fun entitlementFor(uid: String?): EntitlementSnapshot =
+        if (uid != null && uid == entitlementOwnerUid) entitlement
+        else EntitlementSnapshot(EntitlementState.ENTITLEMENT_UNKNOWN, null, null)
+}
+
+class PreferencesRepository(private val context: Context) {
+    private object Keys {
+        val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val NOTIFICATION_CONSENT = booleanPreferencesKey("notification_consent_granted")
+        val ENABLED_BANKS = stringSetPreferencesKey("enabled_bank_ids")
+        val SPEECH_RATE = floatPreferencesKey("speech_rate")
+        val SPEECH_PITCH = floatPreferencesKey("speech_pitch")
+        val ANNOUNCEMENT_TEMPLATE = stringPreferencesKey("announcement_template")
+        val PRIVACY_MODE = booleanPreferencesKey("privacy_mode_enabled")
+        val DARK_THEME = booleanPreferencesKey("dark_theme_enabled")
+        val ANNOUNCEMENTS_PAUSED = booleanPreferencesKey("announcements_paused")
+        val ACTIVE_SESSION_ID = stringPreferencesKey("active_session_id")
+        val ENTITLEMENT_OWNER = stringPreferencesKey("entitlement_owner_uid")
+        val ENTITLEMENT_STATE = stringPreferencesKey("entitlement_state")
+        val ENTITLEMENT_VALID_UNTIL = longPreferencesKey("entitlement_valid_until")
+        val ENTITLEMENT_LAST_SYNCED = longPreferencesKey("entitlement_last_synced")
+        val ENTITLEMENT_MAX_TTL = longPreferencesKey("entitlement_max_ttl")
+        val QR_LABEL = stringPreferencesKey("qr_label")
+        val QR_ACCOUNT_HINT = stringPreferencesKey("qr_account_hint")
+    }
+
+    val preferencesFlow: Flow<AppPreferences> = context.appPreferencesDataStore.data.map { prefs ->
+        val stateName = prefs[Keys.ENTITLEMENT_STATE] ?: EntitlementState.TRIAL_ELIGIBLE.name
+        val parsedState = runCatching { EntitlementState.valueOf(stateName) }
+            .getOrDefault(EntitlementState.ENTITLEMENT_UNKNOWN)
+        AppPreferences(
+            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            notificationConsentGranted = prefs[Keys.NOTIFICATION_CONSENT] ?: false,
+            enabledBankIds = prefs[Keys.ENABLED_BANKS] ?: emptySet(),
+            speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.0f).coerceIn(0.6f, 1.8f),
+            speechPitch = (prefs[Keys.SPEECH_PITCH] ?: 1.0f).coerceIn(0.7f, 1.5f),
+            announcementTemplate = prefs[Keys.ANNOUNCEMENT_TEMPLATE] ?: AnnouncementFormatter.DEFAULT_TEMPLATE,
+            privacyModeEnabled = prefs[Keys.PRIVACY_MODE] ?: false,
+            darkThemeEnabled = prefs[Keys.DARK_THEME] ?: false,
+            announcementsPaused = prefs[Keys.ANNOUNCEMENTS_PAUSED] ?: false,
+            activeSessionId = prefs[Keys.ACTIVE_SESSION_ID],
+            entitlement = EntitlementSnapshot(
+                state = parsedState,
+                validUntilUtcMs = prefs[Keys.ENTITLEMENT_VALID_UNTIL],
+                lastSyncedAtUtcMs = prefs[Keys.ENTITLEMENT_LAST_SYNCED],
+                maxOfflineCacheTtlMs = prefs[Keys.ENTITLEMENT_MAX_TTL]
+                    ?: EntitlementSnapshot.DEFAULT_MAX_OFFLINE_CACHE_TTL_MS,
+            ),
+            entitlementOwnerUid = prefs[Keys.ENTITLEMENT_OWNER],
+            qrLabel = prefs[Keys.QR_LABEL].orEmpty(),
+            qrAccountHint = prefs[Keys.QR_ACCOUNT_HINT].orEmpty(),
+        )
+    }
+
+    suspend fun completeOnboardingWithConsent(consentGranted: Boolean) {
+        context.appPreferencesDataStore.edit {
+            it[Keys.ONBOARDING_COMPLETED] = true
+            it[Keys.NOTIFICATION_CONSENT] = consentGranted
+        }
+    }
+
+    suspend fun setNotificationConsent(granted: Boolean) {
+        context.appPreferencesDataStore.edit { it[Keys.NOTIFICATION_CONSENT] = granted }
+    }
+
+    suspend fun toggleBank(bankId: String, enabled: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            val current = prefs[Keys.ENABLED_BANKS]?.toMutableSet() ?: mutableSetOf()
+            if (enabled) current.add(bankId) else current.remove(bankId)
+            prefs[Keys.ENABLED_BANKS] = current
+        }
+    }
+
+    suspend fun updateSpeechSettings(rate: Float, pitch: Float, template: String) {
+        context.appPreferencesDataStore.edit {
+            it[Keys.SPEECH_RATE] = rate.coerceIn(0.6f, 1.8f)
+            it[Keys.SPEECH_PITCH] = pitch.coerceIn(0.7f, 1.5f)
+            it[Keys.ANNOUNCEMENT_TEMPLATE] = template.ifBlank { AnnouncementFormatter.DEFAULT_TEMPLATE }
+        }
+    }
+
+    suspend fun setPrivacyMode(enabled: Boolean) {
+        context.appPreferencesDataStore.edit { it[Keys.PRIVACY_MODE] = enabled }
+    }
+
+    suspend fun setDarkTheme(enabled: Boolean) {
+        context.appPreferencesDataStore.edit { it[Keys.DARK_THEME] = enabled }
+    }
+
+    suspend fun setAnnouncementsPaused(paused: Boolean) {
+        context.appPreferencesDataStore.edit { it[Keys.ANNOUNCEMENTS_PAUSED] = paused }
+    }
+
+    suspend fun setActiveSessionId(sessionId: String?) {
+        context.appPreferencesDataStore.edit {
+            if (sessionId == null) it.remove(Keys.ACTIVE_SESSION_ID)
+            else it[Keys.ACTIVE_SESSION_ID] = sessionId
+        }
+    }
+
+    suspend fun updateEntitlementCache(uid: String, snapshot: EntitlementSnapshot) {
+        context.appPreferencesDataStore.edit {
+            it[Keys.ENTITLEMENT_OWNER] = uid
+            it[Keys.ENTITLEMENT_STATE] = snapshot.state.name
+            if (snapshot.validUntilUtcMs != null) it[Keys.ENTITLEMENT_VALID_UNTIL] = snapshot.validUntilUtcMs!!
+            else it.remove(Keys.ENTITLEMENT_VALID_UNTIL)
+            if (snapshot.lastSyncedAtUtcMs != null) it[Keys.ENTITLEMENT_LAST_SYNCED] = snapshot.lastSyncedAtUtcMs!!
+            else it.remove(Keys.ENTITLEMENT_LAST_SYNCED)
+            it[Keys.ENTITLEMENT_MAX_TTL] = snapshot.maxOfflineCacheTtlMs
+        }
+    }
+
+    suspend fun updateQrConfig(label: String, accountHint: String) {
+        context.appPreferencesDataStore.edit {
+            it[Keys.QR_LABEL] = label.trim().take(80)
+            it[Keys.QR_ACCOUNT_HINT] = accountHint.trim().take(40)
+        }
+    }
+
+    suspend fun clearAll() {
+        context.appPreferencesDataStore.edit { it.clear() }
+    }
+}

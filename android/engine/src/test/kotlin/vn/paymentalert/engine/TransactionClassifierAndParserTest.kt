@@ -1,0 +1,72 @@
+package vn.paymentalert.engine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import vn.paymentalert.engine.model.NotificationPayload
+import vn.paymentalert.engine.model.ParseResult
+import vn.paymentalert.engine.model.ParserStatus
+import vn.paymentalert.engine.model.TransactionClassification
+import vn.paymentalert.engine.parser.BankRegistry
+import vn.paymentalert.engine.parser.ExperimentalVietnameseBankParser
+import vn.paymentalert.engine.validation.TransactionClassifier
+
+class TransactionClassifierAndParserTest {
+    private val bank = BankRegistry.defaultBanks().first()
+    private val parser = ExperimentalVietnameseBankParser(bank)
+
+    @Test
+    fun defaultBanksAreAllExperimentalWithNoFabricatedIdentity() {
+        val banks = BankRegistry.defaultBanks()
+        assertEquals(5, banks.size)
+        banks.forEach { b ->
+            assertEquals(ParserStatus.EXPERIMENTAL, b.status)
+            assertTrue(b.verifiedPackageNames.isEmpty())
+            assertTrue(b.verifiedSigningCertSha256.isEmpty())
+        }
+    }
+
+    @Test
+    fun rejectsOtpPromotionalOutgoingReversalAndBalanceOnly() {
+        assertEquals(TransactionClassification.OTP, TransactionClassifier.classify("Ma OTP xac thuc giao dich cua ban la 123456"))
+        assertEquals(TransactionClassification.PROMOTIONAL, TransactionClassifier.classify("Ưu đãi hoàn tiền đến 500,000 VND khi mở thẻ"))
+        assertEquals(TransactionClassification.OUTGOING_TRANSACTION, TransactionClassifier.classify("TK 1234 -50,000 VND thanh toan hoa don"))
+        assertEquals(TransactionClassification.REVERSAL_OR_CORRECTION, TransactionClassifier.classify("Hoàn giao dịch +50,000 VND"))
+        assertEquals(TransactionClassification.BALANCE_UPDATE, TransactionClassifier.classify("So du hien tai: 1,500,000 VND"))
+        assertEquals(TransactionClassification.UNKNOWN, TransactionClassifier.classify("Thong bao he thong bao tri"))
+    }
+
+    @Test
+    fun parsesClearIncomingSyntheticNotificationAndMasksAccount() {
+        val payload = NotificationPayload(
+            packageName = "com.example.synthetic.bank",
+            signingCertSha256 = "AABBCC",
+            notificationKey = "notif-1",
+            title = "Bien dong so du",
+            text = "TK 0123456789 +150,000 VND. So du: 2,500,000 VND. Ma GD: FT2412345678",
+            postTimeMs = 1_700_000_000_000L,
+        )
+        val result = parser.parse(payload)
+        assertTrue(result is ParseResult.Incoming)
+        val tx = (result as ParseResult.Incoming).transaction
+        assertEquals(150_000L, tx.amountVnd)
+        assertEquals("FT2412345678", tx.transactionReference)
+        assertEquals("****6789", tx.maskedAccountIdentifier)
+    }
+
+    @Test
+    fun rejectsAmbiguousMultipleAmountsAndDecimalFractions() {
+        assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +100,000 VND hoac +200,000 VND"))
+        assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +100.50 VND"))
+        assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +150000,50"))
+        assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +1,234.567 VND"))
+        assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +12,34,567 VND"))
+    }
+
+    @Test
+    fun preservesValidAmountWhenSentenceHasTrailingPeriodOrTime() {
+        assertEquals(150_000L, TransactionClassifier.extractIncomingAmountVnd("Nhan duoc +150,000. Ma GD: FT1234", allowUnitlessVnd = true))
+        assertEquals(150_000L, TransactionClassifier.extractIncomingAmountVnd("Nhan +150.000 VND luc 14.30"))
+    }
+}

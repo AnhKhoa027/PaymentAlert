@@ -1,0 +1,90 @@
+name: PaymentAlert CI
+
+on:
+  push:
+    branches: [main, "aio/**"]
+  pull_request:
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Android tests, lint, and build debug APK
+        run: bash ./gradlew :engine:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+
+  android-daemon-jdk:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Run Android tests with a provisioned JDK 21 daemon
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/paymentalert-daemon-jdk
+        run: .\gradlew.bat test "-Porg.gradle.java.installations.auto-detect=false"
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+
+  admin-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+
+  landing-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: landing-web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+
+  secret-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for forbidden committed credential files
+        run: |
+          if find . -maxdepth 4 \( -name "*.jks" -o -name "*.keystore" -o -name "google-services.json" -o -name "service-account*.json" -o -name ".env" \) | grep -q .; then
+            echo "Forbidden secret file detected!"
+            exit 1
+          fi
