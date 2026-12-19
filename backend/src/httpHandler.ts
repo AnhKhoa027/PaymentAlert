@@ -1,0 +1,135 @@
+import { randomUUID } from "node:crypto";
+import { createApiRouter, type RouterDependencies } from "./handlers.js";
+import type { ApiResponse, AuthContext } from "./types.js";
+import { errorResponse } from "./validation.js";
+
+export interface HttpIncomingRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string | string[] | undefined>;
+  rawBody?: string | Buffer;
+  body?: unknown;
+}
+
+export interface HttpOutgoingResponse {
+  status(code: number): HttpOutgoingResponse;
+  setHeader(name: string, value: string): void;
+  json(payload: unknown): void;
+}
+
+export interface AuthTokenVerifier {
+  verifyBearerToken(idToken: string): Promise<AuthContext | null>;
+}
+
+export interface RtdnPushVerifier {
+  verifyPushRequest(headers: Record<string, string | undefined>): Promise<boolean>;
+}
+
+export interface HttpHandlerDependencies extends RouterDependencies {
+  authVerifier: AuthTokenVerifier;
+  rtdnVerifier: RtdnPushVerifier;
+  maxBodyBytes?: number;
+}
+
+const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
+
+function flattenHeaders(headers: Record<string, string | string[] | undefined>): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    out[k.toLowerCase()] = Array.isArray(v) ? v[0] : v;
+  }
+  return out;
+}
+
+function sendJson(res: HttpOutgoingResponse, apiRes: ApiResponse) {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "no-store");
+  res.status(apiRes.status).json(apiRes.body);
+}
+
+/**
+ * Production HTTP adapter ready to mount on Firebase Cloud Functions v2 `onRequest`.
+ * - Enforces JSON payload size limits.
+ * - Verifies Firebase ID Token for authenticated endpoints.
+ * - Verifies Pub/Sub push authentication for `POST /v1/rtdn` (fails closed).
+ * - Never exposes stack traces or sensitive values.
+ */
+export function createHttpHandler(deps: HttpHandlerDependencies) {
+  const router = createApiRouter(deps);
+  const maxBodyBytes = deps.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+
+  return async function httpHandler(req: HttpIncomingRequest, res: HttpOutgoingResponse): Promise<void> {
+    const requestId = `req_${randomUUID()}`;
+    const headers = flattenHeaders(req.headers);
+    const path = (req.url || "/").split("?")[0] ?? "/";
+    const method = (req.method || "GET").toUpperCase();
+
+    try {
+      // Parse and bound body size safely
+      let parsedBody: unknown = req.body;
+      if (parsedBody === undefined && req.rawBody !== undefined) {
+        const rawBytes = Buffer.isBuffer(req.rawBody) ? req.rawBody : Buffer.from(req.rawBody, "utf8");
+        if (rawBytes.byteLength > maxBodyBytes) {
+          sendJson(res, errorResponse(413, "PAYLOAD_TOO_LARGE", "Dữ liệu gửi lên vượt giới hạn cho phép.", requestId));
+          return;
+        }
+        if (rawBytes.byteLength > 0) {
+          try {
+            parsedBody = JSON.parse(rawBytes.toString("utf8"));
+          } catch {
+            sendJson(res, errorResponse(400, "INVALID_JSON", "Định dạng JSON không hợp lệ.", requestId));
+            return;
+          }
+        }
+      } else if (parsedBody !== undefined) {
+        const approxSize = Buffer.byteLength(JSON.stringify(parsedBody), "utf8");
+        if (approxSize > maxBodyBytes) {
+          sendJson(res, errorResponse(413, "PAYLOAD_TOO_LARGE", "Dữ liệu gửi lên vượt giới hạn cho phép.", requestId));
+          return;
+        }
+      }
+
+      // RTDN push endpoint uses its own Pub/Sub push authentication verifier (fail-closed).
+      if (method === "POST" && path === "/v1/rtdn") {
+        const rtdnOk = await deps.rtdnVerifier.verifyPushRequest(headers);
+        if (!rtdnOk) {
+          sendJson(res, errorResponse(401, "INVALID_RTDN_AUTH", "Xác thực sự kiện RTDN thất bại.", requestId));
+          return;
+        }
+      }
+
+      // Parse Firebase Bearer ID token when present; fail closed on invalid token.
+      let auth: AuthContext | null = null;
+      const authHeader = headers["authorization"];
+      if (authHeader) {
+        if (!authHeader.startsWith("Bearer ")) {
+          sendJson(res, errorResponse(401, "INVALID_AUTH_HEADER", "Tiêu đề xác thực không hợp lệ.", requestId));
+          return;
+        }
+        const token = authHeader.slice("Bearer ".length).trim();
+        if (!token) {
+          sendJson(res, errorResponse(401, "INVALID_AUTH_HEADER", "Thiếu mã xác thực.", requestId));
+          return;
+        }
+        auth = await deps.authVerifier.verifyBearerToken(token);
+        if (!auth) {
+          sendJson(res, errorResponse(401, "INVALID_TOKEN", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn.", requestId));
+          return;
+        }
+      }
+
+      const apiRes = await router({
+        method,
+        path,
+        headers,
+        body: parsedBody,
+        auth,
+        requestId,
+      });
+      sendJson(res, apiRes);
+    } catch {
+      // Never leak stack traces or internal exception messages to clients.
+      sendJson(res, errorResponse(500, "INTERNAL_ERROR", "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.", requestId, true));
+    }
+  };
+}

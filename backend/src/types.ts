@@ -1,0 +1,174 @@
+export type EntitlementState =
+  | "TRIAL_ELIGIBLE"
+  | "TRIAL_ACTIVE"
+  | "TRIAL_EXPIRED"
+  | "SUBSCRIPTION_PENDING"
+  | "SUBSCRIPTION_ACTIVE"
+  | "SUBSCRIPTION_GRACE_PERIOD"
+  | "SUBSCRIPTION_ON_HOLD"
+  | "SUBSCRIPTION_CANCELED"
+  | "SUBSCRIPTION_EXPIRED"
+  | "SUBSCRIPTION_REVOKED"
+  | "ENTITLEMENT_UNKNOWN";
+
+export type AdminRole =
+  | "super_admin"
+  | "support_admin"
+  | "product_admin"
+  | "readonly_analyst";
+
+export type ParserStatus =
+  | "EXPERIMENTAL"
+  | "VERIFIED"
+  | "TEMPORARILY_UNSUPPORTED"
+  | "DISABLED";
+
+export interface AuthContext {
+  uid: string;
+  email?: string;
+  role?: AdminRole;
+  authTimeSeconds: number;
+}
+
+export interface ApiRequest {
+  method: string;
+  path: string;
+  headers: Record<string, string | undefined>;
+  body?: unknown;
+  auth?: AuthContext | null;
+  requestId: string;
+}
+
+export interface ApiResponse<T = unknown> {
+  status: number;
+  body: T | ApiErrorBody;
+}
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+  requestId: string;
+  retryable: boolean;
+}
+
+export interface TrialRecord {
+  uid: string;
+  activatedAtMs: number;
+  expiresAtMs: number;
+  source: "user_explicit_activation";
+}
+
+export interface EntitlementRecord {
+  uid: string;
+  state: EntitlementState;
+  validUntilMs: number | null;
+  autoRenewing: boolean;
+  productId: string | null;
+  source: "trial" | "google_play" | "none";
+  offlineCacheMaxAgeSec: number;
+  updatedAtMs: number;
+  lastEventTimeMs: number;
+}
+
+export interface PurchaseRecord {
+  purchaseTokenHash: string;
+  uid: string;
+  productId: string;
+  packageName: string;
+  state: EntitlementState;
+  validUntilMs: number | null;
+  acknowledged: boolean;
+  lastEventTimeMs: number;
+  updatedAtMs: number;
+}
+
+export interface BankMetadata {
+  bankId: string;
+  displayName: string;
+  shortName: string;
+  parserVersion: string;
+  status: ParserStatus;
+  updatedAtMs: number;
+}
+
+export interface PublicConfig {
+  minSupportedVersionCode: number;
+  latestVersionCode: number;
+  trialDurationDays: number;
+  offlineCacheMaxAgeSec: number;
+  banks: BankMetadata[];
+  featureFlags: Record<string, boolean>;
+  updatedAtMs: number;
+}
+
+export interface SupportTicket {
+  ticketId: string;
+  uid: string;
+  category: string;
+  message: string;
+  appVersion: string;
+  diagnosticConsent: boolean;
+  status: "OPEN" | "IN_REVIEW" | "CLOSED";
+  createdAtMs: number;
+}
+
+export interface DeletionRequest {
+  uid: string;
+  requestedAtMs: number;
+  reauthenticatedAtSec: number;
+  status: "PENDING" | "PROCESSING" | "COMPLETED";
+}
+
+export interface AdminAuditEvent {
+  eventId: string;
+  actorUid: string;
+  actorRole: AdminRole;
+  action: string;
+  targetType: string;
+  targetId: string;
+  reason: string;
+  createdAtMs: number;
+}
+
+export interface VerifiedPurchaseResult {
+  valid: boolean;
+  state: EntitlementState;
+  validUntilMs: number | null;
+  autoRenewing: boolean;
+  productId: string;
+  packageName: string;
+  acknowledged: boolean;
+  eventTimeMs: number;
+}
+
+export interface PurchaseVerifier {
+  verifySubscription(params: {
+    purchaseToken: string;
+    productId: string;
+    packageName: string;
+    expectedAccountId?: string;
+  }): Promise<VerifiedPurchaseResult>;
+}
+
+export interface BackendStore {
+  getTrial(uid: string): Promise<TrialRecord | null>;
+  saveTrialIfAbsent(record: TrialRecord): Promise<TrialRecord>;
+  getEntitlement(uid: string): Promise<EntitlementRecord | null>;
+  saveEntitlement(record: EntitlementRecord): Promise<void>;
+  getPurchase(tokenHash: string): Promise<PurchaseRecord | null>;
+  savePurchase(record: PurchaseRecord): Promise<void>;
+  getPublicConfig(): Promise<PublicConfig>;
+  updateBankMetadata(bankId: string, patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, nowMs: number): Promise<BankMetadata | null>;
+  createSupportTicket(ticket: SupportTicket): Promise<void>;
+  listSupportTickets(): Promise<SupportTicket[]>;
+  getDeletionRequest(uid: string): Promise<DeletionRequest | null>;
+  saveDeletionRequestIfAbsent(req: DeletionRequest): Promise<DeletionRequest>;
+  appendAuditEvent(event: AdminAuditEvent): Promise<void>;
+  listAuditEvents(): Promise<AdminAuditEvent[]>;
+  getOverviewStats(): Promise<{
+    totalTrials: number;
+    activeSubscriptions: number;
+    openSupportTickets: number;
+    pendingDeletionRequests: number;
+  }>;
+}

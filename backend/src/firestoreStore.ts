@@ -1,0 +1,202 @@
+import type {
+  AdminAuditEvent,
+  BackendStore,
+  BankMetadata,
+  DeletionRequest,
+  EntitlementRecord,
+  PublicConfig,
+  PurchaseRecord,
+  SupportTicket,
+  TrialRecord,
+} from "./types.js";
+
+/**
+ * Minimal Firestore structural interface compatible with `firebase-admin/firestore`
+ * and test doubles, keeping unit tests fast and credential-free.
+ */
+export interface FirestoreDocSnapshotLike {
+  exists: boolean;
+  data(): Record<string, unknown> | undefined;
+}
+
+export interface FirestoreDocRefLike {
+  get(): Promise<FirestoreDocSnapshotLike>;
+  set(data: Record<string, unknown>, options?: { merge?: boolean }): Promise<unknown>;
+}
+
+export interface FirestoreQuerySnapshotLike {
+  docs: FirestoreDocSnapshotLike[];
+}
+
+export interface FirestoreCollectionRefLike {
+  doc(id: string): FirestoreDocRefLike;
+  get(): Promise<FirestoreQuerySnapshotLike>;
+}
+
+export interface FirestoreTransactionLike {
+  get(ref: FirestoreDocRefLike): Promise<FirestoreDocSnapshotLike>;
+  set(ref: FirestoreDocRefLike, data: Record<string, unknown>, options?: { merge?: boolean }): void;
+}
+
+export interface FirestoreLike {
+  collection(path: string): FirestoreCollectionRefLike;
+  runTransaction<T>(fn: (tx: FirestoreTransactionLike) => Promise<T>): Promise<T>;
+}
+
+const DEFAULT_BANKS: BankMetadata[] = [
+  { bankId: "mbbank", displayName: "MB Bank", shortName: "MB", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: 0 },
+  { bankId: "vietcombank", displayName: "Vietcombank", shortName: "VCB", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: 0 },
+  { bankId: "techcombank", displayName: "Techcombank", shortName: "TCB", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: 0 },
+  { bankId: "bidv", displayName: "BIDV", shortName: "BIDV", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: 0 },
+  { bankId: "vietinbank", displayName: "VietinBank", shortName: "CTG", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: 0 },
+];
+
+/**
+ * Production Firestore adapter for PaymentAlert backend.
+ * Stores ONLY account/trial/entitlement/purchase-hash/config/support/deletion/audit docs.
+ * Never reads or writes merchant bank transactions or raw notification contents.
+ */
+export class FirestoreBackendStore implements BackendStore {
+  constructor(private readonly db: FirestoreLike) {}
+
+  async getTrial(uid: string): Promise<TrialRecord | null> {
+    const snap = await this.db.collection("trials").doc(uid).get();
+    return snap.exists ? (snap.data() as unknown as TrialRecord) : null;
+  }
+
+  async saveTrialIfAbsent(record: TrialRecord): Promise<TrialRecord> {
+    const ref = this.db.collection("trials").doc(record.uid);
+    return this.db.runTransaction(async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists) {
+        return existing.data() as unknown as TrialRecord;
+      }
+      tx.set(ref, record as unknown as Record<string, unknown>);
+      return record;
+    });
+  }
+
+  async getEntitlement(uid: string): Promise<EntitlementRecord | null> {
+    const snap = await this.db.collection("entitlements").doc(uid).get();
+    return snap.exists ? (snap.data() as unknown as EntitlementRecord) : null;
+  }
+
+  async saveEntitlement(record: EntitlementRecord): Promise<void> {
+    await this.db.collection("entitlements").doc(record.uid).set(record as unknown as Record<string, unknown>);
+  }
+
+  async getPurchase(tokenHash: string): Promise<PurchaseRecord | null> {
+    const snap = await this.db.collection("purchases").doc(tokenHash).get();
+    return snap.exists ? (snap.data() as unknown as PurchaseRecord) : null;
+  }
+
+  async savePurchase(record: PurchaseRecord): Promise<void> {
+    await this.db.collection("purchases").doc(record.purchaseTokenHash).set(record as unknown as Record<string, unknown>);
+  }
+
+  async getPublicConfig(): Promise<PublicConfig> {
+    const snap = await this.db.collection("config").doc("public").get();
+    if (!snap.exists) {
+      return {
+        minSupportedVersionCode: 1,
+        latestVersionCode: 1,
+        trialDurationDays: 7,
+        offlineCacheMaxAgeSec: 24 * 60 * 60,
+        banks: DEFAULT_BANKS.map((b) => ({ ...b })),
+        featureFlags: { safeTestMode: true, orderAmountMatching: true },
+        updatedAtMs: 0,
+      };
+    }
+    return snap.data() as unknown as PublicConfig;
+  }
+
+  async updateBankMetadata(
+    bankId: string,
+    patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>,
+    nowMs: number,
+  ): Promise<BankMetadata | null> {
+    const ref = this.db.collection("config").doc("public");
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const current: PublicConfig = snap.exists
+        ? (snap.data() as unknown as PublicConfig)
+        : {
+            minSupportedVersionCode: 1,
+            latestVersionCode: 1,
+            trialDurationDays: 7,
+            offlineCacheMaxAgeSec: 24 * 60 * 60,
+            banks: DEFAULT_BANKS.map((b) => ({ ...b })),
+            featureFlags: { safeTestMode: true, orderAmountMatching: true },
+            updatedAtMs: nowMs,
+          };
+      const idx = current.banks.findIndex((b) => b.bankId === bankId);
+      if (idx === -1) return null;
+      const updated: BankMetadata = { ...current.banks[idx]!, ...patch, updatedAtMs: nowMs };
+      const banks = current.banks.slice();
+      banks[idx] = updated;
+      tx.set(ref, { ...current, banks, updatedAtMs: nowMs } as unknown as Record<string, unknown>);
+      return updated;
+    });
+  }
+
+  async createSupportTicket(ticket: SupportTicket): Promise<void> {
+    await this.db.collection("support").doc(ticket.ticketId).set(ticket as unknown as Record<string, unknown>);
+  }
+
+  async listSupportTickets(): Promise<SupportTicket[]> {
+    const snap = await this.db.collection("support").get();
+    return snap.docs
+      .map((d) => d.data() as unknown as SupportTicket)
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }
+
+  async getDeletionRequest(uid: string): Promise<DeletionRequest | null> {
+    const snap = await this.db.collection("deletionRequests").doc(uid).get();
+    return snap.exists ? (snap.data() as unknown as DeletionRequest) : null;
+  }
+
+  async saveDeletionRequestIfAbsent(req: DeletionRequest): Promise<DeletionRequest> {
+    const ref = this.db.collection("deletionRequests").doc(req.uid);
+    return this.db.runTransaction(async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists) {
+        return existing.data() as unknown as DeletionRequest;
+      }
+      tx.set(ref, req as unknown as Record<string, unknown>);
+      return req;
+    });
+  }
+
+  async appendAuditEvent(event: AdminAuditEvent): Promise<void> {
+    await this.db.collection("adminAudit").doc(event.eventId).set(event as unknown as Record<string, unknown>);
+  }
+
+  async listAuditEvents(): Promise<AdminAuditEvent[]> {
+    const snap = await this.db.collection("adminAudit").get();
+    return snap.docs
+      .map((d) => d.data() as unknown as AdminAuditEvent)
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }
+
+  async getOverviewStats() {
+    const [trials, ents, support, deletions] = await Promise.all([
+      this.db.collection("trials").get(),
+      this.db.collection("entitlements").get(),
+      this.db.collection("support").get(),
+      this.db.collection("deletionRequests").get(),
+    ]);
+    let activeSubscriptions = 0;
+    for (const doc of ents.docs) {
+      const state = doc.data()?.state;
+      if (state === "SUBSCRIPTION_ACTIVE" || state === "SUBSCRIPTION_GRACE_PERIOD") {
+        activeSubscriptions++;
+      }
+    }
+    return {
+      totalTrials: trials.docs.length,
+      activeSubscriptions,
+      openSupportTickets: support.docs.filter((d) => d.data()?.status === "OPEN").length,
+      pendingDeletionRequests: deletions.docs.filter((d) => d.data()?.status === "PENDING").length,
+    };
+  }
+}

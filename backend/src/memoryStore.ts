@@ -1,0 +1,101 @@
+import type {
+  AdminAuditEvent,
+  BackendStore,
+  BankMetadata,
+  DeletionRequest,
+  EntitlementRecord,
+  PublicConfig,
+  PurchaseRecord,
+  PurchaseVerifier,
+  SupportTicket,
+  TrialRecord,
+} from "./types.js";
+
+/**
+ * Fail-closed verifier used when Google Play Developer API credentials are not yet configured.
+ */
+export class UnconfiguredPlayPurchaseVerifier implements PurchaseVerifier {
+  async verifySubscription(): Promise<never> {
+    throw new Error("Google Play Developer API credentials are not configured (see BLOCKERS.md B03).");
+  }
+}
+
+/**
+ * In-memory store strictly for unit tests and local dry-run verification.
+ */
+export class InMemoryBackendStore implements BackendStore {
+  private trials = new Map<string, TrialRecord>();
+  private entitlements = new Map<string, EntitlementRecord>();
+  private purchases = new Map<string, PurchaseRecord>();
+  private tickets: SupportTicket[] = [];
+  private deletions = new Map<string, DeletionRequest>();
+  private audits: AdminAuditEvent[] = [];
+  private config: PublicConfig;
+
+  constructor(nowMs = Date.now()) {
+    this.config = {
+      minSupportedVersionCode: 1,
+      latestVersionCode: 1,
+      trialDurationDays: 7,
+      offlineCacheMaxAgeSec: 24 * 60 * 60,
+      updatedAtMs: nowMs,
+      featureFlags: {
+        safeTestMode: true,
+        orderAmountMatching: true,
+      },
+      banks: [
+        { bankId: "mbbank", displayName: "MB Bank", shortName: "MB", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: nowMs },
+        { bankId: "vietcombank", displayName: "Vietcombank", shortName: "VCB", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: nowMs },
+        { bankId: "techcombank", displayName: "Techcombank", shortName: "TCB", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: nowMs },
+        { bankId: "bidv", displayName: "BIDV", shortName: "BIDV", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: nowMs },
+        { bankId: "vietinbank", displayName: "VietinBank", shortName: "CTG", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: nowMs },
+      ],
+    };
+  }
+
+  async getTrial(uid: string) { return this.trials.get(uid) ?? null; }
+  async saveTrialIfAbsent(record: TrialRecord) {
+    const existing = this.trials.get(record.uid);
+    if (existing) return existing;
+    this.trials.set(record.uid, record);
+    return record;
+  }
+  async getEntitlement(uid: string) { return this.entitlements.get(uid) ?? null; }
+  async saveEntitlement(record: EntitlementRecord) { this.entitlements.set(record.uid, record); }
+  async getPurchase(hash: string) { return this.purchases.get(hash) ?? null; }
+  async savePurchase(record: PurchaseRecord) { this.purchases.set(record.purchaseTokenHash, record); }
+  async getPublicConfig() { return { ...this.config, banks: this.config.banks.map((b) => ({ ...b })) }; }
+  async updateBankMetadata(bankId: string, patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, nowMs: number) {
+    const idx = this.config.banks.findIndex((b) => b.bankId === bankId);
+    if (idx === -1) return null;
+    const updated: BankMetadata = { ...this.config.banks[idx]!, ...patch, updatedAtMs: nowMs };
+    this.config.banks[idx] = updated;
+    this.config.updatedAtMs = nowMs;
+    return updated;
+  }
+  async createSupportTicket(ticket: SupportTicket) { this.tickets.unshift(ticket); }
+  async listSupportTickets() { return [...this.tickets]; }
+  async getDeletionRequest(uid: string) { return this.deletions.get(uid) ?? null; }
+  async saveDeletionRequestIfAbsent(req: DeletionRequest) {
+    const existing = this.deletions.get(req.uid);
+    if (existing) return existing;
+    this.deletions.set(req.uid, req);
+    return req;
+  }
+  async appendAuditEvent(event: AdminAuditEvent) { this.audits.unshift(event); }
+  async listAuditEvents() { return [...this.audits]; }
+  async getOverviewStats() {
+    let activeSubscriptions = 0;
+    for (const ent of this.entitlements.values()) {
+      if (ent.state === "SUBSCRIPTION_ACTIVE" || ent.state === "SUBSCRIPTION_GRACE_PERIOD") {
+        activeSubscriptions++;
+      }
+    }
+    return {
+      totalTrials: this.trials.size,
+      activeSubscriptions,
+      openSupportTickets: this.tickets.filter((t) => t.status === "OPEN").length,
+      pendingDeletionRequests: Array.from(this.deletions.values()).filter((d) => d.status === "PENDING").length,
+    };
+  }
+}
