@@ -3,6 +3,31 @@ import { createAdminApiClient } from "../src/api";
 import { canAccessTab } from "../src/rbac";
 
 describe("admin RBAC & authenticated API client", () => {
+  it("never sends bearer tokens to an unsafe API base", async () => {
+    for (const base of [
+      "http://admin.example.com",
+      "http://127.0.0.1:5001",
+      "https://user@api.example.com",
+      "https://api.example.com?path=other",
+      "https://api.example.com#fragment",
+    ]) {
+      const mockFetch = vi.fn();
+      const result = await createAdminApiClient(base, mockFetch).getOverview("synthetic-token");
+      expect(result).toMatchObject({ ok: false, code: "INVALID_API_URL" });
+      expect(mockFetch).not.toHaveBeenCalled();
+    }
+  });
+
+  it("allows loopback HTTP only when explicitly configured for development", async () => {
+    const mockFetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }));
+    const client = createAdminApiClient("http://127.0.0.1:5001/demo/api", mockFetch, true);
+    expect((await client.getOverview("synthetic-token")).ok).toBe(true);
+    expect(mockFetch).toHaveBeenCalledWith(
+      "http://127.0.0.1:5001/demo/api/v1/admin/overview",
+      expect.objectContaining({ redirect: "error" }),
+    );
+  });
+
   it("restricts tabs accurately by role", () => {
     expect(canAccessTab("super_admin", "overview")).toBe(true);
     expect(canAccessTab("super_admin", "audit")).toBe(true);

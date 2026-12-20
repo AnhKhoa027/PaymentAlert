@@ -22,18 +22,26 @@ export function isNonEmptyString(val: unknown, minLen = 1, maxLen = 4096): val i
   return typeof val === "string" && val.trim().length >= minLen && val.trim().length <= maxLen;
 }
 
-const SENSITIVE_SUPPORT_PATTERNS: RegExp[] = [
-  /\b(otp|smart\s*otp|mã\s*xác\s*thực|ma\s*xac\s*thuc)\b/i,
-  /\b(mật\s*khẩu|mat\s*khau|password|pin\s*ngân\s*hàng)\b/i,
-  /(\+\s*\d{1,3}(?:[.,]\d{3})+\s*(vnd|vnđ|đồng|dong|đ))/i,
+const SENSITIVE_BANKING_PATTERNS: RegExp[] = [
+  /\b(?:otp|smart\s*otp|ma\s*xac\s*thuc|verification code)\b/,
+  /\b(?:mat\s*khau|password|pin\s*ngan\s*hang)\b/,
+  /[+-]\s*\d+(?:[., ]\d+)*\s*(?:vnd|dong|d|₫)(?![\p{L}\p{N}])/u,
+  /\b(?:nhan duoc|chuyen den|ghi co|ghi no|so du|balance|credit|debit)\b[^\d]{0,40}\d+(?:[., ]\d+)*\s*(?:vnd|dong|d|₫|usd|eur)(?![\p{L}\p{N}])/u,
+  /\b(?:so tai khoan|stk|account (?:number|no))\b[\s.:#-]*(?:\d[ .-]?){6,}/,
 ];
 
 /**
  * Rejects support messages that appear to contain OTPs, banking passwords, or raw
- * incoming transaction alerts so sensitive banking content never enters Firestore.
+ * transaction alerts and bank account numbers before persisting a support message.
  */
 export function containsSensitiveBankingData(text: string): boolean {
-  return SENSITIVE_SUPPORT_PATTERNS.some((pattern) => pattern.test(text));
+  const normalized = text.normalize("NFKD").toLowerCase()
+    .replace(/\p{M}+/gu, "").replace(/đ/g, "d").replace(/\s+/g, " ");
+  return SENSITIVE_BANKING_PATTERNS.some(pattern => pattern.test(normalized));
+}
+
+export function isVersionLabel(value: unknown): value is string {
+  return typeof value === "string" && /^\d[\w.+-]{0,39}$/.test(value.trim());
 }
 
 export const SUPPORTED_CATEGORIES = new Set([

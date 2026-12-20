@@ -1,6 +1,7 @@
 package vn.paymentalert.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +24,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -279,7 +280,7 @@ fun HomeScreen(
                     onClick = { viewModel.triggerSafeTestAnnouncement(150_000L) },
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Default.VolumeUp, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
                     Text(" Đọc thử")
                 }
                 OutlinedButton(
@@ -411,9 +412,12 @@ fun TransactionsScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             FilterChip(selected = selectedBank == null, onClick = { selectedBank = null }, label = { Text("Tất cả") })
-            state.banks.take(3).forEach { bank ->
+            state.banks.forEach { bank ->
                 FilterChip(
                     selected = selectedBank == bank.bankId,
                     onClick = { selectedBank = if (selectedBank == bank.bankId) null else bank.bankId },
@@ -607,11 +611,18 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? android.app.Activity
     val signedIn by viewModel.signedIn.collectAsState(initial = false)
+    val deletionInProgress by viewModel.deletionInProgress.collectAsState()
+    var confirmDeletion by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Dùng thử & Thuê bao", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         if (signedIn) {
-            OutlinedButton(onClick = viewModel::signOut) { Text("Đăng xuất") }
+            OutlinedButton(onClick = viewModel::signOut, enabled = !deletionInProgress) { Text("Đăng xuất") }
+            if (activity != null) {
+                OutlinedButton(onClick = { confirmDeletion = true }, enabled = !deletionInProgress) {
+                    Text(if (deletionInProgress) "Đang gửi yêu cầu…" else "Yêu cầu xóa tài khoản")
+                }
+            }
         } else if (activity != null) {
             Button(onClick = { viewModel.signIn(activity) }) { Text("Đăng nhập với Google") }
         }
@@ -661,6 +672,22 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
             }
         }
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Quay lại") }
+    }
+    if (confirmDeletion && signedIn && activity != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDeletion = false },
+            title = { Text("Gửi yêu cầu xóa tài khoản?") },
+            text = { Text("Xác thực lại bằng Google để gửi yêu cầu. Bạn có thể xóa lịch sử trên thiết bị trong mục Giao dịch.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeletion = false
+                    viewModel.requestAccountDeletion(activity)
+                }) { Text("Xác thực và gửi") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeletion = false }) { Text("Hủy") }
+            },
+        )
     }
 }
 

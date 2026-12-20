@@ -1,5 +1,9 @@
 package vn.paymentalert.app.data.remote
 
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.Strictness
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import vn.paymentalert.engine.model.EntitlementSnapshot
@@ -7,11 +11,14 @@ import vn.paymentalert.engine.model.EntitlementState
 import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URL
 
 sealed interface ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>
     data class Error(val code: String, val messageVi: String, val httpStatus: Int? = null) : ApiResult<Nothing>
 }
+
+enum class AccountDeletionStatus { PENDING, PROCESSING, COMPLETED }
 
 /**
  * Lightweight HTTPS client for PaymentAlert backend `/v1` entitlement & subscription APIs.
@@ -22,6 +29,7 @@ sealed interface ApiResult<out T> {
 class EntitlementApiClient(
     private val baseUrlProvider: () -> String,
     private val allowLocalHttpForDebug: Boolean = false,
+    private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     suspend fun fetchEntitlement(idToken: String): ApiResult<EntitlementSnapshot> =
         requestEntitlement(method = "GET", path = "/v1/entitlement", idToken = idToken, jsonBody = null)
@@ -29,19 +37,24 @@ class EntitlementApiClient(
     suspend fun activateTrial(idToken: String): ApiResult<EntitlementSnapshot> =
         requestEntitlement(method = "POST", path = "/v1/trial/activate", idToken = idToken, jsonBody = "{}")
 
+    suspend fun requestAccountDeletion(idToken: String): ApiResult<AccountDeletionStatus> =
+        request("POST", "/v1/account/deletion-requests", idToken, "{}") { status, body ->
+            if (status != 202) return@request null
+            val name = parseObject(body)?.stringField("status") ?: return@request null
+            AccountDeletionStatus.entries.firstOrNull { it.name == name }
+        }
+
     suspend fun verifyPurchase(
         idToken: String,
         purchaseToken: String,
         productId: String,
         packageName: String,
     ): ApiResult<EntitlementSnapshot> {
-        val safeBody = buildString {
-            append('{')
-            append("\"purchaseToken\":\"").append(escapeJson(purchaseToken)).append("\",")
-            append("\"productId\":\"").append(escapeJson(productId)).append("\",")
-            append("\"packageName\":\"").append(escapeJson(packageName)).append("\"")
-            append('}')
-        }
+        val safeBody = JsonObject().apply {
+            addProperty("purchaseToken", purchaseToken)
+            addProperty("productId", productId)
+            addProperty("packageName", packageName)
+        }.toString()
         return requestEntitlement(method = "POST", path = "/v1/purchases/verify", idToken = idToken, jsonBody = safeBody)
     }
 
@@ -50,7 +63,16 @@ class EntitlementApiClient(
         path: String,
         idToken: String,
         jsonBody: String?,
-    ): ApiResult<EntitlementSnapshot> = withContext(Dispatchers.IO) {
+    ): ApiResult<EntitlementSnapshot> =
+        request(method, path, idToken, jsonBody) { _, body -> parseEntitlementJson(body) }
+
+    private suspend fun <T> request(
+        method: String,
+        path: String,
+        idToken: String,
+        jsonBody: String?,
+        parseResponse: (Int, String) -> T?,
+    ): ApiResult<T> = withContext(Dispatchers.IO) {
         val rawBase = baseUrlProvider().trim().trimEnd('/')
         if (rawBase.isBlank()) {
             return@withContext ApiResult.Error(
@@ -66,7 +88,7 @@ class EntitlementApiClient(
         }
 
         val fullUrl = "$rawBase$path"
-        if (!isAllowedEndpoint(fullUrl, allowLocalHttpForDebug)) {
+        if (!isAllowedEndpoint(rawBase, allowLocalHttpForDebug)) {
             return@withContext ApiResult.Error(
                 code = "INSECURE_ENDPOINT",
                 messageVi = "Chỉ cho phép kết nối HTTPS đến máy chủ xác minh.",
@@ -75,8 +97,10 @@ class EntitlementApiClient(
 
         var conn: HttpURLConnection? = null
         try {
-            conn = (URI(fullUrl).toURL().openConnection() as HttpURLConnection).apply {
+            conn = openConnection(URI(fullUrl).toURL())
+            conn.apply {
                 requestMethod = method
+                instanceFollowRedirects = false
                 connectTimeout = 10_000
                 readTimeout = 10_000
                 setRequestProperty("Authorization", "Bearer $idToken")
@@ -91,18 +115,19 @@ class EntitlementApiClient(
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
             if (code !in 200..299) {
-                val errCode = extractStringField(body, "code") ?: "HTTP_$code"
-                val errMsg = extractStringField(body, "message")
+                val error = parseObject(body)
+                val errCode = error?.stringField("code") ?: "HTTP_$code"
+                val errMsg = error?.stringField("message")
                     ?: "Không thể xác minh quyền thuê bao (mã $code)."
                 return@withContext ApiResult.Error(errCode, errMsg, code)
             }
-            val snapshot = parseEntitlementJson(body)
+            val data = parseResponse(code, body)
                 ?: return@withContext ApiResult.Error(
                     code = "INVALID_RESPONSE",
                     messageVi = "Phản hồi từ máy chủ xác minh không hợp lệ.",
                     httpStatus = code,
                 )
-            ApiResult.Success(snapshot)
+            ApiResult.Success(data)
         } catch (_: Exception) {
             ApiResult.Error(
                 code = "NETWORK_ERROR",
@@ -114,11 +139,15 @@ class EntitlementApiClient(
     }
 
     companion object {
+        private val jsonDecoder = GsonBuilder().setStrictness(Strictness.STRICT).create()
+        private const val MAX_CACHE_SECONDS = 7L * 24L * 3600L
+
         fun isAllowedEndpoint(url: String, allowLocalHttpForDebug: Boolean): Boolean {
             return try {
                 val uri = URI(url)
                 val scheme = uri.scheme?.lowercase() ?: return false
                 val host = uri.host?.lowercase() ?: return false
+                if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return false
                 when {
                     scheme == "https" -> true
                     allowLocalHttpForDebug && scheme == "http" && host in setOf("10.0.2.2", "127.0.0.1", "localhost") -> true
@@ -130,52 +159,39 @@ class EntitlementApiClient(
         }
 
         fun parseEntitlementJson(json: String): EntitlementSnapshot? {
-            // Supports both flat GET /v1/entitlement and wrapped { entitlement: { ... }, serverTimeMs }
-            val stateName = extractStringField(json, "state") ?: return null
+            val response = parseObject(json) ?: return null
+            val entitlement = if (response.has("entitlement")) {
+                response.get("entitlement").takeIf { it.isJsonObject }?.asJsonObject ?: return null
+            } else response
+            val stateName = entitlement.stringField("state") ?: return null
             val state = runCatching { EntitlementState.valueOf(stateName) }.getOrNull() ?: return null
-            val validUntil = extractLongField(json, "validUntilMs")
-            val serverTime = extractLongField(json, "serverTimeMs") ?: return null
-            val maxAgeSec = extractLongField(json, "offlineCacheMaxAgeSec")
-                ?: (EntitlementSnapshot.DEFAULT_MAX_OFFLINE_CACHE_TTL_MS / 1000L)
-            val autoRenewing = extractBooleanField(json, "autoRenewing") ?: false
-            val productId = extractStringField(json, "productId")
+            val serverTime = response.longField("serverTimeMs")?.takeIf { it > 0 } ?: return null
+            val validUntil = entitlement.get("validUntilMs")?.takeUnless { it.isJsonNull }?.let {
+                entitlement.longField("validUntilMs")?.takeIf { value -> value > 0 } ?: return null
+            }
+            val maxAgeSec = entitlement.longField("offlineCacheMaxAgeSec")?.takeIf { it >= 0 } ?: return null
+            val autoRenewing = entitlement.get("autoRenewing")
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: false
             return EntitlementSnapshot(
                 state = state,
                 validUntilUtcMs = validUntil,
                 lastSyncedAtUtcMs = serverTime,
-                maxOfflineCacheTtlMs = (maxAgeSec.coerceIn(60L, 7L * 24L * 3600L)) * 1000L,
+                maxOfflineCacheTtlMs = maxAgeSec.coerceAtMost(MAX_CACHE_SECONDS) * 1000L,
                 autoRenewing = autoRenewing,
-                productId = productId,
+                productId = entitlement.stringField("productId"),
             )
         }
 
-        private fun escapeJson(value: String): String = buildString(value.length) {
-            for (ch in value) {
-                when (ch) {
-                    '\\' -> append("\\\\")
-                    '"' -> append("\\\"")
-                    '\n' -> append("\\n")
-                    '\r' -> append("\\r")
-                    '\t' -> append("\\t")
-                    else -> append(ch)
-                }
-            }
+        private fun parseObject(json: String): JsonObject? = try {
+            jsonDecoder.fromJson(json, JsonObject::class.java)
+        } catch (_: JsonParseException) {
+            null
         }
 
-        private fun extractStringField(json: String, field: String): String? {
-            val regex = Regex(""""$field"\s*:\s*"((?:\\.|[^"\\])*)"""")
-            val match = regex.find(json) ?: return null
-            return match.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\")
-        }
+        private fun JsonObject.stringField(field: String): String? =
+            get(field)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
-        private fun extractLongField(json: String, field: String): Long? {
-            val regex = Regex(""""$field"\s*:\s*(-?\d+)""")
-            return regex.find(json)?.groupValues?.get(1)?.toLongOrNull()
-        }
-
-        private fun extractBooleanField(json: String, field: String): Boolean? {
-            val regex = Regex(""""$field"\s*:\s*(true|false)""")
-            return regex.find(json)?.groupValues?.get(1)?.toBooleanStrictOrNull()
-        }
+        private fun JsonObject.longField(field: String): Long? =
+            get(field)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull()
     }
 }

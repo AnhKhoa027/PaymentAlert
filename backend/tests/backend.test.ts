@@ -82,6 +82,16 @@ test("POST /v1/trial/activate is idempotent and prevents reset after expiration"
   assert.equal((entRes.body as { state: string }).state, "TRIAL_EXPIRED");
 });
 
+test("simultaneous trial activation creates a single trial and entitlement", async () => {
+  const { router, store, getNow } = setupRouter();
+  const auth = { uid: "merchant-concurrent", authTimeSeconds: Math.floor(getNow() / 1000) };
+  const results = await Promise.all(["t1", "t2"].map(requestId =>
+    router({ method: "POST", path: "/v1/trial/activate", headers: {}, auth, requestId }),
+  ));
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 201]);
+  assert.equal((await store.getEntitlement(auth.uid))?.validUntilMs, getNow() + TRIAL_DURATION_MS);
+});
+
 test("POST /v1/purchases/verify rejects invalid inputs and cross-account token reuse", async () => {
   const { router, getNow } = setupRouter();
   const authA = { uid: "user-a", authTimeSeconds: Math.floor(getNow() / 1000) };
@@ -163,8 +173,61 @@ test("POST /v1/rtdn ignores out-of-order events", async () => {
   assert.equal((freshEvent.body as { updated: boolean }).updated, true);
 });
 
+test("a delayed RTDN cannot overwrite a newer event already committed for the same purchase", async () => {
+  const now = 1_700_000_000_000;
+  const store = new InMemoryBackendStore(now);
+  const token = "synthetic-purchase-token";
+  const productId = "paymentalert_monthly";
+  const packageName = "vn.paymentalert.app";
+  let releaseOldEvent!: () => void;
+  const oldEventCanFinish = new Promise<void>(resolve => { releaseOldEvent = resolve; });
+  let notifyOldEventStarted!: () => void;
+  const oldEventStarted = new Promise<void>(resolve => { notifyOldEventStarted = resolve; });
+  let calls = 0;
+  const router = createApiRouter({
+    store,
+    expectedPackageName: packageName,
+    allowedProductIds: new Set([productId]),
+    nowProvider: () => now,
+    purchaseVerifier: {
+      async verifySubscription() {
+        const call = ++calls;
+        if (call === 2) {
+          notifyOldEventStarted();
+          await oldEventCanFinish;
+        }
+        return {
+          valid: true, state: call === 3 ? "SUBSCRIPTION_EXPIRED" : "SUBSCRIPTION_ACTIVE",
+          validUntilMs: now + TRIAL_DURATION_MS, autoRenewing: call !== 3, acknowledged: true,
+          productId, packageName, eventTimeMs: now,
+        };
+      },
+    },
+  });
+  const auth = { uid: "concurrent-subscriber", authTimeSeconds: now / 1000 };
+  const request = { method: "POST", headers: {}, requestId: "synthetic" };
+  await router({
+    ...request, path: "/v1/purchases/verify", auth,
+    body: { purchaseToken: token, packageName, productId },
+  });
+  const rtdn = (eventTimeMs: number) => router({
+    ...request, path: "/v1/rtdn", body: { purchaseToken: token, packageName, eventTimeMs },
+  });
+  const older = rtdn(now + 1);
+  await oldEventStarted;
+  try {
+    assert.equal((await rtdn(now + 2)).status, 200);
+  } finally {
+    releaseOldEvent();
+  }
+  await older;
+  assert.equal((await store.getEntitlement(auth.uid))?.state, "SUBSCRIPTION_EXPIRED");
+  assert.deepEqual((await rtdn(now + 2)).body, { ignored: true, reason: "out_of_order_event" });
+  assert.equal(calls, 3);
+});
+
 test("POST /v1/support blocks OTP and raw incoming bank alerts", async () => {
-  const { router, getNow } = setupRouter();
+  const { router, getNow, store } = setupRouter();
   const auth = { uid: "user-sup", authTimeSeconds: Math.floor(getNow() / 1000) };
 
   const otpRes = await router({
@@ -188,6 +251,38 @@ test("POST /v1/support blocks OTP and raw incoming bank alerts", async () => {
   });
   assert.equal(rawAlertRes.status, 400);
 
+  const ungroupedAlert = await router({
+    method: "POST", path: "/v1/support", headers: {}, auth, requestId: "s-ungrouped",
+    body: { category: "bank_format_feedback", message: "TK +150000 VND, giao dịch thử nghiệm" },
+  });
+  assert.equal((ungroupedAlert.body as { code: string }).code, "SENSITIVE_DATA_REJECTED");
+
+  for (const message of [
+    "Bạn vừa nhận được 150.000 đồng.",
+    "Thông báo số dư: 1.800.000 VND.",
+    "Ghi nợ: 150 USD.",
+    "Số tài khoản: 1234567890.",
+  ]) {
+    const alert = await router({
+      method: "POST", path: "/v1/support", headers: {}, auth, requestId: "s-sensitive",
+      body: { category: "bank_format_feedback", message },
+    });
+    assert.equal((alert.body as { code: string }).code, "SENSITIVE_DATA_REJECTED");
+  }
+
+  const invalidConsent = await router({
+    method: "POST", path: "/v1/support", headers: {}, auth, requestId: "s-consent",
+    body: { category: "speech", message: "Giọng đọc thử hơi nhỏ.", diagnosticConsent: "false" },
+  });
+  assert.equal((invalidConsent.body as { code: string }).code, "INVALID_DIAGNOSTIC_CONSENT");
+
+  const invalidVersion = await router({
+    method: "POST", path: "/v1/support", headers: {}, auth, requestId: "s-version",
+    body: { category: "speech", message: "Giọng đọc thử hơi nhỏ.", appVersion: "TK +150000 VND" },
+  });
+  assert.equal(invalidVersion.status, 400);
+  assert.equal((await store.listSupportTickets()).length, 0);
+
   const safeRes = await router({
     method: "POST",
     path: "/v1/support",
@@ -207,8 +302,18 @@ test("POST /v1/account/deletion-requests enforces recent re-authentication", asy
   assert.equal((denied.body as { code: string }).code, "REAUTH_REQUIRED");
 
   const freshAuth = { uid: "user-del", authTimeSeconds: Math.floor(getNow() / 1000) };
+  for (const authTimeSeconds of [NaN, freshAuth.authTimeSeconds + 1, freshAuth.authTimeSeconds - 0.5]) {
+    const invalid = await router({
+      method: "POST", path: "/v1/account/deletion-requests", headers: {},
+      auth: { ...freshAuth, authTimeSeconds }, requestId: "d-invalid",
+    });
+    assert.equal(invalid.status, 401);
+  }
   const accepted = await router({ method: "POST", path: "/v1/account/deletion-requests", headers: {}, auth: freshAuth, requestId: "d2" });
   assert.equal(accepted.status, 202);
+  assert.equal((accepted.body as { status: string }).status, "PENDING");
+  const repeated = await router({ method: "POST", path: "/v1/account/deletion-requests", headers: {}, auth: freshAuth, requestId: "d3" });
+  assert.deepEqual(repeated.body, accepted.body);
 });
 
 test("Admin endpoints enforce RBAC and write append-only audit logs", async () => {
@@ -229,6 +334,16 @@ test("Admin endpoints enforce RBAC and write append-only audit logs", async () =
     requestId: "a2",
   });
   assert.equal(missingReason.status, 400);
+
+  const sensitiveReason = await router({
+    method: "PATCH",
+    path: "/v1/admin/banks/mbbank",
+    headers: {},
+    auth: adminAuth,
+    body: { status: "TEMPORARILY_UNSUPPORTED", reason: "TK +150 000 ₫" },
+    requestId: "a-sensitive",
+  });
+  assert.equal(sensitiveReason.status, 400);
 
   const updated = await router({
     method: "PATCH",

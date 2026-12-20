@@ -1,5 +1,37 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #7
+
+| ID | Ưu tiên | Việc và tiêu chí nghiệm thu | Trạng thái |
+|---|---|---|---|
+| R01 | P0 | Ghi cấu hình và audit trong cùng giao dịch. Test lỗi audit giữ nguyên cấu hình. | Đạt test hồi quy đỏ → xanh |
+| R02 | P0 | Ghi purchase và entitlement cùng giao dịch, chống ghi đè RTDN đến muộn hoặc lặp. | Đạt test hồi quy đỏ → xanh |
+| R03 | P0 | Chặn đọc trực tiếp support và adminAudit. Chạy Firestore Rules với owner, user khác và các role admin. | Đạt 2 test Rules trên Firestore Emulator |
+| R04 | P0 | Sửa số tiền có khoảng trắng và thông báo chứa nhiều số tiền bằng test Android tổng hợp. | Đạt, test engine 32/32 |
+| R05 | P0 | Rà dữ liệu nhạy cảm trong support/audit, gắn quyền xử lý với UID, xác minh thu hồi quyền ngay trước TTS. | Đã bổ sung test cho bộ lọc support/audit và kiểm kiểu đồng ý. Còn kiểm tra luồng trên thiết bị. |
+| R06 | P1 | Gradle 8.13/JDK 21/SDK 36: clean build, lint, engine/app tests và APK mới. | APK debug và test đạt. Build đầy đủ và lint bị chặn ở B10. |
+| R07 | P1 | Backend cài sạch, build đầy đủ, test đầy đủ và nạp entry point. | Đạt, 16/16 test |
+| R08 | P1 | Cài sạch và chạy build/test Admin Web, Landing Web theo lockfile. | Build và Vitest đạt với bộ phụ thuộc có sẵn. Cài sạch còn B07. |
+| R09 | P2 | Nối luồng gửi hỗ trợ Android với `POST /v1/support`. Kiểm tra lỗi và xác nhận khi API tạo ticket, chặn dữ liệu giao dịch thô. | Còn làm |
+| R10 | P3 | Chạy trial và Pub/Sub qua Auth/Functions Emulator Suite. Xác minh Google Sign-In và Play Billing bằng tài khoản test. | B02, B03, B08 |
+| R11 | P4 | Kiểm tra giao diện Android xanh–trắng trên emulator/thiết bị, gồm điều hướng, loading, rỗng, lỗi, offline và trợ năng. | Đã xem màn render trên API 36. Còn nghiệm thu trợ năng, thiết bị thật và tích hợp có đăng nhập. |
+| R12 | P5 | Chạy review độc lập và review bảo mật, xác nhận danh tính ngân hàng, ký và kiểm tra điều kiện phát hành. | Chưa nghiệm thu |
+| R13 | P0 | Đọc phản hồi quyền thuê bao đúng cấu trúc, giới hạn TTL theo server và từ chối URL cấu hình sai. | Đạt, test app debug 7/7 |
+| R14 | P3 | Preflight Admin Web cho origin cấu hình rồi kiểm tra Bearer và RBAC trên request dữ liệu. | Test hồi quy đỏ → xanh |
+| R15 | P0 | Kiểm tra kiểu và khoảng giá trị `auth_time` trước khi nhận yêu cầu xóa tài khoản. Request lặp trả cùng trạng thái. | Test hồi quy đỏ → xanh |
+| R16 | P2 | Hoàn thành xử lý yêu cầu xóa tài khoản và vòng đời ticket hỗ trợ. Kiểm tra quyền, trạng thái và thao tác lặp. | API tạo yêu cầu đã kiểm thử. Còn triển khai xử lý xóa thật và cập nhật ticket. |
+| R17 | P0 | Chặn số tài khoản và nội dung ngân hàng thiếu dấu cộng/trừ ở biên support/audit. Bản ghi phải rỗng sau khi từ chối. | Test hồi quy đỏ → xanh |
+| R18 | P4 | Trở lại đúng màn hình nguồn từ chẩn đoán, ngân hàng và thuê bao. Hiển thị đủ bộ lọc ngân hàng trên màn hình giao dịch. | Đã tái hiện và chạy lại trên emulator. Có đủ 5 bộ lọc. |
+| R19 | P0 | Admin Web chỉ gửi Bearer đến HTTPS hoặc loopback dev được bật rõ ràng. Chặn redirect. | 6 ca Node kiểm tra API client đã đạt. Vitest đầy đủ chờ B07. |
+| R20 | P2 | Thêm thao tác yêu cầu xóa tài khoản Android, xác thực lại cùng UID, hiện trạng thái do server trả. | APK và unit test API client đạt. Nghiệm thu xác thực lại và gửi yêu cầu qua Firebase chờ B02/B08. |
+| R21 | P3 | Thay ô dán ID token Admin Web bằng Firebase Auth. Dùng ID token từ SDK và hiển thị đúng màn theo quyền server. | Còn làm. B02 và B07. |
+| R22 | P2 | Thêm màn chọn và hiển thị QR do người dùng cung cấp. Kiểm tra QR còn truy cập sau khi khởi động lại và ảnh chỉ ở máy. | DataStore mới có nhãn và gợi ý tài khoản. |
+| R23 | P5 | Landing Web hiển thị thông tin hỗ trợ, quyền riêng tư và xóa tài khoản có chủ sở hữu xác nhận. Kiểm tra link cấu hình và bản production. | B06, B07. |
+| R24 | P1 | CI dùng JDK 21 cho hai nền tảng, cài npm theo lockfile và chạy Android build/lint. | Đã cập nhật workflow. CI từ xa chưa chạy. |
+| R25 | P4 | Giữ số tiền đối soát khi Activity được tạo lại. Kiểm tra xoay màn hình hoặc đổi kích thước khi đã nhập số. | Đã tái hiện mất giá trị nhập khi đổi kích thước emulator. |
+
+## Lịch sử Pipeline #6
+
 | Task ID | Mô tả | Vai trò | Phụ thuộc | Ưu tiên | Trạng thái | Kết quả xác minh |
 |---|---|---|---|---|---|---|
 | T01 | Khung monorepo, governance docs, `.env.example`, `.gitignore` | Boss/Dev | — | P0 | DONE | Đã tạo đầy đủ tài liệu & cập nhật `.gitignore` |

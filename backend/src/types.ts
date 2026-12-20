@@ -152,18 +152,24 @@ export interface PurchaseVerifier {
 
 export interface BackendStore {
   getTrial(uid: string): Promise<TrialRecord | null>;
-  saveTrialIfAbsent(record: TrialRecord): Promise<TrialRecord>;
+  activateTrial(record: TrialRecord): Promise<{
+    trial: TrialRecord;
+    entitlement: EntitlementRecord;
+    alreadyActivated: boolean;
+    granted: boolean;
+  }>;
   getEntitlement(uid: string): Promise<EntitlementRecord | null>;
-  saveEntitlement(record: EntitlementRecord): Promise<void>;
   getPurchase(tokenHash: string): Promise<PurchaseRecord | null>;
-  savePurchase(record: PurchaseRecord): Promise<void>;
+  applyPurchaseEvent(purchase: PurchaseRecord, autoRenewing: boolean): Promise<{
+    outcome: "applied" | "stale" | "conflict";
+    entitlement: EntitlementRecord | null;
+  }>;
   getPublicConfig(): Promise<PublicConfig>;
-  updateBankMetadata(bankId: string, patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, nowMs: number): Promise<BankMetadata | null>;
+  updateBankMetadata(patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, audit: AdminAuditEvent): Promise<BankMetadata | null>;
   createSupportTicket(ticket: SupportTicket): Promise<void>;
   listSupportTickets(): Promise<SupportTicket[]>;
   getDeletionRequest(uid: string): Promise<DeletionRequest | null>;
   saveDeletionRequestIfAbsent(req: DeletionRequest): Promise<DeletionRequest>;
-  appendAuditEvent(event: AdminAuditEvent): Promise<void>;
   listAuditEvents(): Promise<AdminAuditEvent[]>;
   getOverviewStats(): Promise<{
     totalTrials: number;

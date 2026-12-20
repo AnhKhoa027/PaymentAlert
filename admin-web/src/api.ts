@@ -31,8 +31,21 @@ export type FetchFn = (input: string, init?: RequestInit) => Promise<{
 export function createAdminApiClient(
   baseUrl: string,
   fetchImpl: FetchFn = (url, init) => fetch(url, init),
+  allowLocalHttpForDev = false,
 ) {
-  const normalizedBase = baseUrl.trim().replace(/\/+$/, "");
+  const configuredBase = baseUrl.trim();
+  let endpoint: URL | undefined;
+  try {
+    if (/^https?:\/\//i.test(configuredBase)) endpoint = new URL(configuredBase);
+  } catch {
+    // Invalid configuration is returned below without contacting the server.
+  }
+  const isLocalHttp = endpoint?.protocol === "http:" && allowLocalHttpForDev &&
+    (endpoint.hostname === "localhost" || endpoint.hostname === "127.0.0.1");
+  const normalizedBase = endpoint && (endpoint.protocol === "https:" || isLocalHttp) &&
+    !endpoint.username && !endpoint.password && !configuredBase.includes("?") && !configuredBase.includes("#")
+    ? endpoint.href.replace(/\/+$/, "")
+    : undefined;
 
   async function request<T>(
     path: string,
@@ -40,12 +53,20 @@ export function createAdminApiClient(
     init?: { method?: string; body?: unknown },
     requireAuth = true,
   ): Promise<AdminApiResult<T>> {
-    if (!normalizedBase) {
+    if (!configuredBase) {
       return {
         ok: false,
         status: 0,
         code: "API_UNCONFIGURED",
         message: "Chưa cấu hình VITE_API_BASE_URL cho web quản trị.",
+      };
+    }
+    if (!normalizedBase) {
+      return {
+        ok: false,
+        status: 0,
+        code: "INVALID_API_URL",
+        message: "URL máy chủ quản trị không hợp lệ. Hãy kiểm tra cấu hình kết nối.",
       };
     }
     if (requireAuth && (!idToken || idToken.trim().length === 0)) {
@@ -68,6 +89,7 @@ export function createAdminApiClient(
     try {
       const res = await fetchImpl(`${normalizedBase}${path}`, {
         method: init?.method ?? "GET",
+        redirect: "error",
         headers,
         body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       });

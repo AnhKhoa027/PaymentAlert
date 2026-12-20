@@ -26,25 +26,27 @@ Gradle dùng JDK 21 để chạy daemon. Trên Windows x64, nếu máy chưa có
 ```powershell
 # Android (cần JDK 21 và Android SDK 36; thiết lập ANDROID_HOME hoặc android/local.properties)
 cd android
-.\gradlew.bat :engine:test :app:testDebugUnitTest :app:assembleDebug
+.\gradlew.bat build lint :engine:test :app:testDebugUnitTest :app:assembleDebug
 
 # Backend
 cd backend
-npm install
+npm ci
 npm run build
 npm test
 
 # Admin Web
 cd admin-web
-npm install
+npm ci
 npm run build
 npm test
 
 # Landing Web
 cd landing-web
-npm install
+npm ci
 npm run build
 npm test
 ```
+
+Khi chạy Admin Web và Functions Emulator trên hai origin khác nhau, đặt `PAYMENTALERT_ADMIN_WEB_ORIGINS` ở backend thành origin của web dev. Ví dụ `http://127.0.0.1:5173`. Bản web production yêu cầu URL API HTTPS. Build Android với `--offline` bỏ metadata ánh xạ stack trace riêng của Compose để dùng các gói đã có trong cache. Bản build online tạo metadata này.
 
 Xem thêm [PROJECT_STATE.md](PROJECT_STATE.md), [TASK_BOARD.md](TASK_BOARD.md), [BLOCKERS.md](BLOCKERS.md) và [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).

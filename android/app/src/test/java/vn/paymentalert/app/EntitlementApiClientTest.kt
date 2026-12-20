@@ -8,10 +8,50 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.paymentalert.app.data.remote.ApiResult
+import vn.paymentalert.app.data.remote.AccountDeletionStatus
 import vn.paymentalert.app.data.remote.EntitlementApiClient
 import vn.paymentalert.engine.model.EntitlementState
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
 
 class EntitlementApiClientTest {
+    @Test
+    fun accountDeletionRequiresAcceptedStatusAndReadsPendingResponse() = runTest {
+        val url = "https://api.example.test/v1/account/deletion-requests"
+        var httpStatus = 202
+        var response = """{"status":"PENDING"}"""
+        var disconnects = 0
+        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
+            assertEquals(url, target.toString())
+            object : HttpURLConnection(target) {
+                private val body = ByteArrayOutputStream()
+                override fun connect() = Unit
+                override fun disconnect() { disconnects++ }
+                override fun usingProxy() = false
+                override fun getOutputStream() = body
+                override fun getInputStream() = response.byteInputStream()
+                override fun getResponseCode(): Int {
+                    assertEquals("POST", requestMethod)
+                    assertEquals("Bearer synthetic-token", getRequestProperty("Authorization"))
+                    assertEquals("{}", body.toString(Charsets.UTF_8.name()))
+                    return httpStatus
+                }
+            }
+        }
+        assertEquals(ApiResult.Success(AccountDeletionStatus.PENDING), client.requestAccountDeletion("synthetic-token"))
+        httpStatus = 401
+        val rejected = client.requestAccountDeletion("synthetic-token")
+        assertEquals(401, (rejected as ApiResult.Error).httpStatus)
+        httpStatus = 200
+        val invalidHttp = client.requestAccountDeletion("synthetic-token")
+        assertEquals("INVALID_RESPONSE", (invalidHttp as ApiResult.Error).code)
+        httpStatus = 202
+        response = """{"status":"UNKNOWN"}"""
+        val invalidStatus = client.requestAccountDeletion("synthetic-token")
+        assertEquals("INVALID_RESPONSE", (invalidStatus as ApiResult.Error).code)
+        assertEquals(4, disconnects)
+    }
+
     @Test
     fun parsesValidServerEntitlementResponse() {
         val json = """
@@ -28,6 +68,26 @@ class EntitlementApiClientTest {
     fun rejectsMalformedOrUnknownEntitlementState() {
         assertNull(EntitlementApiClient.parseEntitlementJson("""{"state":"SUPER_ADMIN_FREE","serverTimeMs":1000}"""))
         assertNull(EntitlementApiClient.parseEntitlementJson("""{"state":"TRIAL_ACTIVE"}"""))
+        assertNull(EntitlementApiClient.parseEntitlementJson(
+            """{"metadata":{"state":"TRIAL_ACTIVE","validUntilMs":5000},"serverTimeMs":1000}""",
+        ))
+        assertNull(EntitlementApiClient.parseEntitlementJson(
+            """{"state":"TRIAL_ACTIVE","validUntilMs":5000,"serverTimeMs":1000.5,"offlineCacheMaxAgeSec":60}""",
+        ))
+        assertNull(EntitlementApiClient.parseEntitlementJson(
+            """{"state":"TRIAL_ACTIVE","validUntilMs":"5000","serverTimeMs":1000,"offlineCacheMaxAgeSec":60}""",
+        ))
+        assertNull(EntitlementApiClient.parseEntitlementJson(
+            """{"state":"TRIAL_ACTIVE","validUntilMs":5000,"serverTimeMs":1000,"offlineCacheMaxAgeSec":-1}""",
+        ))
+    }
+
+    @Test
+    fun parsesWrappedResponseWithoutExtendingServerCacheTtl() {
+        val snapshot = EntitlementApiClient.parseEntitlementJson(
+            """{"entitlement":{"state":"TRIAL_ACTIVE","validUntilMs":5000,"offlineCacheMaxAgeSec":1},"serverTimeMs":1000}""",
+        )
+        assertEquals(1000L, snapshot?.maxOfflineCacheTtlMs)
     }
 
     @Test
@@ -36,6 +96,9 @@ class EntitlementApiClientTest {
         assertFalse(EntitlementApiClient.isAllowedEndpoint("http://api.example.com/v1/entitlement", allowLocalHttpForDebug = true))
         assertFalse(EntitlementApiClient.isAllowedEndpoint("http://127.0.0.1:5001/v1/entitlement", allowLocalHttpForDebug = false))
         assertTrue(EntitlementApiClient.isAllowedEndpoint("http://10.0.2.2:5001/v1/entitlement", allowLocalHttpForDebug = true))
+        assertFalse(EntitlementApiClient.isAllowedEndpoint("https://api.example.com#fragment", allowLocalHttpForDebug = false))
+        assertFalse(EntitlementApiClient.isAllowedEndpoint("https://api.example.com?next=other", allowLocalHttpForDebug = false))
+        assertFalse(EntitlementApiClient.isAllowedEndpoint("https://user@api.example.com", allowLocalHttpForDebug = false))
     }
 
     @Test

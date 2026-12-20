@@ -1,8 +1,15 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+}
+
+composeCompiler {
+    // Offline builds may lack the optional Compose stack-trace mapping tool.
+    includeComposeMappingFile.set(!gradle.startParameter.isOffline)
 }
 
 android {
@@ -24,7 +31,10 @@ android {
         buildConfigField("boolean", "AUTH_EMULATOR_ENABLED", (System.getenv("PAYMENTALERT_AUTH_EMULATOR") == "true").toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "API_BASE_URL", "\"${System.getenv("PAYMENTALERT_API_BASE_URL").orEmpty()}\"")
+        val apiBase = System.getenv("PAYMENTALERT_API_BASE_URL").orEmpty().trim()
+        val apiUri = runCatching { URI(apiBase) }.getOrNull()
+        require(apiUri != null) { "Invalid PAYMENTALERT_API_BASE_URL" }
+        buildConfigField("String", "API_BASE_URL", "\"${apiUri.toASCIIString()}\"")
     }
 
     val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -101,6 +111,10 @@ dependencies {
 
     implementation(libs.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.gson) {
+        // Gson declares these static-analysis annotations as an optional module at runtime.
+        exclude(group = "com.google.errorprone", module = "error_prone_annotations")
+    }
     implementation(libs.google.play.billing.ktx)
     implementation(libs.firebase.auth)
     implementation(libs.androidx.credentials)

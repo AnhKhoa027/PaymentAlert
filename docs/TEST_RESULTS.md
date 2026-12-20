@@ -1,5 +1,96 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #7 · `PARTIALLY_COMPLETE_BLOCKED`
+
+### Lượt kiểm tra ghép nối trên `aio/job-7`
+
+| Phần | Kết quả thực tế | Đầu ra |
+|---|---|---|
+| Android | JDK 21.0.13.1, Gradle 8.13. `:engine:test :app:testDebugUnitTest :app:assembleDebug --rerun-tasks --offline --no-daemon` đạt, 51 tác vụ đã chạy. Test engine 32/32 và app 7/7. Kotlin dùng chế độ biên dịch dự phòng khi daemon không chạy được. `build lint --continue` dừng vì thiếu gói lint và phụ thuộc kiểm thử Android. | `android/app/build/outputs/apk/debug/app-debug.apk`, chữ ký v2 hợp lệ, SHA-256 `F6C4BB4909D95BA04D98288BED3236760300F6EAD1295932EF69C1F03E53B627` |
+| Backend | Cài sạch từ cache (`npm ci --offline`), build TypeScript và test 16/16. `npm run test:firestore` đạt 4/4 trên Firestore Emulator v1.22.0, gồm hai test Rules. | `backend/dist/src/firebaseFunctions.js` |
+| Admin Web | `npm run build` đạt, `npm test` đạt 6/6. Dùng lại phụ thuộc cục bộ. Cài sạch còn B07. | `admin-web/build/job7-integration/dist/index.html` |
+| Landing Web | `npm run build` đạt, `npm test` đạt 2/2. Dùng lại phụ thuộc cục bộ. Cài sạch còn B07. | `landing-web/build/job7-integration/dist/index.html` |
+
+`git diff --check` đạt. Rà soát tệp nguồn theo mẫu bí mật phổ biến và dấu xung đột không phát hiện kết quả. Firebase Auth/Functions/Pub/Sub Emulator Suite và nghiệm thu thiết bị vẫn còn mở.
+
+### Kết quả checkpoint trước lượt kiểm tra ghép nối
+
+Worktree `aio/job-7`, mốc Git `6ed028e` với thay đổi local. Lượt kiểm thử dùng dữ liệu tổng hợp.
+
+| Hạng mục | Kết quả thực tế | Nhật ký hoặc sản phẩm |
+|---|---|---|
+| Android debug, JDK 21.0.13.1, Gradle 8.13, SDK 36 | `:engine:test :app:testDebugUnitTest :app:assembleDebug` thành công. Engine 32/32, app debug 7/7, không có ca lỗi hoặc bỏ qua. | `android/pipeline7-debug-android.log`, `android/app/build/outputs/apk/debug/app-debug.apk` |
+| Gradle đầy đủ và lint | `build lint --offline --continue` thất bại ở lint do thiếu `lint-gradle:31.13.2` và artifact classpath AndroidTest. Build offline bỏ phần mapping stack trace riêng của Compose qua [tùy chọn Kotlin Gradle Plugin](https://kotlinlang.org/api/kotlin-gradle-plugin/compose-compiler-gradle-plugin/org.jetbrains.kotlin.compose.compiler.gradle/-compose-compiler-gradle-plugin-extension/include-compose-mapping-file.html). | `android/pipeline7-full-android.log` |
+| Backend, Node 22.13.0 | `npm ci --offline --no-audit --no-fund` cài 208 gói. `npm run build` đạt. `npm test` đạt 16/16. | `backend/dist/src/firebaseFunctions.js`, `backend/pipeline7-backend-test.log` |
+| Firestore Emulator 1.22.0 | `npm run test:firestore` đạt 4/4, gồm hai ca Security Rules, một ca tranh chấp trial và một ca gọi entry point Functions với Firestore Emulator. | `backend/pipeline7-firestore-test.log` |
+| Firebase Emulator Suite | Còn thiếu test chạy xuyên qua Auth, Functions và Pub/Sub Emulator. Firebase CLI chưa khả dụng trong môi trường. | B08 trong [BLOCKERS.md](../BLOCKERS.md) |
+| Admin Web | `npm ci --offline` báo `ENOTCACHED` ở Vitest 2.1.8. Build và test đều thoát mã 1. Node chạy 6 ca riêng cho URL API và TypeScript kiểm được `api.ts` cùng `rbac.ts`. | `admin-web/pipeline7-build.log`, `admin-web/pipeline7-test.log` |
+| Landing Web | `npm ci --offline` báo `ENOTCACHED` ở Vitest 2.1.8. Build và test đều thoát mã 1. | `landing-web/pipeline7-build.log`, `landing-web/pipeline7-test.log` |
+| Review | Đã rà các biên URL, quyền admin, dữ liệu hỗ trợ, danh tính nguồn và quyền trước TTS. Cần reviewer độc lập và xác minh trên hệ thống tích hợp. | [TASK_BOARD.md](../TASK_BOARD.md) |
+
+APK debug mới có dung lượng 23.735.014 byte và SHA-256 `DA198CDEF8D38BFB84E852012406D2136F048F5F741EA7B0CB4610012E65D5F8`. `apksigner verify` xác nhận chữ ký APK v2.
+
+Đã quan sát màn onboarding, trang chủ, giao dịch rỗng, thống kê, cài đặt sáng/tối, chẩn đoán, ngân hàng, thuê bao và đối soát trên emulator API 36. Nút **Quay lại** từ Chẩn đoán và nút Back hệ thống từ Ngân hàng/Thuê bao đã trở về Cài đặt. Giao dịch hiển thị đủ MB, VCB, TCB, BIDV và CTG khi cuộn. Nút đọc thử hiển thị xác nhận và số giao dịch vẫn bằng 0. Âm thanh chưa được nghe vì emulator chạy headless với âm thanh bị tắt. Màn đối soát hiển thị trên khung 720×1280, còn mất dữ liệu nhập khi đổi kích thước. Ảnh chụp và XML nằm trong `android/build/pipeline7-ui/`.
+
+### Nghiệm thu thủ công
+
+1. Cài APK debug lên emulator thử nghiệm API 36. Chọn vào xem trước và xác nhận trang chủ báo chưa đồng ý, lịch sử rỗng và thống kê hiển thị `0 đ`. Mở Cài đặt, chọn Chẩn đoán, dùng **Quay lại** và nút Back hệ thống. Kiểm tra lần lượt trạng thái rỗng của giao dịch, danh sách ngân hàng, bộ lọc cuộn ngang, giao diện tối và đối soát đơn hàng.
+2. Trong Chẩn đoán, chọn **Đọc thử âm thanh an toàn**. Xác nhận câu bắt đầu bằng “Thông báo thử nghiệm” và lịch sử vẫn rỗng. Dùng bộ mẫu tổng hợp cho các ca OTP, tiền ra, ngoại tệ, số tiền mơ hồ, phát lại sau kết nối và hai giao dịch cùng số tiền.
+3. Khi có Firebase CLI, khởi động Auth, Firestore, Functions và Pub/Sub bằng project `demo-*`. Dùng tài khoản tổng hợp để kiểm tra trial chỉ tạo một lần, vai trò admin theo từng endpoint, preflight từ origin cấu hình và RTDN trùng hoặc đến muộn. Kiểm tra yêu cầu xóa trả `202/PENDING`.
+4. Khi có cấu hình thử nghiệm được phép, chạy ma trận Google Sign-In, Play Billing và thiết bị thật trong [REAL_DEVICE_TEST_MATRIX.md](REAL_DEVICE_TEST_MATRIX.md). Ghi kết quả theo SHA APK và model thiết bị.
+
+### Tồn đọng và rủi ro
+
+- Admin Web còn dùng ô nhập ID token và cần kết nối Firebase Auth. Android còn thiếu luồng QR và gửi hỗ trợ. Luồng gửi yêu cầu xóa đã có trong Android, còn kiểm thử xác thực lại với cấu hình dev. Backend mới tiếp nhận yêu cầu xóa. Quy trình xử lý xóa và cập nhật ticket vẫn mở.
+- Support và audit có bộ lọc phòng vệ cho nội dung có dấu hiệu chứa dữ liệu tài chính. Trường văn bản tự do vẫn cần review độc lập. Năm parser mặc định giữ `EXPERIMENTAL` và luồng nghe thật vẫn yêu cầu package cùng chữ ký đã xác minh.
+- Các lần tải gói Android và web qua quyền mở rộng đều nhận `approval request failed`. Build release, kiểm tra Play Billing, mẫu ngân hàng được phép và phê duyệt phát hành vẫn chờ.
+
+### Tệp thay đổi trong worktree
+
+Gồm phần đã có khi tiếp quản và các thay đổi trong lượt khôi phục này.
+
+- `.env.example`
+- `.github/workflows/ci.yml`
+- `.gitignore`
+- `admin-web/src/api.ts`
+- `admin-web/src/App.tsx`
+- `admin-web/tests/rbac.test.ts`
+- `android/app/build.gradle.kts`
+- `android/app/src/debug/AndroidManifest.xml`
+- `android/app/src/debug/res/xml/debug_network_security_config.xml`
+- `android/app/src/main/java/vn/paymentalert/app/data/remote/EntitlementApiClient.kt`
+- `android/app/src/main/java/vn/paymentalert/app/data/remote/FirebaseSession.kt`
+- `android/app/src/main/java/vn/paymentalert/app/MainActivity.kt`
+- `android/app/src/main/java/vn/paymentalert/app/ui/MainViewModel.kt`
+- `android/app/src/main/java/vn/paymentalert/app/ui/screens/MainScreens.kt`
+- `android/app/src/test/java/vn/paymentalert/app/EntitlementApiClientTest.kt`
+- `android/engine/src/main/kotlin/vn/paymentalert/engine/validation/TransactionClassifier.kt`
+- `android/engine/src/test/kotlin/vn/paymentalert/engine/IncomingAmountRegressionTest.kt`
+- `android/gradle/libs.versions.toml`
+- `backend/firebase.json`
+- `backend/firestore/firestore.rules`
+- `backend/package.json`
+- `backend/package-lock.json`
+- `backend/src/entitlement.ts`
+- `backend/src/firebaseFunctions.ts`
+- `backend/src/firestoreStore.ts`
+- `backend/src/handlers.ts`
+- `backend/src/httpHandler.ts`
+- `backend/src/memoryStore.ts`
+- `backend/src/types.ts`
+- `backend/src/validation.ts`
+- `backend/tests/backend.test.ts`
+- `backend/tests/firestoreEmulator.integration.mjs`
+- `backend/tests/productionAdapters.test.ts`
+- `BLOCKERS.md`
+- `docs/TEST_RESULTS.md`
+- `PROJECT_STATE.md`
+- `README.md`
+- `REQUIREMENTS_TRACEABILITY.md`
+- `TASK_BOARD.md`
+
+## Lịch sử Pipeline #6
+
 - **Thời điểm chạy**: 2026-12-19 (sau khi sửa toàn bộ phát hiện QA lần 1)
 - **Nhánh**: `aio/job-6`
 - **Tổng hợp tự động**: **46 test chạy / 46 đạt / 0 lỗi / 0 bỏ qua**

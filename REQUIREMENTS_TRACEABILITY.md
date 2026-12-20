@@ -1,5 +1,20 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Kết quả Pipeline #7
+
+| Yêu cầu | Bằng chứng hiện hành |
+|---|---|
+| FR17 | Backend test xác nhận trial đồng thời chỉ tạo một lần, hết hạn đúng và RTDN lặp hoặc đến muộn không hạ trạng thái mới. Cần kiểm thử Firebase Emulator và Play Billing riêng. |
+| NFR-SEC, ADMIN | Test router xác nhận RBAC và test adapter xác nhận lỗi audit giữ nguyên cấu hình. Firestore Emulator đạt hai test Rules về giới hạn truy cập theo UID và chặn đọc support/audit trực tiếp. Cần review độc lập. |
+| FR21 | Test API kiểm tra OTP, thông báo có dấu hoặc thiếu dấu, số dư và số tài khoản. Test xác nhận store rỗng sau các ca bị từ chối và hồ sơ hỗ trợ hợp lệ được lưu. |
+| FR02 | Test backend từ chối `auth_time` quá cũ, tương lai hoặc sai kiểu số, đồng thời kiểm tra trạng thái `PENDING` khi gửi lặp. Android có thao tác xác thực lại và gửi yêu cầu, test API client kiểm tra phản hồi `202/PENDING`. Còn kiểm thử đăng nhập và triển khai xử lý xóa ở backend. |
+| ADMIN | Test HTTP xác nhận preflight cho origin cấu hình, từ chối origin khác và vẫn bắt xác thực request cập nhật. Còn cấu hình và kiểm tra trên trình duyệt với Firebase Auth. |
+| ADMIN, NFR-SEC | Build production và Vitest 6/6 với phụ thuộc có sẵn. Test xác nhận Admin API client giới hạn HTTP ở dev loopback và chặn redirect. Cài sạch còn B07. |
+| LANDING | Build production và Vitest 2/2 với phụ thuộc có sẵn. Cài sạch còn B07. |
+| FR06 | Bộ test engine đạt 32/32, có ca thông báo ngoại tệ, số tiền không rõ, nhóm chữ số cách nhau bởi khoảng trắng, nhiều khoản cùng giá trị và OTP/tiền ra. |
+| FR17, Android | Bộ test app debug đạt 7/7. Parser quyền kiểm tra JSON đúng vị trí, thời gian dạng số nguyên, TTL và URL. Môi trường debug giới hạn HTTP cục bộ ở ba host emulator. |
+| FR01–FR22, ADMIN, LANDING | Bảng dưới đây giữ kết quả lịch sử. Trạng thái build/test tại worktree Pipeline #7 theo PROJECT_STATE và TASK_BOARD. |
+
 | Mã | Yêu cầu | Module / File chính | Kiểm thử | Trạng thái |
 |---|---|---|---|---|
 | FR01 | Onboarding & đồng ý rõ ràng | `android/app/.../ui/screens/MainScreens.kt` (`OnboardingScreen`) | Build debug | IMPLEMENTED |

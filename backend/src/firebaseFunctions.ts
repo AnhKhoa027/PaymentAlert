@@ -18,6 +18,7 @@ const region = "asia-southeast1";
 const topic = defineString("PAYMENTALERT_RTDN_TOPIC", { default: "paymentalert-play-rtdn" });
 const packageName = defineString("PAYMENTALERT_PLAY_PACKAGE", { default: "vn.paymentalert.app" });
 const products = defineString("PAYMENTALERT_PLAY_PRODUCT_IDS", { default: "" });
+const webOrigins = defineString("PAYMENTALERT_ADMIN_WEB_ORIGINS", { default: "" });
 const roles: ReadonlySet<AdminRole> = new Set(["super_admin", "support_admin", "product_admin", "readonly_analyst"]);
 const playAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/androidpublisher"] });
 
@@ -35,6 +36,16 @@ function dependencies(): RouterDependencies {
 export const api = onRequest({ region }, async (req, res) => {
   const handler = createHttpHandler({
     ...dependencies(),
+    allowedWebOrigins: new Set(webOrigins.value().split(",").map(value => value.trim()).filter(value => {
+      try {
+        const url = new URL(value);
+        return url.origin === value && (url.protocol === "https:" ||
+          (process.env.FUNCTIONS_EMULATOR === "true" && url.protocol === "http:" &&
+            ["localhost", "127.0.0.1"].includes(url.hostname)));
+      } catch {
+        return false;
+      }
+    })),
     authVerifier: {
       async verifyBearerToken(token) {
         try {

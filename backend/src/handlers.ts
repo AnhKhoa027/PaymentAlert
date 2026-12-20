@@ -1,10 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  DEFAULT_OFFLINE_CACHE_MAX_AGE_SEC,
   REAUTH_MAX_AGE_SECONDS,
   TRIAL_DURATION_MS,
   resolveEffectiveEntitlement,
-  shouldApplyEvent,
 } from "./entitlement.js";
 import type {
   AdminRole,
@@ -20,6 +18,7 @@ import {
   errorResponse,
   hashPurchaseToken,
   isNonEmptyString,
+  isVersionLabel,
 } from "./validation.js";
 
 export interface RouterDependencies {
@@ -94,61 +93,15 @@ export function createApiRouter(deps: RouterDependencies) {
       const uid = req.auth!.uid;
       const t = nowMs();
 
-      const existingTrial = await deps.store.getTrial(uid);
-      if (existingTrial) {
-        const ent = await deps.store.getEntitlement(uid);
-        return {
-          status: 200,
-          body: {
-            alreadyActivated: true,
-            trial: existingTrial,
-            entitlement: resolveEffectiveEntitlement(ent, t, true),
-            serverTimeMs: t,
-          },
-        };
-      }
-
-      const trial = await deps.store.saveTrialIfAbsent({
+      const { trial, entitlement, alreadyActivated, granted } = await deps.store.activateTrial({
         uid,
         activatedAtMs: t,
         expiresAtMs: t + TRIAL_DURATION_MS,
         source: "user_explicit_activation",
       });
-
-      const currentEnt = await deps.store.getEntitlement(uid);
-      // Do not overwrite an already-active paid subscription with a trial.
-      if (currentEnt && currentEnt.source === "google_play" && currentEnt.state === "SUBSCRIPTION_ACTIVE") {
-        return {
-          status: 200,
-          body: {
-            alreadyActivated: false,
-            trial,
-            entitlement: resolveEffectiveEntitlement(currentEnt, t, true),
-            serverTimeMs: t,
-          },
-        };
-      }
-
-      const updatedEnt = {
-        uid,
-        state: "TRIAL_ACTIVE" as const,
-        validUntilMs: trial.expiresAtMs,
-        autoRenewing: false,
-        productId: null,
-        source: "trial" as const,
-        offlineCacheMaxAgeSec: DEFAULT_OFFLINE_CACHE_MAX_AGE_SEC,
-        updatedAtMs: t,
-        lastEventTimeMs: t,
-      };
-      await deps.store.saveEntitlement(updatedEnt);
       return {
-        status: 201,
-        body: {
-          alreadyActivated: false,
-          trial,
-          entitlement: updatedEnt,
-          serverTimeMs: t,
-        },
+        status: !alreadyActivated && granted ? 201 : 200,
+        body: { alreadyActivated, trial, entitlement, serverTimeMs: t },
       };
     }
 
@@ -190,7 +143,7 @@ export function createApiRouter(deps: RouterDependencies) {
       }
 
       const t = nowMs();
-      await deps.store.savePurchase({
+      const { outcome, entitlement } = await deps.store.applyPurchaseEvent({
         purchaseTokenHash: tokenHash,
         uid,
         productId: verified.productId,
@@ -200,29 +153,16 @@ export function createApiRouter(deps: RouterDependencies) {
         acknowledged: verified.acknowledged,
         lastEventTimeMs: verified.eventTimeMs,
         updatedAtMs: t,
-      });
-
-      const currentEnt = await deps.store.getEntitlement(uid);
-      if (!currentEnt || shouldApplyEvent(currentEnt.lastEventTimeMs, verified.eventTimeMs)) {
-        await deps.store.saveEntitlement({
-          uid,
-          state: verified.state,
-          validUntilMs: verified.validUntilMs,
-          autoRenewing: verified.autoRenewing,
-          productId: verified.productId,
-          source: "google_play",
-          offlineCacheMaxAgeSec: DEFAULT_OFFLINE_CACHE_MAX_AGE_SEC,
-          updatedAtMs: t,
-          lastEventTimeMs: verified.eventTimeMs,
-        });
+      }, verified.autoRenewing);
+      if (outcome === "conflict") {
+        return errorResponse(409, "TOKEN_ALREADY_BOUND", "Giao dịch mua này đã gắn với tài khoản khác.", req.requestId);
       }
 
-      const finalEnt = await deps.store.getEntitlement(uid);
       return {
         status: 200,
         body: {
           verified: true,
-          entitlement: resolveEffectiveEntitlement(finalEnt, t, true),
+          entitlement: resolveEffectiveEntitlement(entitlement, t, true),
           serverTimeMs: t,
         },
       };
@@ -251,7 +191,7 @@ export function createApiRouter(deps: RouterDependencies) {
           (body.productId !== undefined && body.productId !== purchase.productId)) {
         return errorResponse(400, "INVALID_RTDN_PRODUCT", "Gói thuê bao của sự kiện không hợp lệ.", req.requestId);
       }
-      if (!shouldApplyEvent(purchase.lastEventTimeMs, eventTimeMs)) {
+      if (eventTimeMs <= purchase.lastEventTimeMs) {
         return { status: 200, body: { ignored: true, reason: "out_of_order_event" } };
       }
 
@@ -260,32 +200,24 @@ export function createApiRouter(deps: RouterDependencies) {
         productId: purchase.productId,
         packageName,
       });
-      if (!verified.valid) {
+      if (!verified.valid || verified.packageName !== packageName || verified.productId !== purchase.productId) {
         return { status: 200, body: { ignored: true, reason: "verification_rejected" } };
       }
 
       const t = nowMs();
       const state = body.notificationType === 12 && verified.state === "SUBSCRIPTION_EXPIRED"
         ? "SUBSCRIPTION_REVOKED" : verified.state;
-      await deps.store.savePurchase({
+      const { outcome } = await deps.store.applyPurchaseEvent({
         ...purchase,
         state,
         validUntilMs: verified.validUntilMs,
         acknowledged: verified.acknowledged,
         lastEventTimeMs: eventTimeMs,
         updatedAtMs: t,
-      });
-      await deps.store.saveEntitlement({
-        uid: purchase.uid,
-        state,
-        validUntilMs: verified.validUntilMs,
-        autoRenewing: verified.autoRenewing,
-        productId: verified.productId,
-        source: "google_play",
-        offlineCacheMaxAgeSec: DEFAULT_OFFLINE_CACHE_MAX_AGE_SEC,
-        updatedAtMs: t,
-        lastEventTimeMs: eventTimeMs,
-      });
+      }, verified.autoRenewing);
+      if (outcome !== "applied") {
+        return { status: 200, body: { ignored: true, reason: "out_of_order_event" } };
+      }
 
       return { status: 200, body: { updated: true, state } };
     }
@@ -297,8 +229,14 @@ export function createApiRouter(deps: RouterDependencies) {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const category = typeof body.category === "string" ? body.category.trim() : "";
       const message = typeof body.message === "string" ? body.message.trim() : "";
-      const appVersion = typeof body.appVersion === "string" ? body.appVersion.trim() : "unknown";
-      const diagnosticConsent = Boolean(body.diagnosticConsent);
+      if (body.appVersion !== undefined && !isVersionLabel(body.appVersion)) {
+        return errorResponse(400, "INVALID_APP_VERSION", "Phiên bản ứng dụng không hợp lệ.", req.requestId);
+      }
+      const appVersion = body.appVersion?.trim() ?? "unknown";
+      if (body.diagnosticConsent !== undefined && typeof body.diagnosticConsent !== "boolean") {
+        return errorResponse(400, "INVALID_DIAGNOSTIC_CONSENT", "Đồng ý gửi chẩn đoán phải là giá trị boolean.", req.requestId);
+      }
+      const diagnosticConsent = body.diagnosticConsent === true;
 
       if (!SUPPORTED_CATEGORIES.has(category)) {
         return errorResponse(400, "INVALID_CATEGORY", "Danh mục hỗ trợ không hợp lệ.", req.requestId);
@@ -321,7 +259,7 @@ export function createApiRouter(deps: RouterDependencies) {
         uid: req.auth!.uid,
         category,
         message,
-        appVersion: appVersion.slice(0, 40),
+        appVersion,
         diagnosticConsent,
         status: "OPEN",
         createdAtMs: nowMs(),
@@ -333,8 +271,11 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "POST" && path === "/v1/account/deletion-requests") {
       const authErr = requireAuth(req);
       if (authErr) return authErr;
-      const nowSec = Math.floor(nowMs() / 1000);
-      if (nowSec - req.auth!.authTimeSeconds > REAUTH_MAX_AGE_SECONDS) {
+      const requestedAtMs = nowMs();
+      const nowSec = Math.floor(requestedAtMs / 1000);
+      const authTimeSeconds = req.auth!.authTimeSeconds;
+      if (!Number.isSafeInteger(authTimeSeconds) || authTimeSeconds < 1 || authTimeSeconds > nowSec ||
+          nowSec - authTimeSeconds > REAUTH_MAX_AGE_SECONDS) {
         return errorResponse(
           401,
           "REAUTH_REQUIRED",
@@ -345,8 +286,8 @@ export function createApiRouter(deps: RouterDependencies) {
 
       const created = await deps.store.saveDeletionRequestIfAbsent({
         uid: req.auth!.uid,
-        requestedAtMs: nowMs(),
-        reauthenticatedAtSec: req.auth!.authTimeSeconds,
+        requestedAtMs,
+        reauthenticatedAtSec: authTimeSeconds,
         status: "PENDING",
       });
       return { status: 202, body: created };
@@ -387,6 +328,9 @@ export function createApiRouter(deps: RouterDependencies) {
       if (!isNonEmptyString(reason, 5, 300)) {
         return errorResponse(400, "REASON_REQUIRED", "Bắt buộc nhập lý do thay đổi để ghi nhật ký audit.", req.requestId);
       }
+      if (containsSensitiveBankingData(reason)) {
+        return errorResponse(400, "SENSITIVE_DATA_REJECTED", "Vui lòng bỏ thông tin ngân hàng nhạy cảm khỏi lý do thay đổi.", req.requestId);
+      }
 
       const patch: { status?: ParserStatus; parserVersion?: string } = {};
       if (body.status !== undefined) {
@@ -396,19 +340,14 @@ export function createApiRouter(deps: RouterDependencies) {
         patch.status = body.status as ParserStatus;
       }
       if (body.parserVersion !== undefined) {
-        if (!isNonEmptyString(body.parserVersion, 1, 40)) {
+        if (!isVersionLabel(body.parserVersion)) {
           return errorResponse(400, "INVALID_PARSER_VERSION", "Phiên bản parser không hợp lệ.", req.requestId);
         }
         patch.parserVersion = body.parserVersion.trim();
       }
 
       const t = nowMs();
-      const updated = await deps.store.updateBankMetadata(bankId, patch, t);
-      if (!updated) {
-        return errorResponse(404, "BANK_NOT_FOUND", "Không tìm thấy ngân hàng.", req.requestId);
-      }
-
-      await deps.store.appendAuditEvent({
+      const updated = await deps.store.updateBankMetadata(patch, {
         eventId: randomUUID(),
         actorUid: req.auth!.uid,
         actorRole: req.auth!.role!,
@@ -418,6 +357,9 @@ export function createApiRouter(deps: RouterDependencies) {
         reason,
         createdAtMs: t,
       });
+      if (!updated) {
+        return errorResponse(404, "BANK_NOT_FOUND", "Không tìm thấy ngân hàng.", req.requestId);
+      }
 
       return { status: 200, body: updated };
     }

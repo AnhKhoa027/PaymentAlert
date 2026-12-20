@@ -10,6 +10,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.AuthCredential
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,18 @@ internal class FirebaseSession(context: Context) {
 
     suspend fun signIn(activity: Activity) {
         val firebaseAuth = checkNotNull(auth)
+        firebaseAuth.signInWithCredential(googleCredential(activity)).await()
+    }
+
+    suspend fun reauthenticate(activity: Activity, uid: String) {
+        val user = checkNotNull(auth?.currentUser)
+        check(user.uid == uid)
+        val credential = googleCredential(activity)
+        check(currentUid == uid)
+        user.reauthenticate(credential).await()
+    }
+
+    private suspend fun googleCredential(activity: Activity): AuthCredential {
         check(BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank())
         val option = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
@@ -37,7 +50,7 @@ internal class FirebaseSession(context: Context) {
         check(credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
         val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
-        firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        return GoogleAuthProvider.getCredential(token, null)
     }
 
     suspend fun signOut() {
@@ -45,10 +58,10 @@ internal class FirebaseSession(context: Context) {
         credentials.clearCredentialState(ClearCredentialStateRequest())
     }
 
-    suspend fun idTokenFor(uid: String): String {
+    suspend fun idTokenFor(uid: String, forceRefresh: Boolean = false): String {
         val user = checkNotNull(auth?.currentUser)
         check(user.uid == uid)
-        val token = user.getIdToken(false).await().token
+        val token = user.getIdToken(forceRefresh).await().token
         check(currentUid == uid && !token.isNullOrBlank())
         return token
     }
