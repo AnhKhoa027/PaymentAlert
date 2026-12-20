@@ -1,5 +1,15 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #7
+
+| ID | Phần bị chặn | Bằng chứng và điều kiện tiếp tục |
+|---|---|---|
+| B07 | Cài sạch Admin Web và Landing Web | `npm ci --offline` báo `ENOTCACHED` cho Vitest 2.1.8. Truy cập npm registry báo `EACCES`, yêu cầu quyền tải trả `approval request failed`. Cả hai web đã build và test đạt với phụ thuộc có sẵn. Còn xác minh cài sạch theo lockfile. |
+| B08 | Firebase Emulator đầy đủ | Firebase CLI chưa có bản chạy. `npm exec --offline` báo `ENOTCACHED`. Firestore Emulator độc lập đạt 4/4, có một ca gọi adapter Cloud Functions. Còn tích hợp Auth, Functions và Pub/Sub qua Emulator Suite. |
+| B09 | Kiểm tra trên thiết bị | Emulator Android API 36 đã khởi động và chạy APK debug. Còn nghiệm thu OAuth, Billing, mẫu ngân hàng được phép, loa và thiết bị thật theo ma trận. |
+| B10 | Android lint và build đầy đủ | `build lint --continue` dừng ở các task lint vì thiếu `com.android.tools.lint:lint-gradle:31.13.2` và bốn artifact từ `debugAndroidTestCompileClasspath` trong cache. Hệ thống phê duyệt tự động trả `approval request failed` khi yêu cầu quyền tải các gói Gradle. |
+| B11 | Nghiệm thu gửi yêu cầu xóa từ Android | JVM kiểm tra phản hồi của API bằng kết nối tổng hợp. Luồng xác thực lại Google thật và gửi qua Firebase còn chờ B02/B08. API chỉ xác nhận tiếp nhận. Xử lý xóa phía server là hạng mục triển khai mở. |
+
 | ID | Blocker bên ngoài | Yêu cầu bị ảnh hưởng | Lý do | Hành động cần con người | Phần độc lập đã hoàn thành | Hướng dẫn tiếp tục |
 |---|---|---|---|---|---|---|
 | B01 | Mẫu thông báo ngân hàng thật (đã ẩn danh, được phép sử dụng) & package/cert ký đã xác minh | FR04, FR05, FR14 | Chính sách nghiêm cấm bịa package name, chứng thư ký và định dạng ngân hàng | Cung cấp mẫu thông báo ẩn danh được phép và xác minh danh tính app cho MB, VCB, TCB, BIDV, VietinBank | Kiến trúc registry, parser contract, kiểm tra danh tính fail-closed, trạng thái `EXPERIMENTAL`, bộ test synthetic | Cập nhật `BankRegistry`, chạy regression tests, chuyển trạng thái từng ngân hàng sang `VERIFIED` |

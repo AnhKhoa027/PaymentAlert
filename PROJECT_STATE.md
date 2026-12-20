@@ -1,5 +1,17 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #7 · checkpoint trên `aio/job-7`
+
+- Lượt kiểm tra ghép nối trên `6ed028e`: backend cài sạch và build đạt, 16/16 test Node và 4/4 test Firestore Emulator. Gradle chạy lại toàn bộ 51 tác vụ của nhánh debug, đạt 32/32 test engine và 7/7 test app, tạo APK mới. Hai web build production và đạt Vitest (Admin 6/6, Landing 2/2) với phụ thuộc cục bộ có sẵn. Lượt chạy vẫn còn B07, B08 và B10. Chi tiết ở `docs/TEST_RESULTS.md`.
+- Trạng thái `PARTIALLY_COMPLETE_BLOCKED`. Mốc Git `6ed028e`. Worktree đã có thay đổi backend khi nhận bàn giao.
+- Backend Node 22.13.0: `npm ci --offline --no-audit --no-fund` cài 208 gói, `npm run build` thành công và `npm test` đạt 16/16. Đầu ra `backend/dist/src/firebaseFunctions.js` nạp được và export `api`, `playRtdn`. Log lượt cuối nằm trong `backend/pipeline7-backend-build.log`, `backend/pipeline7-backend-test.log` và `backend/pipeline7-firestore-test.log`.
+- Preflight Admin Web trả 404 trước khi sửa. Kiểm thử hiện xác nhận origin cấu hình được phép và RBAC vẫn chạy ở request thật. Cấu hình danh sách origin bằng `PAYMENTALERT_ADMIN_WEB_ORIGINS`, phân cách bằng dấu phẩy. Yêu cầu xóa tài khoản từ chối mốc xác thực không hợp lệ, mốc trong tương lai hoặc quá hạn. Phản hồi `202/PENDING` xác nhận đã tiếp nhận.
+- Trial, cập nhật thuê bao và cập nhật cấu hình ngân hàng dùng giao dịch Firestore. Test hồi quy xác nhận cấu hình không đổi khi audit thất bại và sự kiện RTDN cũ không ghi đè sự kiện mới.
+- Firestore Emulator v1.22.0 chạy trên loopback với project `demo-paymentalert-recovery`. `npm run test:firestore` đạt 4/4, gồm 2 test Rules, 1 test tranh chấp khi kích hoạt trial và 1 test entry point Cloud Functions đọc cấu hình từ Firestore Emulator.
+- Android dùng Gradle 8.13, Microsoft JDK 21.0.13.1 và SDK 36. Test engine 32/32 và test app debug 7/7 đạt. APK `android/app/build/outputs/apk/debug/app-debug.apk` đã tạo lại và cài trên emulator API 36. Gradle đầy đủ và lint bị chặn ở B10.
+- Android đã nối yêu cầu xóa tài khoản với xác thực lại cùng UID. Unit test API xác nhận `202/PENDING` được nhận và phản hồi sai bị từ chối. Còn nghiệm thu với Firebase Auth Emulator hoặc OAuth dev được phép và triển khai quy trình xử lý xóa ở backend.
+- Admin Web và Landing Web đều dừng khi cài sạch bản khóa Vitest 2.1.8. Cả lệnh build lẫn test của hai web thoát mã 1 do thiếu công cụ cục bộ. Các số liệu Pipeline #6 bên dưới chỉ dùng để tham khảo.
+
 - **Cập nhật**: 2026-12-19
 - **Nhánh Git**: `aio/job-6`
 - **Trạng thái tổng thể**: `PARTIALLY_COMPLETE_BLOCKED`. Các tích hợp Google/Firebase, Play Billing và kiểm thử với mẫu ngân hàng và thiết bị thật được ghi nhận tại `BLOCKERS.md`.

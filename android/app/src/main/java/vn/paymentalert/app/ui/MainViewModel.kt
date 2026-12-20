@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import vn.paymentalert.app.PaymentAlertApplication
 import vn.paymentalert.app.data.local.AppPreferences
 import vn.paymentalert.app.data.local.MerchantSessionEntity
+import vn.paymentalert.app.data.remote.AccountDeletionStatus
 import vn.paymentalert.app.data.remote.ApiResult
 import vn.paymentalert.app.service.NotificationAccessHelper
 import vn.paymentalert.app.service.PaymentNotificationListenerService
@@ -57,6 +58,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val signedIn = app.session.uid.map { it != null }
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+    private val _deletionInProgress = MutableStateFlow(false)
+    val deletionInProgress = _deletionInProgress.asStateFlow()
 
     private val _accessGranted = MutableStateFlow(NotificationAccessHelper.isNotificationAccessGranted(app))
     private val _volumePercent = MutableStateFlow(app.ttsEngine.getMediaVolumePercent())
@@ -287,6 +290,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 throw cancelled
             } catch (_: Exception) {
                 _toastMessage.value = "Không thể xóa phiên chọn tài khoản Google trên thiết bị."
+            }
+        }
+    }
+
+    fun requestAccountDeletion(activity: Activity) {
+        val uid = app.session.currentUid ?: return
+        if (!_deletionInProgress.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                app.session.reauthenticate(activity, uid)
+                val token = app.session.idTokenFor(uid, forceRefresh = true)
+                val result = app.entitlementApiClient.requestAccountDeletion(token)
+                if (app.session.currentUid == uid) {
+                    _toastMessage.value = when (result) {
+                        is ApiResult.Error -> result.messageVi
+                        is ApiResult.Success -> when (result.data) {
+                            AccountDeletionStatus.PENDING -> "Đã tiếp nhận yêu cầu xóa tài khoản. Đang chờ xử lý."
+                            AccountDeletionStatus.PROCESSING -> "Yêu cầu xóa tài khoản đang được xử lý."
+                            AccountDeletionStatus.COMPLETED -> "Máy chủ xác nhận đã xóa tài khoản."
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _toastMessage.value = "Không thể xác thực lại tài khoản. Vui lòng thử lại."
+            } finally {
+                _deletionInProgress.value = false
             }
         }
     }

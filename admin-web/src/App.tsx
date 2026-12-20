@@ -5,7 +5,7 @@ import type { AdminTab, AuditEvent, BankMetadata } from "./rbac";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
 
 export function App() {
-  const api = useMemo(() => createAdminApiClient(API_BASE), []);
+  const api = useMemo(() => createAdminApiClient(API_BASE, undefined, import.meta.env.DEV), []);
   // Keep admin session token strictly in memory (never stored in localStorage or logged).
   const [idToken, setIdToken] = useState<string | null>(null);
   const [tokenInput, setTokenInput] = useState("");

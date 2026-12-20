@@ -12,6 +12,7 @@ service-account*.json
 dist/
 build/
 .gradle/
+.kotlin/
 local.properties
 .aio-worktrees/
 *.log

@@ -1,3 +1,4 @@
+import { planPurchaseEvent, planTrialActivation } from "./entitlement.js";
 import type {
   AdminAuditEvent,
   BackendStore,
@@ -54,23 +55,33 @@ export class InMemoryBackendStore implements BackendStore {
   }
 
   async getTrial(uid: string) { return this.trials.get(uid) ?? null; }
-  async saveTrialIfAbsent(record: TrialRecord) {
-    const existing = this.trials.get(record.uid);
-    if (existing) return existing;
-    this.trials.set(record.uid, record);
-    return record;
+  async activateTrial(record: TrialRecord) {
+    const result = planTrialActivation(record, this.trials.get(record.uid) ?? null, this.entitlements.get(record.uid) ?? null);
+    if (!result.alreadyActivated) this.trials.set(record.uid, result.trial);
+    if (result.granted) this.entitlements.set(record.uid, result.entitlement);
+    return result;
   }
   async getEntitlement(uid: string) { return this.entitlements.get(uid) ?? null; }
-  async saveEntitlement(record: EntitlementRecord) { this.entitlements.set(record.uid, record); }
   async getPurchase(hash: string) { return this.purchases.get(hash) ?? null; }
-  async savePurchase(record: PurchaseRecord) { this.purchases.set(record.purchaseTokenHash, record); }
+  async applyPurchaseEvent(record: PurchaseRecord, autoRenewing: boolean) {
+    const result = planPurchaseEvent(
+      record, autoRenewing,
+      this.purchases.get(record.purchaseTokenHash) ?? null,
+      this.entitlements.get(record.uid) ?? null,
+    );
+    if (result.outcome === "applied") this.purchases.set(record.purchaseTokenHash, record);
+    if (result.updateEntitlement && result.entitlement) this.entitlements.set(record.uid, result.entitlement);
+    return result;
+  }
   async getPublicConfig() { return { ...this.config, banks: this.config.banks.map((b) => ({ ...b })) }; }
-  async updateBankMetadata(bankId: string, patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, nowMs: number) {
+  async updateBankMetadata(patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, audit: AdminAuditEvent) {
+    const { targetId: bankId, createdAtMs } = audit;
     const idx = this.config.banks.findIndex((b) => b.bankId === bankId);
     if (idx === -1) return null;
-    const updated: BankMetadata = { ...this.config.banks[idx]!, ...patch, updatedAtMs: nowMs };
+    const updated: BankMetadata = { ...this.config.banks[idx]!, ...patch, updatedAtMs: createdAtMs };
     this.config.banks[idx] = updated;
-    this.config.updatedAtMs = nowMs;
+    this.config.updatedAtMs = createdAtMs;
+    this.audits.unshift(audit);
     return updated;
   }
   async createSupportTicket(ticket: SupportTicket) { this.tickets.unshift(ticket); }
@@ -82,7 +93,6 @@ export class InMemoryBackendStore implements BackendStore {
     this.deletions.set(req.uid, req);
     return req;
   }
-  async appendAuditEvent(event: AdminAuditEvent) { this.audits.unshift(event); }
   async listAuditEvents() { return [...this.audits]; }
   async getOverviewStats() {
     let activeSubscriptions = 0;

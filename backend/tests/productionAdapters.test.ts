@@ -5,15 +5,17 @@ import {
   GooglePlayDeveloperApiVerifier,
   InMemoryBackendStore,
   createHttpHandler,
+  createApiRouter,
   mapPlaySubscriptionState,
   type FirestoreDocSnapshotLike,
   type FirestoreLike,
   type HttpOutgoingResponse,
 } from "../src/index.js";
 
-function createFakeFirestore() {
+function createFakeFirestore(rejectAuditWrite = false) {
   const collections = new Map<string, Map<string, Record<string, unknown>>>();
   const touchedCollections = new Set<string>();
+  const auditRefs = new WeakSet<object>();
 
   function getCol(path: string) {
     touchedCollections.add(path);
@@ -34,14 +36,17 @@ function createFakeFirestore() {
       const col = getCol(path);
       return {
         doc(id: string) {
-          return {
+          const ref = {
             async get() {
               return makeSnap(col.get(id));
             },
             async set(data: Record<string, unknown>, options?: { merge?: boolean }) {
+              if (rejectAuditWrite && path === "adminAudit") throw new Error("Audit write failed");
               col.set(id, options?.merge ? { ...(col.get(id) ?? {}), ...data } : { ...data });
             },
           };
+          if (path === "adminAudit") auditRefs.add(ref);
+          return ref;
         },
         async get() {
           return { docs: Array.from(col.values()).map((d) => makeSnap(d)) };
@@ -55,6 +60,7 @@ function createFakeFirestore() {
           return ref.get();
         },
         set(ref, data, options) {
+          if (rejectAuditWrite && auditRefs.has(ref)) throw new Error("Audit write failed");
           writes.push(() => {
             void ref.set(data, options);
           });
@@ -91,24 +97,49 @@ test("FirestoreBackendStore keeps trials idempotent via transaction and never to
   const { db, touchedCollections } = createFakeFirestore();
   const store = new FirestoreBackendStore(db);
 
-  const first = await store.saveTrialIfAbsent({
+  const first = await store.activateTrial({
     uid: "u1",
     activatedAtMs: 1000,
     expiresAtMs: 2000,
     source: "user_explicit_activation",
   });
-  const second = await store.saveTrialIfAbsent({
+  const second = await store.activateTrial({
     uid: "u1",
     activatedAtMs: 5000,
     expiresAtMs: 9000,
     source: "user_explicit_activation",
   });
-  assert.equal(second.expiresAtMs, first.expiresAtMs);
+  assert.equal(first.granted, true);
+  assert.equal(second.alreadyActivated, true);
+  assert.equal(second.trial.expiresAtMs, first.trial.expiresAtMs);
+  assert.equal(second.entitlement.state, "TRIAL_EXPIRED");
+  assert.equal((await store.getEntitlement("u1"))?.validUntilMs, first.trial.expiresAtMs);
 
   const stats = await store.getOverviewStats();
   assert.equal(stats.totalTrials, 1);
   assert.ok(!touchedCollections.has("transactions"));
   assert.ok(!touchedCollections.has("rawNotifications"));
+});
+
+test("admin bank metadata stays unchanged when its audit write fails", async () => {
+  const { db } = createFakeFirestore(true);
+  const store = new FirestoreBackendStore(db);
+  const router = createApiRouter({
+    store,
+    purchaseVerifier: { async verifySubscription() { throw new Error("Unexpected Play request"); } },
+    expectedPackageName: "vn.paymentalert.app",
+    allowedProductIds: new Set(),
+  });
+
+  await assert.rejects(router({
+    method: "PATCH",
+    path: "/v1/admin/banks/mbbank",
+    headers: {},
+    auth: { uid: "admin-test", role: "product_admin", authTimeSeconds: 0 },
+    body: { status: "DISABLED", reason: "Synthetic audit failure" },
+    requestId: "audit-failure",
+  }), /Audit write failed/);
+  assert.equal((await store.getPublicConfig()).banks.find(bank => bank.bankId === "mbbank")?.status, "EXPERIMENTAL");
 });
 
 test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges active purchase, and fails closed", async () => {
@@ -171,6 +202,7 @@ test("createHttpHandler verifies bearer tokens, blocks forged RTDN, and guards J
   const store = new InMemoryBackendStore(1_700_000_000_000);
   const handler = createHttpHandler({
     store,
+    allowedWebOrigins: new Set(["https://admin.example.test"]),
     purchaseVerifier: {
       async verifySubscription(p) {
         return {
@@ -226,4 +258,40 @@ test("createHttpHandler verifies bearer tokens, blocks forged RTDN, and guards J
   const okAdmin = createMockResponse();
   await handler({ method: "GET", url: "/v1/admin/overview", headers: { authorization: "Bearer valid-admin" } }, okAdmin.res);
   assert.equal(okAdmin.getStatus(), 200);
+});
+
+test("browser preflight permits only configured origins and never grants admin access", async () => {
+  const handler = createHttpHandler({
+    store: new InMemoryBackendStore(),
+    purchaseVerifier: { async verifySubscription() { throw new Error("Unexpected verification"); } },
+    expectedPackageName: "vn.paymentalert.app",
+    allowedProductIds: new Set(),
+    authVerifier: { async verifyBearerToken() { return null; } },
+    rtdnVerifier: { async verifyPushRequest() { return false; } },
+    allowedWebOrigins: new Set(["https://admin.example.test"]),
+  });
+  const origin = "https://admin.example.test";
+  const url = "/v1/admin/banks/mb";
+  const headers = {
+    origin,
+    "access-control-request-method": "PATCH",
+    "access-control-request-headers": "authorization,content-type",
+  };
+
+  const preflight = createMockResponse();
+  await handler({ method: "OPTIONS", url, headers }, preflight.res);
+  assert.equal(preflight.getStatus(), 204);
+  assert.equal(preflight.getHeaders()["access-control-allow-origin"], origin);
+  assert.match(preflight.getHeaders()["access-control-allow-headers"] ?? "", /Authorization/i);
+  assert.match(preflight.getHeaders()["vary"] ?? "", /Origin/i);
+
+  const denied = createMockResponse();
+  await handler({ method: "OPTIONS", url, headers: { ...headers, origin: "https://untrusted.example.test" } }, denied.res);
+  assert.equal(denied.getStatus(), 403);
+  assert.equal(denied.getHeaders()["access-control-allow-origin"], undefined);
+
+  const actual = createMockResponse();
+  await handler({ method: "PATCH", url, headers: { origin } }, actual.res);
+  assert.equal(actual.getStatus(), 401);
+  assert.equal(actual.getHeaders()["access-control-allow-origin"], origin);
 });
