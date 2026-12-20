@@ -76,30 +76,67 @@ export function shouldApplyEvent(existingLastEventTimeMs: number, incomingEventT
   return incomingEventTimeMs >= existingLastEventTimeMs;
 }
 
+export function shouldApplyPurchaseEvent(
+  existing: PurchaseRecord,
+  incomingEventTimeMs: number,
+  incomingSource: PurchaseRecord["eventSource"],
+): boolean {
+  return shouldApplyEvent(existing.lastEventTimeMs, incomingEventTimeMs) &&
+    (existing.lastEventTimeMs !== incomingEventTimeMs ||
+      (incomingSource === "rtdn" && existing.eventSource === "verification"));
+}
+
+function grantsPaidAccess(purchase: PurchaseRecord, nowMs: number): boolean {
+  return purchase.validUntilMs !== null && purchase.validUntilMs > nowMs &&
+    (purchase.state === "SUBSCRIPTION_ACTIVE" || purchase.state === "SUBSCRIPTION_GRACE_PERIOD" ||
+      purchase.state === "SUBSCRIPTION_CANCELED");
+}
+
 export function planPurchaseEvent(
   purchase: PurchaseRecord,
   autoRenewing: boolean,
   existing: PurchaseRecord | null,
   current: EntitlementRecord | null,
+  accountPurchases: readonly PurchaseRecord[],
+  linked: PurchaseRecord | null,
 ) {
-  if (existing && existing.uid !== purchase.uid) {
+  const linkedHash = purchase.linkedPurchaseTokenHash;
+  if ((existing && existing.uid !== purchase.uid) || (linked && linked.uid !== purchase.uid) ||
+      linkedHash === purchase.purchaseTokenHash) {
     return { outcome: "conflict", entitlement: current, updateEntitlement: false } as const;
   }
-  if (existing && purchase.lastEventTimeMs <= existing.lastEventTimeMs) {
+  if (existing && (existing.supersededBy || !shouldApplyPurchaseEvent(existing, purchase.lastEventTimeMs, purchase.eventSource))) {
     return { outcome: "stale", entitlement: current, updateEntitlement: false } as const;
   }
-  const updateEntitlement = current?.source !== "google_play" ||
-    shouldApplyEvent(current.lastEventTimeMs, purchase.lastEventTimeMs);
-  const entitlement: EntitlementRecord | null = updateEntitlement ? {
+  // Reserve even an unseen predecessor so an event arriving later cannot bind or grant it.
+  const superseded: PurchaseRecord | null = linkedHash && purchase.acknowledged && purchase.state !== "SUBSCRIPTION_PENDING"
+    ? { ...(linked ?? { ...purchase, purchaseTokenHash: linkedHash, validUntilMs: null, state: "SUBSCRIPTION_REVOKED" }),
+      supersededBy: linked?.supersededBy ?? purchase.purchaseTokenHash }
+    : null;
+  const candidates = accountPurchases.filter(record => !record.supersededBy &&
+    record.purchaseTokenHash !== purchase.purchaseTokenHash && record.purchaseTokenHash !== superseded?.purchaseTokenHash);
+  candidates.push({ ...purchase, autoRenewing });
+  const eligible = candidates.filter(record => grantsPaidAccess(record, purchase.updatedAtMs));
+  const latest = (a: PurchaseRecord, b: PurchaseRecord) => b.lastEventTimeMs - a.lastEventTimeMs;
+  eligible.sort((a, b) => b.validUntilMs! - a.validUntilMs! || latest(a, b));
+  const selected = eligible[0] ?? candidates.sort(latest)[0]!;
+  if (eligible.length === 0 && current?.state === "TRIAL_ACTIVE" &&
+      current.validUntilMs !== null && current.validUntilMs > purchase.updatedAtMs) {
+    return { outcome: "applied", entitlement: current, updateEntitlement: false, superseded } as const;
+  }
+  const selectedAutoRenewing = selected.autoRenewing ??
+    (current?.productId === selected.productId && current.lastEventTimeMs === selected.lastEventTimeMs
+      ? current.autoRenewing : false);
+  const entitlement: EntitlementRecord = {
     uid: purchase.uid,
-    state: purchase.state,
-    validUntilMs: purchase.validUntilMs,
-    autoRenewing,
-    productId: purchase.productId,
+    state: selected.state,
+    validUntilMs: selected.validUntilMs,
+    autoRenewing: selectedAutoRenewing,
+    productId: selected.productId,
     source: "google_play",
     offlineCacheMaxAgeSec: DEFAULT_OFFLINE_CACHE_MAX_AGE_SEC,
     updatedAtMs: purchase.updatedAtMs,
-    lastEventTimeMs: purchase.lastEventTimeMs,
-  } : current;
-  return { outcome: "applied", entitlement, updateEntitlement } as const;
+    lastEventTimeMs: selected.lastEventTimeMs,
+  };
+  return { outcome: "applied", entitlement, updateEntitlement: true, superseded } as const;
 }

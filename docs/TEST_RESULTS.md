@@ -1,5 +1,43 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #9 · `aio/job-9`
+
+| Thành phần | Kết quả | Đầu ra |
+|---|---|---|
+| Android debug · Gradle 8.13, JDK 21, SDK 36 | `:engine:test` 36/36, `:app:testDebugUnitTest` 12/12, `:app:assembleDebug` đạt. | `android/pipeline9-resume-{android,ui-fix}.log`, `android/{engine,app}/build/test-results/`, `android/app/build/outputs/apk/debug/app-debug.apk` |
+| Android build/lint đầy đủ | App release JVM 12/12. `build lint --continue` vẫn lỗi ở 5 task lint do thiếu phụ thuộc. | `android/pipeline9-resume-full-offline.log`, B10 trong [BLOCKERS.md](../BLOCKERS.md) |
+| Backend · Node 22.13.0 | Cài sạch 208 gói từ cache theo lockfile, TypeScript build đạt, Node 23/23. | `backend/dist/src/firebaseFunctions.js`, `backend/build/pipeline9-clean-{install,test}.log` |
+| Firestore Emulator 1.22.0 | 8/8 với project demo trên loopback. Gồm Rules, xóa với Auth double, trial, ticket/audit, nhiều purchase, thu hồi gói thay thế và HTTP entry point. | `backend/pipeline9-resume-firestore.log` |
+| Admin Web · Node 22.13.0 | Vite đạt, Vitest 9/9. Build dùng các gói đã có và đối chiếu với lockfile. | `admin-web/dist/`, `admin-web/build/pipeline9-resume-web.log` |
+| Landing Web · Node 22.13.0 | Vite đạt, Vitest 4/4. Preview trả 200. Build dùng các gói đã có và đối chiếu với lockfile. | `landing-web/dist/`, `landing-web/build/pipeline9-resume-web.log` |
+
+APK debug 23.917.672 byte, SHA-256 `24172DEFCE7A48D6BE585FBE79D16CF8F3FCF73C4B2B8E7F881A0627A38B06FD`. `apksigner` xác nhận chữ ký v2. Các ca hồi quy mới đã tái hiện lỗi lọc nội dung cũ, lỗi xác nhận Play và lỗi gói bị thay thế trong `backend/pipeline9-resume-{red,play-red,replacement-red}.log`. Preview hai web trả HTTP 200 từ loopback. Computer Use báo trình duyệt không khả dụng trong phiên.
+
+Trên worktree Windows giới hạn quyền ghi, dùng cache Gradle và SDK cục bộ đã sao chép dưới `android/.gradle/`. Đặt `GRADLE_USER_HOME` về thư mục đó, `ANDROID_HOME` về `android/.gradle/sdk`, `ANDROID_USER_HOME` về `android/.gradle/android` và `JAVA_HOME` về JDK 21. Từ `android`, chạy `.\.gradle\distribution\bin\gradle.bat --offline --no-daemon -Pkotlin.compiler.execution.strategy=in-process :engine:test :app:testDebugUnitTest :app:assembleDebug`. Máy có quyền truy cập phụ thuộc dùng Gradle Wrapper và SDK theo cấu hình thông thường.
+
+AVD API 36 chạy APK Alpha với dữ liệu tổng hợp. Ảnh và cây giao diện nằm trong `android/build/pipeline9-ui/`. Các ca `01`–`19` gồm điều hướng, trạng thái rỗng, ca bán hàng, giao diện sáng/tối, che số tiền và chẩn đoán. Ca `20`–`25` gồm bàn phím số, lỗi nhập `0`, không khớp, chọn ảnh thử, mở lại màn và xóa ảnh. Ca `26` ghi nhận lỗi đăng nhập khi thiếu cấu hình. Ca `27`–`30` ghi nhận điều hướng ở 720×1280 và font 200%. Emulator thiếu giọng Việt ngoại tuyến. Kiểm tra âm thanh thực tế và TalkBack còn mở.
+
+Các ca `01`–`30` dùng APK tại checkpoint trước tinh chỉnh công tắc. Ca `31`–`32` dùng APK cuối, xác nhận nhãn nằm trong hàng công tắc có tiêu điểm và thao tác chạm nhãn đổi trạng thái riêng tư.
+
+Xem [nghiệm thu thủ công](ALPHA_ACCEPTANCE.md), [rà soát bảo mật](SECURITY_REVIEW_ALPHA.md) và [blocker](../BLOCKERS.md).
+
+### Kiểm tra hồi quy tìm Android SDK trên Windows
+
+- Khi worktree chưa có `android/local.properties` và tiến trình thiếu `ANDROID_HOME` lẫn `ANDROID_SDK_ROOT`, `gradlew.bat test --dry-run` tái hiện `SDK location not found`. Cùng lệnh đạt sau khi wrapper tự tìm SDK theo `%LOCALAPPDATA%\Android\Sdk`. Log là `android/pipeline9-qa-sdk-{red,green}.log`.
+- CI Windows dùng đường dẫn SDK có khoảng trắng dưới `%LOCALAPPDATA%` để chạy `test :app:assembleDebug` trong điều kiện trên. Lượt chạy cục bộ dùng cùng cách bố trí với SDK trong worktree và `--rerun-tasks`. Engine đạt 36/36, App Debug 12/12 và App Release 12/12. Log là `android/pipeline9-qa-sdk-suite-local.log`.
+- APK debug mới 23.759.425 byte, chữ ký v2 hợp lệ, SHA-256 `6C8762B699FD38A11CBC4A3DCB542F14E93B4DE242D232633F018F7D48196F46`.
+- Chạy lại `build lint --offline --continue` vẫn vướng phụ thuộc tại B10. Backend cài sạch và build thành công, Node 23/23, Firestore Emulator 8/8. Hai web build thành công, Admin 9/9 và Landing 4/4. Cài sạch hai web còn vướng B07.
+
+### Tệp thay đổi trong Pipeline #9
+
+- Android app. `MainActivity.kt`, `PaymentAlertApplication.kt`, `PreferencesRepository.kt`, `AndroidVietnameseTtsEngine.kt`, `MainViewModel.kt`, `MainScreens.kt`, `OfflineVoiceTest.kt`.
+- Android engine. `EntitlementStateMachine.kt`, `SpeechQueueCoordinator.kt`, `EntitlementStateMachineTest.kt`, `SpeechQueueCoordinatorTest.kt`.
+- Backend. `accountDeletion.ts`, `entitlement.ts`, `firebaseFunctions.ts`, `firestoreStore.ts`, `handlers.ts`, `httpHandler.ts`, `memoryStore.ts`, `playVerifier.ts`, `types.ts`, `validation.ts`, `firestore.rules`, `backend.test.ts`, `firestoreEmulator.integration.mjs`, `productionAdapters.test.ts`.
+- Admin Web. `src/App.tsx`, `src/api.ts`, `src/rbac.ts`, `tests/rbac.test.ts`.
+- Landing Web. `src/App.tsx`.
+- Build và CI. `android/gradlew.bat`, `.github/workflows/ci.yml`, `README.md`.
+- Tài liệu. `BLOCKERS.md`, `PROJECT_STATE.md`, `REQUIREMENTS_TRACEABILITY.md`, `TASK_BOARD.md`, `API_SPECIFICATION.md`, `TEST_RESULTS.md`, `ALPHA_ACCEPTANCE.md`, `SECURITY_REVIEW_ALPHA.md`.
+
 ## Pipeline #8 · `aio/job-8` · `PARTIALLY_COMPLETE_BLOCKED`
 
 Mốc Git `86dd6eb` cùng các thay đổi hiện có của Pipeline #8. Kiểm thử dùng dữ liệu tổng hợp.

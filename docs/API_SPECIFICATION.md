@@ -17,13 +17,14 @@ Không trả về stack trace hay thông tin nhạy cảm.
 - `POST /v1/purchases/verify` (Firebase ID token, body: `{ purchaseToken, productId, packageName }`) → xác minh purchase token phía server qua Google Play Developer API, kiểm tra idempotency, đánh dấu acknowledge khi hợp lệ và cập nhật `entitlements/{uid}`.
 - `POST /v1/rtdn` (Pub/Sub push đã xác thực) → xử lý sự kiện Google Play Real-time Developer Notifications, chống trùng và chống sự kiện cũ ghi đè sự kiện mới.
 - `GET /v1/config` (công khai) → trả metadata ngân hàng, phiên bản tối thiểu, feature flags, không chứa bí mật.
-- `POST /v1/support` (Firebase ID token, body: `{ category, message, appVersion, diagnosticConsent }`) → từ chối thông tin nhạy cảm/OTP/thông báo ngân hàng thô.
+- `POST /v1/support` (Firebase ID token, body gồm `category`, `message`, `appVersion`, `diagnosticConsent`) chỉ chấp nhận cặp chủ đề và nhãn hỗ trợ cố định.
 - `POST /v1/account/deletion-requests` (Firebase ID token yêu cầu `auth_time` gần đây) → tạo yêu cầu xóa tài khoản idempotent.
 
 ## Endpoint quản trị (kiểm tra vai trò RBAC phía server + ghi `adminAudit`)
 - `GET /v1/admin/overview` (`super_admin`, `product_admin`, `readonly_analyst`)
 - `GET /v1/admin/support` (`super_admin`, `support_admin`)
-- `PATCH /v1/admin/support/{ticketId}` (`super_admin`, `support_admin`) nhận `{ status, reason }`. Trạng thái là `OPEN`, `IN_REVIEW` hoặc `CLOSED`. Lý do từ 5 đến 300 ký tự và phải qua bộ lọc dữ liệu nhạy cảm. Thay đổi và audit được ghi trong một giao dịch. Gửi lại trạng thái hiện tại trả `200` với ticket hiện tại.
+- `PATCH /v1/admin/support/{ticketId}` (`super_admin`, `support_admin`) nhận `{ status, reason }`. Trạng thái là `OPEN`, `IN_REVIEW` hoặc `CLOSED`. Thay đổi và audit được ghi trong một giao dịch. Gửi lại trạng thái hiện tại trả `200` với ticket hiện tại.
 - `PATCH /v1/admin/banks/{bankId}` (`super_admin`, `product_admin`). Gửi `VERIFIED` qua endpoint này trả `BANK_VERIFICATION_REQUIRED`.
 - `GET /v1/admin/audit` (`super_admin`, `readonly_analyst`)
+- Hai endpoint `PATCH` yêu cầu `reason` có giá trị `INVESTIGATION`, `RESOLUTION` hoặc `CORRECTION`. Audit cũ trả `reason: null` nếu chưa dùng mã. Ticket cũ hiển thị nhãn chủ đề cố định.
 - Không có endpoint nào truy xuất lịch sử giao dịch ngân hàng hoặc thông báo thô của người bán.

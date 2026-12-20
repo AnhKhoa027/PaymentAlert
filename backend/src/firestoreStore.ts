@@ -1,4 +1,5 @@
 import { planPurchaseEvent, planTrialActivation } from "./entitlement.js";
+import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
   BackendStore,
@@ -29,13 +30,18 @@ export interface FirestoreQuerySnapshotLike {
   docs: FirestoreDocSnapshotLike[];
 }
 
-export interface FirestoreCollectionRefLike {
-  doc(id: string): FirestoreDocRefLike;
+export interface FirestoreQueryLike {
   get(): Promise<FirestoreQuerySnapshotLike>;
+}
+
+export interface FirestoreCollectionRefLike extends FirestoreQueryLike {
+  doc(id: string): FirestoreDocRefLike;
+  where(field: string, op: "==", value: string): FirestoreQueryLike;
 }
 
 export interface FirestoreTransactionLike {
   get(ref: FirestoreDocRefLike): Promise<FirestoreDocSnapshotLike>;
+  get(query: FirestoreQueryLike): Promise<FirestoreQuerySnapshotLike>;
   set(ref: FirestoreDocRefLike, data: Record<string, unknown>, options?: { merge?: boolean }): void;
 }
 
@@ -69,7 +75,10 @@ export class FirestoreBackendStore implements BackendStore {
     const trialRef = this.db.collection("trials").doc(record.uid);
     const entitlementRef = this.db.collection("entitlements").doc(record.uid);
     return this.db.runTransaction(async (tx) => {
-      const [trial, entitlement] = await Promise.all([tx.get(trialRef), tx.get(entitlementRef)]);
+      const [trial, entitlement, deletion] = await Promise.all([
+        tx.get(trialRef), tx.get(entitlementRef), tx.get(this.db.collection("deletionRequests").doc(record.uid)),
+      ]);
+      if (deletion.exists) throw new AccountDeletionRequestedError();
       const result = planTrialActivation(
         record,
         trial.exists ? trial.data() as unknown as TrialRecord : null,
@@ -92,16 +101,29 @@ export class FirestoreBackendStore implements BackendStore {
   }
 
   async applyPurchaseEvent(record: PurchaseRecord, autoRenewing: boolean) {
-    const purchaseRef = this.db.collection("purchases").doc(record.purchaseTokenHash);
+    const purchases = this.db.collection("purchases");
+    const purchaseRef = purchases.doc(record.purchaseTokenHash);
     const entitlementRef = this.db.collection("entitlements").doc(record.uid);
     return this.db.runTransaction(async tx => {
-      const [purchase, entitlement] = await Promise.all([tx.get(purchaseRef), tx.get(entitlementRef)]);
+      const [purchase, entitlement, deletion] = await Promise.all([
+        tx.get(purchaseRef), tx.get(entitlementRef), tx.get(this.db.collection("deletionRequests").doc(record.uid)),
+      ]);
+      if (deletion.exists) return { outcome: "deleting" as const, entitlement: null };
+      const [accountPurchases, linked] = await Promise.all([
+        tx.get(purchases.where("uid", "==", record.uid)),
+        record.linkedPurchaseTokenHash ? tx.get(purchases.doc(record.linkedPurchaseTokenHash)) : null,
+      ]);
       const result = planPurchaseEvent(
         record, autoRenewing,
         purchase.exists ? purchase.data() as unknown as PurchaseRecord : null,
         entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
+        accountPurchases.docs.map(doc => doc.data() as unknown as PurchaseRecord),
+        linked?.exists ? linked.data() as unknown as PurchaseRecord : null,
       );
-      if (result.outcome === "applied") tx.set(purchaseRef, { ...record });
+      if (result.outcome === "applied") {
+        if (result.superseded) tx.set(purchases.doc(result.superseded.purchaseTokenHash), { ...result.superseded });
+        tx.set(purchaseRef, { ...record, autoRenewing });
+      }
       if (result.updateEntitlement) tx.set(entitlementRef, { ...result.entitlement });
       return result;
     });
@@ -155,7 +177,11 @@ export class FirestoreBackendStore implements BackendStore {
   }
 
   async createSupportTicket(ticket: SupportTicket): Promise<void> {
-    await this.db.collection("support").doc(ticket.ticketId).set(ticket as unknown as Record<string, unknown>);
+    await this.db.runTransaction(async tx => {
+      const deletion = await tx.get(this.db.collection("deletionRequests").doc(ticket.uid));
+      if (deletion.exists) throw new AccountDeletionRequestedError();
+      tx.set(this.db.collection("support").doc(ticket.ticketId), { ...ticket });
+    });
   }
 
   async listSupportTickets(): Promise<SupportTicket[]> {
@@ -183,7 +209,7 @@ export class FirestoreBackendStore implements BackendStore {
     return snap.exists ? (snap.data() as unknown as DeletionRequest) : null;
   }
 
-  async saveDeletionRequestIfAbsent(req: DeletionRequest): Promise<DeletionRequest> {
+  async saveDeletionRequestIfAbsent(req: Exclude<DeletionRequest, { status: "COMPLETED" }>): Promise<DeletionRequest> {
     const ref = this.db.collection("deletionRequests").doc(req.uid);
     return this.db.runTransaction(async (tx) => {
       const existing = await tx.get(ref);
@@ -220,7 +246,7 @@ export class FirestoreBackendStore implements BackendStore {
       totalTrials: trials.docs.length,
       activeSubscriptions,
       openSupportTickets: support.docs.filter((d) => d.data()?.status === "OPEN").length,
-      pendingDeletionRequests: deletions.docs.filter((d) => d.data()?.status === "PENDING").length,
+      pendingDeletionRequests: deletions.docs.filter(d => d.data()?.status !== "COMPLETED").length,
     };
   }
 }

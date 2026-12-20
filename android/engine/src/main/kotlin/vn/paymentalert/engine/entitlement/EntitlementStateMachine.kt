@@ -51,6 +51,15 @@ object EntitlementStateMachine {
         return effectiveState(snapshot, nowUtcMs) in ACTIVE_STATES
     }
 
+    fun shouldUpdateCache(current: EntitlementSnapshot, incoming: EntitlementSnapshot): Boolean {
+        val receivedAt = incoming.lastSyncedAtUtcMs ?: return false
+        val cachedAt = current.lastSyncedAtUtcMs ?: return true
+        if (receivedAt != cachedAt) return receivedAt > cachedAt
+
+        // Conflicting snapshots with the same server clock value cannot restore access.
+        return !canProcessNotifications(incoming, receivedAt) && canProcessNotifications(current, cachedAt)
+    }
+
     fun statusLabelVi(state: EntitlementState): String = when (state) {
         EntitlementState.TRIAL_ELIGIBLE -> "Đủ điều kiện dùng thử 7 ngày"
         EntitlementState.TRIAL_ACTIVE -> "Đang dùng thử 7 ngày"

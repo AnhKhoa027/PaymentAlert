@@ -1,21 +1,37 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { createAdminApiClient, SUPPORT_STATUSES, type OverviewStats, type SupportStatus, type SupportTicketItem } from "./api";
-import type { AdminTab, AuditEvent, BankMetadata } from "./rbac";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ADMIN_REASON_LABELS, createAdminApiClient, isAdminReason, SUPPORT_STATUSES, type AdminApiResult, type OverviewStats, type SupportStatus, type SupportTicketItem } from "./api";
+import { canAccessTab, type AdminRole, type AdminTab, type AuditEvent, type BankMetadata } from "./rbac";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
+const REASON_OPTIONS = Object.entries(ADMIN_REASON_LABELS).map(([value, label]) =>
+  <option key={value} value={value}>{label}</option>);
 const SUPPORT_LABELS: Record<SupportStatus, string> = {
   OPEN: "Đang mở",
   IN_REVIEW: "Đang xử lý",
   CLOSED: "Đã đóng",
 };
+const TABS: { id: AdminTab; label: string }[] = [
+  { id: "overview", label: "Tổng quan" },
+  { id: "banks", label: "Ngân hàng & Parser" },
+  { id: "support", label: "Yêu cầu hỗ trợ" },
+  { id: "audit", label: "Nhật ký audit" },
+];
+
+interface AdminSession {
+  token: string;
+  role: AdminRole;
+}
 
 export function App() {
   const api = useMemo(() => createAdminApiClient(API_BASE, undefined, import.meta.env.DEV), []);
   // Keep admin session token strictly in memory (never stored in localStorage or logged).
-  const [idToken, setIdToken] = useState<string | null>(null);
+  const sessionRef = useRef<AdminSession | null>(null);
+  const [session, setSession] = useState<AdminSession | null>(null);
   const [tokenInput, setTokenInput] = useState("");
   const [tab, setTab] = useState<AdminTab>("overview");
+  const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -24,56 +40,72 @@ export function App() {
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [audits, setAudits] = useState<AuditEvent[]>([]);
   const [bankReason, setBankReason] = useState<Record<string, string>>({});
+  const [savingBank, setSavingBank] = useState(false);
   const [savingTicket, setSavingTicket] = useState<string | null>(null);
+  const mutationPending = savingBank || savingTicket !== null;
 
-  async function loadTabData(targetTab: AdminTab, token: string) {
-    setLoading(true);
-    setErrorMsg(null);
-    setStatusMsg(null);
-
-    if (targetTab === "overview") {
-      const res = await api.getOverview(token);
-      if (!res.ok) {
-        setOverview(null);
-        setErrorMsg(`[${res.code}] ${res.message}`);
-      } else {
-        setOverview(res.data);
-      }
-    } else if (targetTab === "banks") {
-      const res = await api.getPublicConfig();
-      if (!res.ok) {
-        setBanks([]);
-        setErrorMsg(`[${res.code}] ${res.message}`);
-      } else {
-        setBanks(Array.isArray(res.data.banks) ? res.data.banks : []);
-      }
-    } else if (targetTab === "support") {
-      const res = await api.getSupportTickets(token);
-      if (!res.ok) {
-        setTickets([]);
-        setErrorMsg(`[${res.code}] ${res.message}`);
-      } else {
-        setTickets(Array.isArray(res.data.items) ? res.data.items : []);
-      }
-    } else if (targetTab === "audit") {
-      const res = await api.getAuditLogs(token);
-      if (!res.ok) {
-        setAudits([]);
-        setErrorMsg(`[${res.code}] ${res.message}`);
-      } else {
-        setAudits(Array.isArray(res.data.items) ? res.data.items : []);
-      }
-    }
+  function clearSession(error: string | null = null) {
+    sessionRef.current = null;
+    setSession(null);
+    setTokenInput("");
+    setOverview(null);
+    setBanks([]);
+    setTickets([]);
+    setAudits([]);
+    setBankReason({});
+    setSavingBank(false);
+    setSavingTicket(null);
     setLoading(false);
+    setLoadFailed(false);
+    setErrorMsg(error);
+    setStatusMsg(error ? null : "Đã đăng xuất và xóa phiên trên trình duyệt.");
+  }
+
+  function showError(error: { status: number; code: string; message: string }) {
+    if (error.status === 401) {
+      clearSession("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+    } else {
+      setErrorMsg(`[${error.code}] ${error.message}`);
+    }
   }
 
   useEffect(() => {
-    if (!idToken) return;
-    void loadTabData(tab, idToken);
-  }, [tab, idToken]);
+    if (!session || !canAccessTab(session.role, tab)) return;
+    let active = true;
+
+    async function load<T>(result: Promise<AdminApiResult<T>>, apply: (data: T) => void) {
+      const value = await result;
+      if (!active || sessionRef.current !== session) return;
+      if (value.ok) {
+        apply(value.data);
+      } else {
+        setLoadFailed(true);
+        showError(value);
+      }
+      setLoading(false);
+    }
+
+    switch (tab) {
+      case "overview": void load(api.getOverview(session.token), setOverview); break;
+      case "banks": void load(api.getPublicConfig(), data => setBanks(Array.isArray(data.banks) ? data.banks : [])); break;
+      case "support": void load(api.getSupportTickets(session.token), data => setTickets(Array.isArray(data.items) ? data.items : [])); break;
+      case "audit": void load(api.getAuditLogs(session.token), data => setAudits(Array.isArray(data.items) ? data.items : [])); break;
+    }
+    return () => { active = false; };
+  }, [api, reload, session, tab]);
+
+  function loadTab(target: AdminTab) {
+    setLoading(true);
+    setLoadFailed(false);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setTab(target);
+    setReload(current => current + 1);
+  }
 
   async function handleSignIn(e: FormEvent) {
     e.preventDefault();
+    if (loading || sessionRef.current) return;
     const candidate = tokenInput.trim();
     if (!candidate) {
       setErrorMsg("Vui lòng nhập Firebase Admin ID Token.");
@@ -81,56 +113,42 @@ export function App() {
     }
     setLoading(true);
     setErrorMsg(null);
-    const probe = await api.getOverview(candidate);
-    if (probe.ok) {
-      setTab("overview");
-      setOverview(probe.data);
-    } else {
-      const supportProbe = probe.status === 403 ? await api.getSupportTickets(candidate) : probe;
-      if (!supportProbe.ok) {
-        setErrorMsg(`[${supportProbe.code}] ${supportProbe.message}`);
-        setLoading(false);
-        return;
-      }
-      setTab("support");
+    setStatusMsg(null);
+    const result = await api.getSession(candidate);
+    if (!result.ok) {
+      setErrorMsg(`[${result.code}] ${result.message}`);
+      setLoading(false);
+      return;
     }
-    setIdToken(candidate);
+    const nextSession = { token: candidate, role: result.data.role };
+    sessionRef.current = nextSession;
+    setTab(canAccessTab(nextSession.role, "overview") ? "overview" : "support");
+    setSession(nextSession);
     setTokenInput("");
     setStatusMsg("Đã xác thực với máy chủ quản trị.");
-    setLoading(false);
   }
 
-  function handleSignOut() {
-    setIdToken(null);
-    setTokenInput("");
-    setOverview(null);
-    setBanks([]);
-    setTickets([]);
-    setAudits([]);
-    setErrorMsg(null);
-    setStatusMsg("Đã đăng xuất và xóa phiên trên trình duyệt.");
-  }
-
-  async function handleUpdateBank(bankId: string, status: BankMetadata["status"]) {
-    if (!idToken) return;
+  async function handleUpdateBank(bankId: string, status: "EXPERIMENTAL" | "TEMPORARILY_UNSUPPORTED") {
+    if (!session || !canAccessTab(session.role, "banks") || mutationPending) return;
     const reason = bankReason[bankId] ?? "";
-    setLoading(true);
+    setSavingBank(true);
     setErrorMsg(null);
     setStatusMsg(null);
-    const res = await api.updateBankMetadata(idToken, bankId, { status, reason });
+    const res = await api.updateBankMetadata(session.token, bankId, { status, reason });
+    if (sessionRef.current !== session) return;
     if (!res.ok) {
-      setErrorMsg(`[${res.code}] ${res.message}`);
+      showError(res);
     } else {
       setBanks((prev) => prev.map((b) => (b.bankId === bankId ? res.data : b)));
       setBankReason((prev) => ({ ...prev, [bankId]: "" }));
       setStatusMsg(`Đã cập nhật ${bankId} và ghi nhật ký audit.`);
     }
-    setLoading(false);
+    setSavingBank(false);
   }
 
   async function handleSupportUpdate(e: FormEvent<HTMLFormElement>, ticket: SupportTicketItem) {
     e.preventDefault();
-    if (!idToken || savingTicket) return;
+    if (!session || !canAccessTab(session.role, "support") || mutationPending) return;
     const form = e.currentTarget;
     const fields = new FormData(form);
     const status = SUPPORT_STATUSES.find(value => value === fields.get("status"));
@@ -139,26 +157,17 @@ export function App() {
     setSavingTicket(ticket.ticketId);
     setErrorMsg(null);
     setStatusMsg(null);
-    try {
-      const result = await api.updateSupportStatus(idToken, ticket.ticketId, status, reason);
-      if (result.ok) {
-        form.reset();
-        setTickets(current => current.map(item => item.ticketId === ticket.ticketId ? result.data : item));
-        setStatusMsg("Đã lưu trạng thái yêu cầu hỗ trợ.");
-      } else {
-        setErrorMsg(result.message);
-      }
-    } finally {
-      setSavingTicket(null);
+    const result = await api.updateSupportStatus(session.token, ticket.ticketId, status, reason);
+    if (sessionRef.current !== session) return;
+    if (result.ok) {
+      form.reset();
+      setTickets(current => current.map(item => item.ticketId === ticket.ticketId ? result.data : item));
+      setStatusMsg("Đã lưu trạng thái yêu cầu hỗ trợ.");
+    } else {
+      showError(result);
     }
+    setSavingTicket(null);
   }
-
-  const tabs: { id: AdminTab; label: string }[] = [
-    { id: "overview", label: "Tổng quan" },
-    { id: "banks", label: "Ngân hàng & Parser" },
-    { id: "support", label: "Yêu cầu hỗ trợ" },
-    { id: "audit", label: "Nhật ký audit" },
-  ];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -170,11 +179,10 @@ export function App() {
               Quyền vai trò (RBAC) được kiểm tra hoàn toàn ở máy chủ — không truy cập lịch sử giao dịch ngân hàng
             </p>
           </div>
-          {idToken && (
+          {session && (
             <button
               type="button"
-              onClick={handleSignOut}
-              disabled={savingTicket !== null}
+              onClick={() => clearSession()}
               className="rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-sm font-medium hover:bg-slate-100"
             >
               Đăng xuất
@@ -202,7 +210,7 @@ export function App() {
           </div>
         )}
 
-        {!idToken ? (
+        {!session ? (
           <section className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-6">
             <h2 className="text-lg font-semibold">Đăng nhập quản trị</h2>
             <p className="mt-1 text-sm text-slate-600">
@@ -216,6 +224,8 @@ export function App() {
                 id="admin-token"
                 type="password"
                 autoComplete="off"
+                required
+                disabled={loading}
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="Dán ID token..."
@@ -233,13 +243,13 @@ export function App() {
         ) : (
           <>
             <nav aria-label="Điều hướng quản trị" className="flex flex-wrap gap-2">
-              {tabs.map((item) => (
+              {TABS.filter(item => canAccessTab(session.role, item.id)).map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => { if (tab !== item.id) loadTab(item.id); }}
                   aria-current={tab === item.id ? "page" : undefined}
-                  disabled={savingTicket !== null}
+                  disabled={mutationPending}
                   className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
                     tab === item.id
                       ? "bg-merchant text-white"
@@ -253,6 +263,10 @@ export function App() {
 
             {loading ? (
               <p role="status" className="text-sm text-slate-600">Đang tải dữ liệu từ máy chủ...</p>
+            ) : loadFailed ? (
+              <button type="button" onClick={() => loadTab(tab)} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-100">
+                Tải lại dữ liệu
+              </button>
             ) : tab === "overview" && overview ? (
               <section className="grid gap-4 md:grid-cols-4">
                 <StatBox label="Tổng lượt dùng thử" value={String(overview.totalTrials)} />
@@ -260,15 +274,18 @@ export function App() {
                 <StatBox label="Yêu cầu hỗ trợ đang mở" value={String(overview.openSupportTickets)} />
                 <StatBox label="Yêu cầu xóa TK chờ xử lý" value={String(overview.pendingDeletionRequests)} />
               </section>
+            ) : tab === "banks" && banks.length === 0 ? (
+              <p className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Chưa có dữ liệu ngân hàng.</p>
             ) : tab === "banks" ? (
-              <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+              <section aria-label="Danh sách ngân hàng" tabIndex={0} className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+                {savingBank && <p role="status" className="px-4 py-2 text-sm">Đang lưu thay đổi...</p>}
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-600">
                     <tr>
-                      <th className="px-4 py-3">Ngân hàng</th>
-                      <th className="px-4 py-3">Trạng thái</th>
-                      <th className="px-4 py-3">Lý do cập nhật (audit)</th>
-                      <th className="px-4 py-3">Thao tác</th>
+                      <th scope="col" className="px-4 py-3">Ngân hàng</th>
+                      <th scope="col" className="px-4 py-3">Trạng thái</th>
+                      <th scope="col" className="px-4 py-3">Lý do cập nhật (audit)</th>
+                      <th scope="col" className="px-4 py-3">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -283,19 +300,22 @@ export function App() {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <input
-                            type="text"
+                          <select
                             aria-label={`Lý do cập nhật ${b.displayName}`}
+                            disabled={savingBank}
                             value={bankReason[b.bankId] ?? ""}
                             onChange={(e) => setBankReason((prev) => ({ ...prev, [b.bankId]: e.target.value }))}
-                            placeholder="Nhập lý do (tối thiểu 5 ký tự)"
-                            className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                          />
+                            className="w-full min-w-32 rounded border border-slate-300 px-2 py-1 text-xs"
+                          >
+                            <option value="">Chọn lý do</option>
+                            {REASON_OPTIONS}
+                          </select>
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex gap-2">
                             <button
                               type="button"
+                              disabled={savingBank}
                               onClick={() => handleUpdateBank(b.bankId, "TEMPORARILY_UNSUPPORTED")}
                               className="rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100"
                             >
@@ -303,6 +323,7 @@ export function App() {
                             </button>
                             <button
                               type="button"
+                              disabled={savingBank}
                               onClick={() => handleUpdateBank(b.bankId, "EXPERIMENTAL")}
                               className="rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100"
                             >
@@ -325,8 +346,8 @@ export function App() {
                     {tickets.map((t) => (
                       <li key={t.ticketId} className="rounded-xl border border-slate-200 p-4 text-sm">
                         <p className="font-semibold">{t.category} • {SUPPORT_LABELS[t.status]}</p>
-                        <p className="mt-1 text-slate-700">{t.message}</p>
-                        <p className="mt-1 text-xs text-slate-500">App v{t.appVersion}</p>
+                        <p className="mt-1 break-words text-slate-700">{t.message}</p>
+                        {t.appVersion && <p className="mt-1 text-xs text-slate-500">App v{t.appVersion}</p>}
                         <form key={t.status} onSubmit={e => void handleSupportUpdate(e, t)}>
                           <fieldset disabled={savingTicket !== null} className="mt-3 grid gap-2 sm:grid-cols-2">
                             <label className="grid gap-1">
@@ -337,7 +358,10 @@ export function App() {
                             </label>
                             <label className="grid gap-1">
                               Lý do cập nhật
-                              <input name="reason" required minLength={5} maxLength={300} className="rounded border border-slate-300 px-2 py-1" />
+                              <select name="reason" required defaultValue="" className="rounded border border-slate-300 px-2 py-1">
+                                <option value="" disabled>Chọn lý do</option>
+                                {REASON_OPTIONS}
+                              </select>
                             </label>
                             <button type="submit" className="justify-self-start rounded border border-slate-300 px-3 py-1 disabled:opacity-60">
                               {savingTicket === t.ticketId ? "Đang lưu..." : "Lưu trạng thái"}
@@ -359,8 +383,8 @@ export function App() {
                     {audits.map((a) => (
                       <li key={a.eventId} className="rounded-xl border border-slate-200 p-4 text-sm">
                         <p className="font-semibold">{a.action} → {a.targetId}</p>
-                        <p className="mt-1 text-slate-700">Lý do: {a.reason}</p>
-                        <p className="mt-1 text-xs text-slate-500">Actor: {a.actorRole} ({a.actorUid})</p>
+                        <p className="mt-1 break-words text-slate-700">Lý do: {isAdminReason(a.reason) ? ADMIN_REASON_LABELS[a.reason] : "Bản ghi cũ"}</p>
+                        <p className="mt-1 break-words text-xs text-slate-500">Người thực hiện: {a.actorRole} ({a.actorUid})</p>
                       </li>
                     ))}
                   </ul>

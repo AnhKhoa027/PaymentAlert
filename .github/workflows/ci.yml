@@ -32,15 +32,18 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Run Android tests and build debug APK using the worktree SDK configuration
+      - name: Run Android tests on Windows without explicit SDK configuration
         run: |
           $sdk = $env:ANDROID_HOME
           if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
           if (-not $sdk -or -not (Test-Path -LiteralPath (Join-Path $sdk 'platforms/android-36/android.jar') -PathType Leaf)) {
             throw 'Install Android SDK Platform 36 before running Gradle.'
           }
-          Set-Content -LiteralPath local.properties -Value ('sdk.dir=' + $sdk.Replace('\', '/')) -Encoding ascii
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'PaymentAlert SDK discovery'
+          $sdkParent = New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'Android')
+          New-Item -ItemType Junction -Path (Join-Path $sdkParent.FullName 'Sdk') -Target $sdk | Out-Null
           Remove-Item Env:ANDROID_HOME, Env:ANDROID_SDK_ROOT -ErrorAction SilentlyContinue
+          if (Test-Path -LiteralPath local.properties) { throw 'SDK discovery requires a fresh worktree.' }
           .\gradlew.bat test :app:assembleDebug --no-daemon
 
   backend:

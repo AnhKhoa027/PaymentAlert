@@ -3,6 +3,29 @@ import { createAdminApiClient } from "../src/api";
 import { canAccessTab } from "../src/rbac";
 
 describe("admin RBAC & authenticated API client", () => {
+  it("accepts only server-confirmed admin roles for the current session", async () => {
+    const mockFetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ role: "support_admin" }) }));
+    const client = createAdminApiClient("https://api.example.com", mockFetch);
+
+    expect(await client.getSession(null)).toMatchObject({ ok: false, code: "UNAUTHENTICATED" });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(await client.getSession("synthetic-token")).toEqual({ ok: true, data: { role: "support_admin" } });
+    expect(mockFetch).toHaveBeenCalledWith(
+      "https://api.example.com/v1/admin/session",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer synthetic-token" }) }),
+    );
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ role: "unknown" }) });
+    expect(await client.getSession("synthetic-token")).toMatchObject({ ok: false, code: "INVALID_SESSION" });
+  });
+
+  it("preserves unauthorized status when an intermediary returns a non-JSON response", async () => {
+    const client = createAdminApiClient("https://api.example.com", async () => ({
+      ok: false, status: 401, json: async () => { throw new SyntaxError(); },
+    }));
+
+    expect(await client.getSession("synthetic-token")).toMatchObject({ ok: false, status: 401, code: "HTTP_401" });
+  });
+
   it("never sends bearer tokens to an unsafe API base", async () => {
     for (const base of [
       "http://admin.example.com",
@@ -87,6 +110,12 @@ describe("admin RBAC & authenticated API client", () => {
     if (!res.ok) {
       expect(res.code).toBe("REASON_REQUIRED");
     }
+    expect(await client.updateBankMetadata("tok-admin", "../audit", {
+      status: "EXPERIMENTAL", reason: "RESOLUTION",
+    })).toMatchObject({ ok: false, code: "INVALID_BANK_ID" });
+    expect(await client.updateBankMetadata("tok-admin", "mbbank", {
+      status: "EXPERIMENTAL", reason: "a".repeat(301),
+    })).toMatchObject({ ok: false, code: "REASON_REQUIRED" });
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
@@ -94,14 +123,14 @@ describe("admin RBAC & authenticated API client", () => {
     const mockFetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ status: "CLOSED" }) }));
     const client = createAdminApiClient("https://api.example.com", mockFetch);
     const ticketId = "c4a40a54-f398-4316-baa9-2a4d8054eb45";
-    expect(await client.updateSupportStatus("synthetic-token", "../audit", "CLOSED", "Đã xử lý")).toMatchObject({
+    expect(await client.updateSupportStatus("synthetic-token", "../audit", "CLOSED", "RESOLUTION")).toMatchObject({
       ok: false, code: "INVALID_TICKET_ID",
     });
-    expect(await client.updateSupportStatus("synthetic-token", ticketId, "CLOSED", "x")).toMatchObject({
+    expect(await client.updateSupportStatus("synthetic-token", ticketId, "CLOSED", "Nội dung tổng hợp ngoài danh sách")).toMatchObject({
       ok: false, code: "REASON_REQUIRED",
     });
     expect(mockFetch).not.toHaveBeenCalled();
-    expect(await client.updateSupportStatus("synthetic-token", ticketId, "CLOSED", " Đã xử lý ")).toMatchObject({
+    expect(await client.updateSupportStatus("synthetic-token", ticketId, "CLOSED", "RESOLUTION")).toMatchObject({
       ok: true, data: { status: "CLOSED" },
     });
     expect(mockFetch).toHaveBeenCalledWith(
@@ -109,7 +138,7 @@ describe("admin RBAC & authenticated API client", () => {
       expect.objectContaining({
         method: "PATCH",
         headers: expect.objectContaining({ Authorization: "Bearer synthetic-token" }),
-        body: JSON.stringify({ status: "CLOSED", reason: "Đã xử lý" }),
+        body: JSON.stringify({ status: "CLOSED", reason: "RESOLUTION" }),
       }),
     );
   });

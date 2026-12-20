@@ -35,6 +35,11 @@ set APP_HOME=%DIRNAME%
 @rem Resolve any "." and ".." in APP_HOME to make it shorter.
 for %%i in ("%APP_HOME%") do set APP_HOME=%%~fi
 
+@rem Discover the Android Studio default SDK for fresh Windows worktrees.
+if not defined ANDROID_HOME if not defined ANDROID_SDK_ROOT if defined LOCALAPPDATA if not exist "%APP_HOME%\local.properties" if exist "%LOCALAPPDATA%\Android\Sdk\platforms\" (
+    set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
+)
+
 @rem Add default JVM options here. You can also use JAVA_OPTS and GRADLE_OPTS to pass JVM options to this script.
 set DEFAULT_JVM_OPTS="-Xmx64m" "-Xms64m"
 

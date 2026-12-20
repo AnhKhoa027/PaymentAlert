@@ -2,12 +2,17 @@ package vn.paymentalert.app
 
 import android.app.Application
 import androidx.room.Room
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import vn.paymentalert.app.data.PaymentAlertRepository
 import vn.paymentalert.app.data.local.PaymentAlertDatabase
 import vn.paymentalert.app.data.local.PreferencesRepository
@@ -50,23 +55,50 @@ class PaymentAlertApplication : Application() {
     internal lateinit var session: FirebaseSession
         private set
 
+    private val entitlementLock = Mutex()
+    private var entitlementGeneration = 0L
+
+    internal suspend fun invalidateAccountEntitlement(uid: String) = entitlementLock.withLock {
+        entitlementGeneration++
+        preferencesRepository.clearEntitlementCache(uid)
+    }
+
     internal suspend fun requestAccountEntitlement(
         request: suspend (String) -> ApiResult<EntitlementSnapshot>,
     ): ApiResult<EntitlementSnapshot> {
         val uid = session.currentUid ?: return ApiResult.Error("UNAUTHENTICATED", "Vui lòng đăng nhập Google.")
+        val generation = entitlementLock.withLock { entitlementGeneration }
         val token = try {
             session.idTokenFor(uid)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: FirebaseAuthInvalidUserException) {
+            invalidateAccountEntitlement(uid)
+            return ApiResult.Error("UNAUTHENTICATED", "Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.")
         } catch (_: Exception) {
             return ApiResult.Error("AUTH_UNAVAILABLE", "Không thể xác thực phiên đăng nhập. Vui lòng thử lại.")
         }
         val result = request(token)
-        if (session.currentUid != uid) {
-            return ApiResult.Error("ACCOUNT_CHANGED", "Tài khoản đã thay đổi. Vui lòng thử lại.")
+        return entitlementLock.withLock {
+            if (session.currentUid != uid || generation != entitlementGeneration) {
+                return@withLock ApiResult.Error("ACCOUNT_CHANGED", "Quyền sử dụng đã thay đổi. Vui lòng thử lại.")
+            }
+            when (result) {
+                is ApiResult.Success -> {
+                    val current = preferencesRepository.preferencesFlow.first().entitlementFor(uid)
+                    if (EntitlementStateMachine.shouldUpdateCache(current, result.data)) {
+                        preferencesRepository.updateEntitlementCache(uid, result.data)
+                    } else if (current != result.data) {
+                        return@withLock result.copy(data = current)
+                    }
+                }
+                is ApiResult.Error -> if (result.httpStatus == 401 || result.httpStatus == 403) {
+                    entitlementGeneration++
+                    preferencesRepository.clearEntitlementCache(uid)
+                } else Unit
+            }
+            result
         }
-        if (result is ApiResult.Success) preferencesRepository.updateEntitlementCache(uid, result.data)
-        return result
     }
 
     override fun onCreate() {
@@ -84,6 +116,12 @@ class PaymentAlertApplication : Application() {
         preferencesRepository = PreferencesRepository(this)
         bankRegistry = BankRegistry()
         ttsEngine = AndroidVietnameseTtsEngine(this).also { it.initialize() }
+        applicationScope.launch(Dispatchers.Main) {
+            preferencesRepository.preferencesFlow
+                .map { it.speechRate to it.speechPitch }
+                .distinctUntilChanged()
+                .collect { (rate, pitch) -> ttsEngine.updateVoiceSettings(rate, pitch) }
+        }
         speechQueue = SpeechQueueCoordinator(maxQueueSize = 20, canSpeak = { item ->
             if (item.isTest) {
                 true

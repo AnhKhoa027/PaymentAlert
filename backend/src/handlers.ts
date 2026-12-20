@@ -3,17 +3,21 @@ import {
   REAUTH_MAX_AGE_SECONDS,
   TRIAL_DURATION_MS,
   resolveEffectiveEntitlement,
+  shouldApplyPurchaseEvent,
 } from "./entitlement.js";
 import type {
   AdminRole,
+  AdminAuditEvent,
   ApiRequest,
   ApiResponse,
   BackendStore,
   ParserStatus,
   PurchaseVerifier,
+  SupportTicket,
 } from "./types.js";
 import {
-  SUPPORTED_CATEGORIES,
+  ADMIN_REASONS,
+  SUPPORT_TOPICS,
   containsSensitiveBankingData,
   errorResponse,
   hashPurchaseToken,
@@ -35,6 +39,20 @@ const VALID_PARSER_STATUSES: ReadonlySet<ParserStatus> = new Set([
   "TEMPORARILY_UNSUPPORTED",
   "DISABLED",
 ]);
+const ADMIN_ROLES: readonly AdminRole[] = ["super_admin", "support_admin", "product_admin", "readonly_analyst"];
+
+function supportTicketResponse(ticket: SupportTicket) {
+  const { ticketId, category, appVersion, status, createdAtMs } = ticket;
+  const topic = SUPPORT_TOPICS.get(category);
+  return { ticketId, category: topic ? category : "legacy", message: topic ?? "Yêu cầu hỗ trợ cũ",
+    appVersion: isVersionLabel(appVersion) ? appVersion : null, status, createdAtMs };
+}
+
+function adminAuditResponse(event: AdminAuditEvent) {
+  const { eventId, actorUid, actorRole, action, targetType, targetId, createdAtMs, reason } = event;
+  return { eventId, actorUid, actorRole, action, targetType, targetId, createdAtMs,
+    reason: ADMIN_REASONS.has(reason) ? reason : null };
+}
 
 function requireAuth(req: ApiRequest): ApiResponse | null {
   if (!req.auth || !req.auth.uid) {
@@ -63,6 +81,11 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "GET" && path === "/v1/config") {
       const cfg = await deps.store.getPublicConfig();
       return { status: 200, body: { ...cfg, serverTimeMs: nowMs() } };
+    }
+
+    if (req.auth && !(method === "POST" && path === "/v1/account/deletion-requests") &&
+        await deps.store.getDeletionRequest(req.auth.uid)) {
+      return errorResponse(403, "ACCOUNT_DELETION_REQUESTED", "Tài khoản đã được yêu cầu xóa.", req.requestId);
     }
 
     // Current user entitlement
@@ -145,6 +168,7 @@ export function createApiRouter(deps: RouterDependencies) {
       const t = nowMs();
       const { outcome, entitlement } = await deps.store.applyPurchaseEvent({
         purchaseTokenHash: tokenHash,
+        ...(verified.linkedPurchaseTokenHash && { linkedPurchaseTokenHash: verified.linkedPurchaseTokenHash }),
         uid,
         productId: verified.productId,
         packageName: verified.packageName,
@@ -152,10 +176,14 @@ export function createApiRouter(deps: RouterDependencies) {
         validUntilMs: verified.validUntilMs,
         acknowledged: verified.acknowledged,
         lastEventTimeMs: verified.eventTimeMs,
+        eventSource: "verification",
         updatedAtMs: t,
       }, verified.autoRenewing);
       if (outcome === "conflict") {
         return errorResponse(409, "TOKEN_ALREADY_BOUND", "Giao dịch mua này đã gắn với tài khoản khác.", req.requestId);
+      }
+      if (outcome === "deleting") {
+        return errorResponse(403, "ACCOUNT_DELETION_REQUESTED", "Tài khoản đã được yêu cầu xóa.", req.requestId);
       }
 
       return {
@@ -191,7 +219,7 @@ export function createApiRouter(deps: RouterDependencies) {
           (body.productId !== undefined && body.productId !== purchase.productId)) {
         return errorResponse(400, "INVALID_RTDN_PRODUCT", "Gói thuê bao của sự kiện không hợp lệ.", req.requestId);
       }
-      if (eventTimeMs <= purchase.lastEventTimeMs) {
+      if (purchase.supersededBy || !shouldApplyPurchaseEvent(purchase, eventTimeMs, "rtdn")) {
         return { status: 200, body: { ignored: true, reason: "out_of_order_event" } };
       }
 
@@ -209,14 +237,17 @@ export function createApiRouter(deps: RouterDependencies) {
         ? "SUBSCRIPTION_REVOKED" : verified.state;
       const { outcome } = await deps.store.applyPurchaseEvent({
         ...purchase,
+        ...(verified.linkedPurchaseTokenHash && { linkedPurchaseTokenHash: verified.linkedPurchaseTokenHash }),
         state,
         validUntilMs: verified.validUntilMs,
         acknowledged: verified.acknowledged,
         lastEventTimeMs: eventTimeMs,
+        eventSource: "rtdn",
         updatedAtMs: t,
       }, verified.autoRenewing);
       if (outcome !== "applied") {
-        return { status: 200, body: { ignored: true, reason: "out_of_order_event" } };
+        const reason = outcome === "deleting" ? "account_deletion_requested" : "out_of_order_event";
+        return { status: 200, body: { ignored: true, reason } };
       }
 
       return { status: 200, body: { updated: true, state } };
@@ -238,12 +269,10 @@ export function createApiRouter(deps: RouterDependencies) {
       }
       const diagnosticConsent = body.diagnosticConsent === true;
 
-      if (!SUPPORTED_CATEGORIES.has(category)) {
-        return errorResponse(400, "INVALID_CATEGORY", "Danh mục hỗ trợ không hợp lệ.", req.requestId);
-      }
       if (!isNonEmptyString(message, 5, 2000)) {
         return errorResponse(400, "INVALID_MESSAGE", "Nội dung yêu cầu cần từ 5 đến 2000 ký tự.", req.requestId);
       }
+
       if (containsSensitiveBankingData(message)) {
         return errorResponse(
           400,
@@ -253,18 +282,28 @@ export function createApiRouter(deps: RouterDependencies) {
         );
       }
 
+      const topicLabel = SUPPORT_TOPICS.get(category);
+      if (!topicLabel || message !== topicLabel) {
+        return errorResponse(400, "INVALID_SUPPORT_TOPIC", "Vui lòng chọn một chủ đề hỗ trợ có sẵn.", req.requestId);
+      }
       const ticketId = randomUUID();
       await deps.store.createSupportTicket({
         ticketId,
         uid: req.auth!.uid,
         category,
-        message,
+        message: topicLabel,
         appVersion,
         diagnosticConsent,
         status: "OPEN",
         createdAtMs: nowMs(),
       });
       return { status: 201, body: { ticketId, status: "OPEN" } };
+    }
+
+    if (method === "GET" && path === "/v1/admin/session") {
+      const roleErr = requireRole(req, ADMIN_ROLES);
+      if (roleErr) return roleErr;
+      return { status: 200, body: { role: req.auth!.role! } };
     }
 
     // Account deletion request (requires recent authentication, idempotent)
@@ -306,7 +345,7 @@ export function createApiRouter(deps: RouterDependencies) {
       const roleErr = requireRole(req, ["super_admin", "support_admin"]);
       if (roleErr) return roleErr;
       const items = await deps.store.listSupportTickets();
-      return { status: 200, body: { items } };
+      return { status: 200, body: { items: items.map(supportTicketResponse) } };
     }
 
     const ticketMatch = /^\/v1\/admin\/support\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(path);
@@ -318,12 +357,9 @@ export function createApiRouter(deps: RouterDependencies) {
       if (status !== "OPEN" && status !== "IN_REVIEW" && status !== "CLOSED") {
         return errorResponse(400, "INVALID_SUPPORT_STATUS", "Trạng thái yêu cầu hỗ trợ không hợp lệ.", req.requestId);
       }
-      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
-      if (!isNonEmptyString(reason, 5, 300)) {
-        return errorResponse(400, "REASON_REQUIRED", "Lý do cập nhật cần từ 5 đến 300 ký tự.", req.requestId);
-      }
-      if (containsSensitiveBankingData(reason)) {
-        return errorResponse(400, "SENSITIVE_DATA_REJECTED", "Vui lòng bỏ thông tin ngân hàng nhạy cảm khỏi lý do.", req.requestId);
+      const reason = body.reason;
+      if (typeof reason !== "string" || !ADMIN_REASONS.has(reason)) {
+        return errorResponse(400, "REASON_REQUIRED", "Vui lòng chọn lý do cập nhật.", req.requestId);
       }
       const updated = await deps.store.updateSupportStatus(status, {
         eventId: randomUUID(),
@@ -338,7 +374,7 @@ export function createApiRouter(deps: RouterDependencies) {
       if (!updated) {
         return errorResponse(404, "TICKET_NOT_FOUND", "Không tìm thấy yêu cầu hỗ trợ.", req.requestId);
       }
-      return { status: 200, body: updated };
+      return { status: 200, body: supportTicketResponse(updated) };
     }
 
     // Admin audit logs
@@ -346,7 +382,7 @@ export function createApiRouter(deps: RouterDependencies) {
       const roleErr = requireRole(req, ["super_admin", "readonly_analyst"]);
       if (roleErr) return roleErr;
       const items = await deps.store.listAuditEvents();
-      return { status: 200, body: { items } };
+      return { status: 200, body: { items: items.map(adminAuditResponse) } };
     }
 
     // Admin bank metadata update (requires reason + writes append-only audit event)
@@ -356,12 +392,9 @@ export function createApiRouter(deps: RouterDependencies) {
       if (roleErr) return roleErr;
       const bankId = bankMatch[1]!;
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
-      if (!isNonEmptyString(reason, 5, 300)) {
-        return errorResponse(400, "REASON_REQUIRED", "Bắt buộc nhập lý do thay đổi để ghi nhật ký audit.", req.requestId);
-      }
-      if (containsSensitiveBankingData(reason)) {
-        return errorResponse(400, "SENSITIVE_DATA_REJECTED", "Vui lòng bỏ thông tin ngân hàng nhạy cảm khỏi lý do thay đổi.", req.requestId);
+      const reason = body.reason;
+      if (typeof reason !== "string" || !ADMIN_REASONS.has(reason)) {
+        return errorResponse(400, "REASON_REQUIRED", "Vui lòng chọn lý do cập nhật.", req.requestId);
       }
 
       const patch: { status?: ParserStatus; parserVersion?: string } = {};

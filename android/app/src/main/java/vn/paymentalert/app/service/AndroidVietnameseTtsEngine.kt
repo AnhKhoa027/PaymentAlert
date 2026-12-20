@@ -7,19 +7,22 @@ import android.media.AudioManager
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import vn.paymentalert.engine.speech.SpeechSink
-import java.util.Locale
 
 data class TtsStatus(
     val initialized: Boolean = false,
     val vietnameseAvailable: Boolean = false,
     val lastError: String? = null,
 )
+
+internal fun isInstalledOfflineVietnameseVoice(language: String, requiresNetwork: Boolean, isInstalled: Boolean): Boolean =
+    language == "vi" && !requiresNetwork && isInstalled
 
 class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -48,12 +51,10 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
                 return@TextToSpeech
             }
             val instance = tts ?: return@TextToSpeech
-            val viLocale = Locale.forLanguageTag("vi-VN")
-            val availability = instance.isLanguageAvailable(viLocale)
-            val viOk = availability >= TextToSpeech.LANG_AVAILABLE
-            if (viOk) {
-                instance.language = viLocale
-            }
+            val viOk = instance.voices.orEmpty()
+                .filter { it.isOfflineVietnamese() }
+                .sortedByDescending { it.locale.country == "VN" }
+                .any { voice -> instance.setVoice(voice) == TextToSpeech.SUCCESS }
             instance.setSpeechRate(speechRate)
             instance.setPitch(speechPitch)
             instance.setAudioAttributes(
@@ -86,7 +87,7 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
             _status.value = TtsStatus(
                 initialized = true,
                 vietnameseAvailable = viOk,
-                lastError = if (viOk) null else "Thiếu gói giọng đọc tiếng Việt (vi-VN) trên máy.",
+                lastError = if (viOk) null else "Hãy cài giọng đọc tiếng Việt ngoại tuyến trên thiết bị.",
             )
         }
     }
@@ -103,28 +104,38 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
             initialize()
             return false
         }
-        if (!_status.value.initialized) return false
+        if (!_status.value.vietnameseAvailable || instance.voice?.isOfflineVietnamese() != true) return false
 
         val deferred = CompletableDeferred<Boolean>()
         activeUtteranceId = utteranceId
         activeDeferred = deferred
 
         val focusRequest = requestTransientAudioFocus()
+        var started = false
         return try {
             val result = instance.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            if (result != TextToSpeech.SUCCESS) {
+            started = result == TextToSpeech.SUCCESS
+            if (!started) {
                 false
             } else {
                 withTimeoutOrNull(15_000L) { deferred.await() } ?: false
             }
         } finally {
-            abandonAudioFocus(focusRequest)
             if (activeUtteranceId == utteranceId) {
                 activeUtteranceId = null
                 activeDeferred = null
+                if (started && !deferred.isCompleted) instance.stop()
             }
+            abandonAudioFocus(focusRequest)
         }
     }
+
+    private fun Voice.isOfflineVietnamese(): Boolean =
+        isInstalledOfflineVietnameseVoice(
+            locale.language,
+            isNetworkConnectionRequired,
+            TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features.orEmpty(),
+        )
 
     private fun requestTransientAudioFocus(): AudioFocusRequest? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

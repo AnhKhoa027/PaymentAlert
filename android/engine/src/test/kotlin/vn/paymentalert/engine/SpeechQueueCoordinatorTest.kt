@@ -1,5 +1,6 @@
 package vn.paymentalert.engine
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +13,28 @@ import vn.paymentalert.engine.speech.SpeechQueueCoordinator
 import vn.paymentalert.engine.speech.SpeechSink
 
 class SpeechQueueCoordinatorTest {
+    @Test
+    fun cancelledSpeechSkipsTheItemAndReleasesTheDrain() = runTest {
+        val statuses = mutableListOf<Pair<String, AnnouncementStatus>>()
+        val coordinator = SpeechQueueCoordinator { id, _, status -> statuses.add(id to status) }
+        coordinator.enqueue(SpeechItem("first", "Thử giọng đọc.", isTest = true))
+        coordinator.enqueue(SpeechItem("second", "Thử lần hai.", isTest = true))
+        try {
+            coordinator.drain(object : SpeechSink {
+                override suspend fun speak(utteranceId: String, text: String): Boolean {
+                    throw CancellationException("Synthetic cancellation")
+                }
+            })
+            throw AssertionError("Speech cancellation must propagate")
+        } catch (_: CancellationException) {
+            assertTrue(("first" to AnnouncementStatus.SKIPPED) in statuses)
+        }
+        coordinator.drain(object : SpeechSink {
+            override suspend fun speak(utteranceId: String, text: String) = utteranceId == "second_1"
+        })
+        assertTrue(("second" to AnnouncementStatus.COMPLETED) in statuses)
+    }
+
     @Test
     fun rechecksAuthorizationBeforeEachUtterance() = runTest {
         var authorized = true
