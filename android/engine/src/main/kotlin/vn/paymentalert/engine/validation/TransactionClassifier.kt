@@ -133,7 +133,7 @@ object TransactionClassifier {
         if (tx.amountVnd <= 0L || tx.amountVnd > MAX_SUPPORTED_AMOUNT_VND) {
             return TransactionValidationResult.Rejected("invalid_amount")
         }
-        if (tx.confidence < MIN_CONFIDENCE) {
+        if (tx.confidence !in MIN_CONFIDENCE..1.0) {
             return TransactionValidationResult.Rejected("low_confidence")
         }
         if (tx.bankId.isBlank() || tx.parserVersion.isBlank()) {

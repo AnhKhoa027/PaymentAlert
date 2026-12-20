@@ -13,6 +13,13 @@ object CurrencyFormat {
     }
     private val vndFormatter = DecimalFormat("#,###", symbols)
     private val dateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
+    private val orderAmountDigits = Regex("[0-9]+")
+
+    internal fun parseOrderAmount(input: String): Long? {
+        val digits = input.trim()
+        if (!orderAmountDigits.matches(digits)) return null
+        return digits.toLongOrNull()?.takeIf { it > 0 }
+    }
 
     fun formatVnd(amountVnd: Long, masked: Boolean = false): String {
         if (masked) return "•••.••• đ"

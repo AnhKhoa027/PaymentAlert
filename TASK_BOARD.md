@@ -1,5 +1,19 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #8 · `aio/job-8`
+
+| Việc | Checkpoint |
+|---|---|
+| API đổi trạng thái ticket, RBAC và audit | Test đỏ trên route thiếu, sau sửa Node 17/17 và Firestore Emulator 5/5. |
+| Admin Web cập nhật ticket | Build đạt, Vitest 7/7. Còn nghiệm thu bằng tài khoản Firebase dev. |
+| Landing liên kết pháp lý và yêu cầu xóa | Build đạt, Vitest 4/4. Trang xóa có liên kết trực tiếp `#delete-account`. |
+| Chặn tự gắn nhãn ngân hàng VERIFIED qua API | Test hồi quy đỏ → xanh. Backend 18/18. |
+| Android chọn, hiển thị và xóa ảnh QR cục bộ | Test JVM kiểm tra biên dung lượng và kích thước ảnh. Emulator API 36 đã chọn ảnh tổng hợp, mở lại ứng dụng và xóa ảnh. |
+| Android đối soát trên màn hình nhỏ | Giữ số tiền nhập khi Activity được tạo lại, cho phép cuộn và báo lỗi định dạng. Test mới thiếu hàm phân tích ở lượt đầu, sau sửa app debug 11/11. |
+| Notification Engine | Test điểm tin cậy `NaN` tái hiện lỗi trước sửa. Sau sửa engine 34/34. Thêm test kết nối lại, chống trùng qua pipeline mới và nhiều thông báo cùng số tiền. |
+| Khôi phục cấu hình Android SDK cho QA | `test --dry-run` tái hiện lỗi thiếu SDK và đạt sau khi đặt `sdk.dir`. Chạy thật đạt 56/56 test, tạo APK debug và mở trên emulator API 36. Đã thêm kiểm tra cấu hình riêng của worktree vào CI Windows. |
+| Tích hợp và quality gate | Đã chạy lại Android 56/56 và tạo APK debug, backend cài sạch và đạt 18/18, Firestore 5/5, Admin 7/7, Landing 4/4. Còn Firebase/OAuth dev, Play sandbox, quy trình xóa phía server, cài sạch web, full build/lint Android và review độc lập. |
+
 ## Pipeline #7
 
 | ID | Ưu tiên | Việc và tiêu chí nghiệm thu | Trạng thái |

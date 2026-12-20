@@ -23,6 +23,7 @@ Không trả về stack trace hay thông tin nhạy cảm.
 ## Endpoint quản trị (kiểm tra vai trò RBAC phía server + ghi `adminAudit`)
 - `GET /v1/admin/overview` (`super_admin`, `product_admin`, `readonly_analyst`)
 - `GET /v1/admin/support` (`super_admin`, `support_admin`)
-- `PATCH /v1/admin/banks/{bankId}` (`super_admin`, `product_admin`)
+- `PATCH /v1/admin/support/{ticketId}` (`super_admin`, `support_admin`) nhận `{ status, reason }`. Trạng thái là `OPEN`, `IN_REVIEW` hoặc `CLOSED`. Lý do từ 5 đến 300 ký tự và phải qua bộ lọc dữ liệu nhạy cảm. Thay đổi và audit được ghi trong một giao dịch. Gửi lại trạng thái hiện tại trả `200` với ticket hiện tại.
+- `PATCH /v1/admin/banks/{bankId}` (`super_admin`, `product_admin`). Gửi `VERIFIED` qua endpoint này trả `BANK_VERIFICATION_REQUIRED`.
 - `GET /v1/admin/audit` (`super_admin`, `readonly_analyst`)
 - Không có endpoint nào truy xuất lịch sử giao dịch ngân hàng hoặc thông báo thô của người bán.

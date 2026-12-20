@@ -1,5 +1,15 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #8 · `aio/job-8`
+
+- Bắt đầu từ `86dd6eb` sau khi Pipeline #7 merge, với worktree sạch. Trạng thái `PARTIALLY_COMPLETE_BLOCKED`.
+- Android gửi yêu cầu hỗ trợ theo chủ đề chọn sẵn. Backend và Admin Web cập nhật trạng thái ticket có phân quyền và audit nguyên tử. API quản lý ngân hàng chặn yêu cầu chuyển sang `VERIFIED` khi chưa có quy trình xác minh bằng chứng.
+- Android có màn hình chọn, hiển thị và xóa ảnh QR trong bộ nhớ riêng của ứng dụng. Đối soát giữ số tiền khi Activity được tạo lại và báo lỗi khi dữ liệu nhập không phải số nguyên VND dương.
+- Notification Engine từ chối điểm tin cậy ngoài khoảng hợp lệ, kể cả `NaN`. Bộ kiểm thử mô phỏng kết nối lại, dựng lại pipeline với cùng kho chống trùng và nhận hai thông báo riêng có cùng số tiền.
+- Landing có liên kết trực tiếp đến các trang pháp lý và hướng dẫn yêu cầu xóa. Chỉ hiển thị liên kết liên hệ hoặc tải khi cấu hình hợp lệ.
+- Backend 18/18, Firestore Emulator 5/5, Admin Web 7/7, Landing Web 4/4, Android engine 34/34 và app debug 11/11. APK debug đã tạo lại. Full build và lint Android vẫn lỗi do thiếu phụ thuộc offline. Xem [kết quả kiểm thử](docs/TEST_RESULTS.md) và [blocker](BLOCKERS.md).
+- Lượt tích hợp cuối xác nhận thêm App Release 11/11 và backend build/test từ bản cài sạch. Admin Web xác nhận quyền hỗ trợ với API trước khi mở tab ticket nếu tổng quan trả `403`. Nghiệm thu đăng nhập thực tế còn chờ cấu hình Firebase dev.
+
 ## Pipeline #7 · checkpoint trên `aio/job-7`
 
 - Lượt kiểm tra ghép nối trên `6ed028e`: backend cài sạch và build đạt, 16/16 test Node và 4/4 test Firestore Emulator. Gradle chạy lại toàn bộ 51 tác vụ của nhánh debug, đạt 32/32 test engine và 7/7 test app, tạo APK mới. Hai web build production và đạt Vitest (Admin 6/6, Landing 2/2) với phụ thuộc cục bộ có sẵn. Lượt chạy vẫn còn B07, B08 và B10. Chi tiết ở `docs/TEST_RESULTS.md`.

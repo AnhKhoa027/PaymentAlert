@@ -165,6 +165,19 @@ export class FirestoreBackendStore implements BackendStore {
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
   }
 
+  async updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent) {
+    const ticketRef = this.db.collection("support").doc(audit.targetId);
+    const auditRef = this.db.collection("adminAudit").doc(audit.eventId);
+    return this.db.runTransaction(async tx => {
+      const ticket = (await tx.get(ticketRef)).data() as unknown as SupportTicket | undefined;
+      if (!ticket) return null;
+      if (ticket.status === status) return ticket;
+      tx.set(ticketRef, { status }, { merge: true });
+      tx.set(auditRef, { ...audit });
+      return { ...ticket, status };
+    });
+  }
+
   async getDeletionRequest(uid: string): Promise<DeletionRequest | null> {
     const snap = await this.db.collection("deletionRequests").doc(uid).get();
     return snap.exists ? (snap.data() as unknown as DeletionRequest) : null;

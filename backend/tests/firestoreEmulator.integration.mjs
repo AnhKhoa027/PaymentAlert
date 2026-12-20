@@ -62,6 +62,30 @@ test("Firestore rules require admins to read support and audit through the API",
   }
 });
 
+test("Firestore adapter writes one audit event for concurrent updates to the same ticket status", async () => {
+  const store = new FirestoreBackendStore(firestore);
+  const ticketId = randomUUID();
+  const ticket = firestore.doc(`support/${ticketId}`);
+  const auditIds = [randomUUID(), randomUUID()];
+  const audits = auditIds.map(id => firestore.doc(`adminAudit/${id}`));
+  await ticket.set({ ticketId, status: "OPEN", message: "Synthetic support request" });
+  try {
+    const results = await Promise.all(auditIds.map(eventId => store.updateSupportStatus("CLOSED", {
+      eventId, actorUid: "synthetic-support", actorRole: "support_admin",
+      action: "UPDATE_SUPPORT_STATUS", targetType: "support", targetId: ticketId,
+      reason: "Synthetic resolution", createdAtMs: Date.now(),
+    })));
+    assert.deepEqual(results.map(result => result?.status), ["CLOSED", "CLOSED"]);
+    const saved = (await ticket.get()).data();
+    assert.equal(saved.status, "CLOSED");
+    assert.equal(saved.message, "Synthetic support request");
+    const events = await Promise.all(audits.map(ref => ref.get()));
+    assert.equal(events.filter(event => event.exists).length, 1);
+  } finally {
+    await Promise.all([ticket, ...audits].map(ref => ref.delete()));
+  }
+});
+
 test("Firestore adapter commits concurrent trial activation once", async () => {
   const uid = randomUUID();
   const store = new FirestoreBackendStore(firestore);

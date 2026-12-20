@@ -86,6 +86,16 @@ export class InMemoryBackendStore implements BackendStore {
   }
   async createSupportTicket(ticket: SupportTicket) { this.tickets.unshift(ticket); }
   async listSupportTickets() { return [...this.tickets]; }
+  async updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent) {
+    const index = this.tickets.findIndex(ticket => ticket.ticketId === audit.targetId);
+    const ticket = this.tickets[index];
+    if (!ticket) return null;
+    if (ticket.status === status) return ticket;
+    const updated = { ...ticket, status };
+    this.tickets[index] = updated;
+    this.audits.unshift(audit);
+    return updated;
+  }
   async getDeletionRequest(uid: string) { return this.deletions.get(uid) ?? null; }
   async saveDeletionRequestIfAbsent(req: DeletionRequest) {
     const existing = this.deletions.get(req.uid);

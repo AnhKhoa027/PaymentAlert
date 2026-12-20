@@ -1,8 +1,13 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { createAdminApiClient, type OverviewStats, type SupportTicketItem } from "./api";
+import { createAdminApiClient, SUPPORT_STATUSES, type OverviewStats, type SupportStatus, type SupportTicketItem } from "./api";
 import type { AdminTab, AuditEvent, BankMetadata } from "./rbac";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
+const SUPPORT_LABELS: Record<SupportStatus, string> = {
+  OPEN: "Đang mở",
+  IN_REVIEW: "Đang xử lý",
+  CLOSED: "Đã đóng",
+};
 
 export function App() {
   const api = useMemo(() => createAdminApiClient(API_BASE, undefined, import.meta.env.DEV), []);
@@ -19,6 +24,7 @@ export function App() {
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [audits, setAudits] = useState<AuditEvent[]>([]);
   const [bankReason, setBankReason] = useState<Record<string, string>>({});
+  const [savingTicket, setSavingTicket] = useState<string | null>(null);
 
   async function loadTabData(targetTab: AdminTab, token: string) {
     setLoading(true);
@@ -76,19 +82,21 @@ export function App() {
     setLoading(true);
     setErrorMsg(null);
     const probe = await api.getOverview(candidate);
-    if (!probe.ok && probe.status === 401) {
-      setErrorMsg(`[${probe.code}] ${probe.message}`);
-      setLoading(false);
-      return;
+    if (probe.ok) {
+      setTab("overview");
+      setOverview(probe.data);
+    } else {
+      const supportProbe = probe.status === 403 ? await api.getSupportTickets(candidate) : probe;
+      if (!supportProbe.ok) {
+        setErrorMsg(`[${supportProbe.code}] ${supportProbe.message}`);
+        setLoading(false);
+        return;
+      }
+      setTab("support");
     }
     setIdToken(candidate);
     setTokenInput("");
-    if (probe.ok) {
-      setOverview(probe.data);
-      setStatusMsg("Đã xác thực với máy chủ quản trị.");
-    } else {
-      setErrorMsg(`[${probe.code}] ${probe.message}`);
-    }
+    setStatusMsg("Đã xác thực với máy chủ quản trị.");
     setLoading(false);
   }
 
@@ -120,6 +128,31 @@ export function App() {
     setLoading(false);
   }
 
+  async function handleSupportUpdate(e: FormEvent<HTMLFormElement>, ticket: SupportTicketItem) {
+    e.preventDefault();
+    if (!idToken || savingTicket) return;
+    const form = e.currentTarget;
+    const fields = new FormData(form);
+    const status = SUPPORT_STATUSES.find(value => value === fields.get("status"));
+    const reason = fields.get("reason");
+    if (!status || typeof reason !== "string") return;
+    setSavingTicket(ticket.ticketId);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const result = await api.updateSupportStatus(idToken, ticket.ticketId, status, reason);
+      if (result.ok) {
+        form.reset();
+        setTickets(current => current.map(item => item.ticketId === ticket.ticketId ? result.data : item));
+        setStatusMsg("Đã lưu trạng thái yêu cầu hỗ trợ.");
+      } else {
+        setErrorMsg(result.message);
+      }
+    } finally {
+      setSavingTicket(null);
+    }
+  }
+
   const tabs: { id: AdminTab; label: string }[] = [
     { id: "overview", label: "Tổng quan" },
     { id: "banks", label: "Ngân hàng & Parser" },
@@ -141,6 +174,7 @@ export function App() {
             <button
               type="button"
               onClick={handleSignOut}
+              disabled={savingTicket !== null}
               className="rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-sm font-medium hover:bg-slate-100"
             >
               Đăng xuất
@@ -204,6 +238,8 @@ export function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
+                  aria-current={tab === item.id ? "page" : undefined}
+                  disabled={savingTicket !== null}
                   className={`rounded-lg px-4 py-2 text-sm font-medium transition ${
                     tab === item.id
                       ? "bg-merchant text-white"
@@ -288,9 +324,26 @@ export function App() {
                   <ul className="mt-4 space-y-3">
                     {tickets.map((t) => (
                       <li key={t.ticketId} className="rounded-xl border border-slate-200 p-4 text-sm">
-                        <p className="font-semibold">{t.category} • {t.status}</p>
+                        <p className="font-semibold">{t.category} • {SUPPORT_LABELS[t.status]}</p>
                         <p className="mt-1 text-slate-700">{t.message}</p>
                         <p className="mt-1 text-xs text-slate-500">App v{t.appVersion}</p>
+                        <form key={t.status} onSubmit={e => void handleSupportUpdate(e, t)}>
+                          <fieldset disabled={savingTicket !== null} className="mt-3 grid gap-2 sm:grid-cols-2">
+                            <label className="grid gap-1">
+                              Trạng thái xử lý
+                              <select name="status" defaultValue={t.status} className="rounded border border-slate-300 px-2 py-1">
+                                {SUPPORT_STATUSES.map(status => <option key={status} value={status}>{SUPPORT_LABELS[status]}</option>)}
+                              </select>
+                            </label>
+                            <label className="grid gap-1">
+                              Lý do cập nhật
+                              <input name="reason" required minLength={5} maxLength={300} className="rounded border border-slate-300 px-2 py-1" />
+                            </label>
+                            <button type="submit" className="justify-self-start rounded border border-slate-300 px-3 py-1 disabled:opacity-60">
+                              {savingTicket === t.ticketId ? "Đang lưu..." : "Lưu trạng thái"}
+                            </button>
+                          </fieldset>
+                        </form>
                       </li>
                     ))}
                   </ul>

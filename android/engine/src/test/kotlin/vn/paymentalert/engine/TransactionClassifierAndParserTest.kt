@@ -6,8 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.paymentalert.engine.model.NotificationPayload
 import vn.paymentalert.engine.model.ParseResult
+import vn.paymentalert.engine.model.ParsedTransaction
 import vn.paymentalert.engine.model.ParserStatus
 import vn.paymentalert.engine.model.TransactionClassification
+import vn.paymentalert.engine.model.TransactionDirection
+import vn.paymentalert.engine.model.TransactionValidationResult
 import vn.paymentalert.engine.parser.BankRegistry
 import vn.paymentalert.engine.parser.ExperimentalVietnameseBankParser
 import vn.paymentalert.engine.validation.TransactionClassifier
@@ -62,6 +65,24 @@ class TransactionClassifierAndParserTest {
         assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +150000,50"))
         assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +1,234.567 VND"))
         assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +12,34,567 VND"))
+    }
+
+    @Test
+    fun rejectsConfidenceOutsideTheValidRange() {
+        val transaction = ParsedTransaction(
+            bankId = bank.bankId,
+            amountVnd = 150_000L,
+            direction = TransactionDirection.INCOMING,
+            classification = TransactionClassification.INCOMING_TRANSACTION,
+            eventAtUtcMs = 1_700_000_000_000L,
+            parserVersion = bank.parserVersion,
+            confidence = TransactionClassifier.MIN_CONFIDENCE,
+        )
+        assertTrue(TransactionClassifier.validateIncoming(transaction) is TransactionValidationResult.Valid)
+        for (confidence in listOf(Double.NaN, Double.POSITIVE_INFINITY, 1.01, 0.84)) {
+            val result = TransactionClassifier.validateIncoming(transaction.copy(confidence = confidence))
+            assertEquals("confidence=$confidence", TransactionValidationResult.Rejected("low_confidence"), result)
+        }
     }
 
     @Test

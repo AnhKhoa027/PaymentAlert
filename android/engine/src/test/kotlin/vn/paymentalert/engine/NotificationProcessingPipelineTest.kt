@@ -96,6 +96,30 @@ class NotificationProcessingPipelineTest {
     }
 
     @Test
+    fun reconnectIgnoresOlderAlertsAndRecreatedPipelineUsesTheSameDeduplicationStore() = runTest {
+        val store = FakeStore()
+        fun newPipeline() = NotificationProcessingPipeline(
+            bankRegistry = BankRegistry(listOf(syntheticBank)),
+            parserFactory = { ExperimentalVietnameseBankParser(syntheticBank) },
+            store = store,
+            nowProvider = { now + 2_000L },
+        )
+
+        val alert = validPayload(text = "Nhan duoc +250000 VND")
+        assertTrue(newPipeline().process(alert, baseContext()) is PipelineResult.Accepted)
+
+        val restarted = newPipeline()
+        val reconnected = baseContext().copy(listenerConnectedAtUtcMs = now + 1L)
+        val replay = restarted.process(alert, reconnected) { error("Stale alert content was read") }
+        assertEquals(PipelineResult.Ignored("stale_notification_before_reconnect"), replay)
+        assertTrue(restarted.process(alert, baseContext()) is PipelineResult.Duplicate)
+
+        val second = alert.copy(notificationKey = "k2", postTimeMs = now + 1L)
+        assertTrue(restarted.process(second, reconnected) is PipelineResult.Accepted)
+        assertEquals(listOf(250_000L, 250_000L), store.records.map { it.amountVnd })
+    }
+
+    @Test
     fun stopsBeforePersistingWhenConsentMissingOrEntitlementExpiredOrUntrustedCert() = runTest {
         val store = FakeStore()
         val pipeline = NotificationProcessingPipeline(
