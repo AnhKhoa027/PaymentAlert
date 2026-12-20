@@ -1,5 +1,16 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #9 · `aio/job-9`
+
+| Việc | Checkpoint |
+|---|---|
+| Xóa tài khoản, bảo mật hỗ trợ và RBAC | Mã backend, test hồi quy và kiểm thử dữ liệu tổng hợp. Nghiệm thu Auth và lịch chạy còn mở. |
+| Vòng đời thuê bao | Test với Play test double và Firestore Emulator. Play sandbox còn mở. |
+| Ổn định Android | Sửa giọng ngoại tuyến, cache quyền, hàng đợi đọc, onboarding và quyền riêng tư khi đối soát. Kết quả build và UI xem báo cáo kiểm thử. |
+| Ổn định hai web | Build và Vitest đạt với cây gói khớp lockfile. Cài sạch và kiểm tra desktop/mobile còn mở. |
+| Review độc lập | Hai lượt review xác nhận và đã xử lý lỗi lọc dữ liệu quản trị, thứ tự cache, xác nhận Play và gói bị thay thế. Xem [báo cáo](docs/SECURITY_REVIEW_ALPHA.md). |
+| Bản Alpha | Build và bằng chứng xem [báo cáo kiểm thử](docs/TEST_RESULTS.md). Còn các cổng nghiệm thu trong [blocker](BLOCKERS.md). |
+
 ## Pipeline #8 · `aio/job-8`
 
 | Việc | Checkpoint |

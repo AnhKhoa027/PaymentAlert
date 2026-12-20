@@ -1,5 +1,18 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #9
+
+| ID | Phần còn mở | Hành động trong môi trường được cấp quyền |
+|---|---|---|
+| B01, B05 | Chưa có mẫu ngân hàng được phép dùng và danh tính app xác minh. AVD API 36 thiếu giọng Việt ngoại tuyến, còn nghiệm thu âm thanh, TalkBack và lịch sử trên thiết bị. | Dùng mẫu ẩn danh cùng cặp package/chữ ký đã xác minh, rồi thực hiện ma trận thiết bị và test loa tiếng Việt ngoại tuyến. |
+| B02, B08 | Registry trả `EACCES` khi lấy Firebase CLI. Yêu cầu tăng quyền trả `approval request failed`. Firestore độc lập và Auth test double đã có. | Cài Firebase CLI đã được duyệt. Trong `backend`, chạy `firebase emulators:start --project demo-paymentalert-alpha --only auth,firestore,functions,pubsub`. Dùng người dùng tổng hợp và cấu hình dev trong `.env.example`. |
+| B03 | Chưa có Play Console sandbox, license tester hoặc cấu hình RTDN dev. | Cấu hình app và sản phẩm test, rồi chạy checklist thuê bao trên Play Billing Lab với tài khoản license tester. |
+| B04, B06 | Ký release, thông tin pháp nhân, liên hệ và rà soát điều khoản còn mở. | Chủ sở hữu cấp cấu hình ký và nội dung đã được duyệt trước khi phát hành. |
+| B07 | Hai web gặp `EACCES` khi truy cập registry và cache còn thiếu Vitest cùng các phụ thuộc. Yêu cầu tăng quyền trả `approval request failed`. | Mở registry được duyệt, chạy lần lượt `npm.cmd ci --no-audit --no-fund`, `npm.cmd run build` và `npm.cmd test` trong từng thư mục `admin-web` và `landing-web`. |
+| B10 | Gradle offline thiếu `lint-gradle:31.13.2`, `lifecycle-viewmodel-savedstate:2.9.4`, `fragment:1.2.5`, `annotation-experimental:1.4.1` và `kotlin-stdlib-jdk7:1.8.0`. Yêu cầu tăng quyền tải trả `approval request failed`. | Với JDK 21, SDK 36 và Google Maven/Maven Central được cấp quyền, chạy `cd android`, rồi `.\gradlew.bat build lint --continue`. Kiểm báo cáo lint trước khi đánh dấu đạt. |
+| B11 | Xử lý xóa đã có mã và test Firestore với Auth double. Còn kiểm thử Auth thật, quyền service account, lịch chạy và chính sách giữ dấu xóa/audit. | Dùng dự án dev riêng, so sánh Auth và Firestore trước/sau với hai tài khoản tổng hợp. Xác nhận yêu cầu lưu giữ trước khi kích hoạt lịch ngoài dev. |
+| B13 | Computer Use không có browser khả dụng. Edge headless lỗi tiến trình GPU, yêu cầu tăng quyền trả `approval request failed`. | Mở hai web ở desktop và mobile trong browser được cấp quyền. Chạy checklist giao diện và chụp bằng chứng. |
+
 ## Pipeline #8
 
 | ID | Kết quả kiểm tra trên `aio/job-8` |

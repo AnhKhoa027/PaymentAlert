@@ -148,6 +148,17 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun clearEntitlementCache(uid: String) {
+        context.appPreferencesDataStore.edit {
+            if (it[Keys.ENTITLEMENT_OWNER] != uid) return@edit
+            it.remove(Keys.ENTITLEMENT_OWNER)
+            it.remove(Keys.ENTITLEMENT_STATE)
+            it.remove(Keys.ENTITLEMENT_VALID_UNTIL)
+            it.remove(Keys.ENTITLEMENT_LAST_SYNCED)
+            it.remove(Keys.ENTITLEMENT_MAX_TTL)
+        }
+    }
+
     suspend fun updateQrConfig(label: String, accountHint: String) {
         context.appPreferencesDataStore.edit {
             it[Keys.QR_LABEL] = label.trim().take(80)

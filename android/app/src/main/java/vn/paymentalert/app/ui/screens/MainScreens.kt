@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -51,10 +53,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import vn.paymentalert.app.data.remote.SupportTopic
 import vn.paymentalert.app.ui.CurrencyFormat
@@ -73,6 +79,7 @@ fun OnboardingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -114,15 +121,15 @@ fun OnboardingScreen(
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = onAcceptConsent,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) {
-            Text("Tôi đồng ý & Tiếp tục")
+            Text("Tôi đồng ý & Tiếp tục", textAlign = TextAlign.Center)
         }
         OutlinedButton(
             onClick = onDeclineConsent,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         ) {
-            Text("Chưa cấp quyền, vào xem trước")
+            Text("Chưa cấp quyền, vào xem trước", textAlign = TextAlign.Center)
         }
     }
 }
@@ -534,6 +541,7 @@ fun BanksScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit
                     Switch(
                         checked = enabled,
                         onCheckedChange = { viewModel.toggleBank(bank.bankId, it) },
+                        modifier = Modifier.semantics { contentDescription = bank.displayName },
                     )
                 }
             }
@@ -543,7 +551,7 @@ fun BanksScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit
 }
 
 @Composable
-fun OrderMatchScreen(viewModel: MainViewModel, onBack: () -> Unit) {
+fun OrderMatchScreen(viewModel: MainViewModel, masked: Boolean, onBack: () -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     var invalidAmount by rememberSaveable { mutableStateOf(false) }
     var result by remember { mutableStateOf<OrderMatchResult?>(null) }
@@ -579,9 +587,9 @@ fun OrderMatchScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             Text("Kiểm tra khớp tiền")
         }
         when (val r = result) {
-            is OrderMatchResult.Matched -> Text("Phát hiện 1 thông báo trùng khớp số tiền: ${CurrencyFormat.formatVnd(r.transaction.amountVnd)} (${r.transaction.bankId.uppercase()}).")
+            is OrderMatchResult.Matched -> Text("Phát hiện 1 thông báo trùng khớp số tiền: ${CurrencyFormat.formatVnd(r.transaction.amountVnd, masked)} (${r.transaction.bankId.uppercase()}).")
             is OrderMatchResult.MultipleMatches -> Text("Phát hiện ${r.matches.size} thông báo cùng số tiền — vui lòng kiểm tra thủ công để tránh nhầm đơn.")
-            is OrderMatchResult.DifferentAmount -> Text("Chưa khớp đúng. Giao dịch gần nhất lệch ${CurrencyFormat.formatVnd(r.differenceVnd)}.")
+            is OrderMatchResult.DifferentAmount -> Text("Chưa khớp đúng. Giao dịch gần nhất lệch ${CurrencyFormat.formatVnd(r.differenceVnd, masked)}.")
             OrderMatchResult.NoMatch -> Text("Chưa phát hiện thông báo phù hợp trong 30 phút qua.")
             null -> Unit
         }
@@ -748,18 +756,9 @@ fun SettingsScreen(
     ) {
         Text("Cài đặt", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Chế độ riêng tư (ẩn số tiền)")
-            Switch(checked = state.prefs.privacyModeEnabled, onCheckedChange = { viewModel.setPrivacyMode(it) })
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Giao diện tối")
-            Switch(checked = state.prefs.darkThemeEnabled, onCheckedChange = { viewModel.setDarkTheme(it) })
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Đồng ý đọc thông báo ngân hàng")
-            Switch(checked = state.prefs.notificationConsentGranted, onCheckedChange = { viewModel.setNotificationConsent(it) })
-        }
+        SettingSwitch("Chế độ riêng tư (ẩn số tiền)", state.prefs.privacyModeEnabled, viewModel::setPrivacyMode)
+        SettingSwitch("Giao diện tối", state.prefs.darkThemeEnabled, viewModel::setDarkTheme)
+        SettingSwitch("Đồng ý đọc thông báo ngân hàng", state.prefs.notificationConsentGranted, viewModel::setNotificationConsent)
 
         HorizontalDivider()
         Text("Giọng đọc tiếng Việt", fontWeight = FontWeight.SemiBold)
@@ -787,5 +786,21 @@ fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 8.dp),
         )
+    }
+}
+
+@Composable
+private fun SettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = checked,
+            role = Role.Switch,
+            onValueChange = onCheckedChange,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked, onCheckedChange = null)
     }
 }

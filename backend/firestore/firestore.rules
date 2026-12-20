@@ -7,7 +7,8 @@ service cloud.firestore {
     }
 
     function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
+      return isSignedIn() && request.auth.uid == uid
+        && !exists(/databases/$(database)/documents/deletionRequests/$(uid));
     }
 
     // Users can only read their own profile; server manages sensitive fields.
@@ -45,7 +46,7 @@ service cloud.firestore {
 
     // Account deletion requests are server-managed.
     match /deletionRequests/{uid} {
-      allow read: if isOwner(uid);
+      allow read: if isSignedIn() && request.auth.uid == uid;
       allow write: if false;
     }
 

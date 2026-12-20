@@ -100,6 +100,110 @@ test("Firestore adapter commits concurrent trial activation once", async () => {
   }
 });
 
+test("account deletion resumes after an identity error and erases only the synthetic account", async () => {
+  const { processAccountDeletion } = await import("../dist/src/accountDeletion.js");
+  const uid = "synthetic-" + randomUUID();
+  const other = firestore.doc("support/" + randomUUID());
+  const refs = [
+    ...["users", "trials", "entitlements"].map(collection => firestore.doc(collection + "/" + uid)),
+    firestore.doc("purchases/" + randomUUID()),
+    firestore.doc("support/" + randomUUID()),
+  ];
+  const request = firestore.doc("deletionRequests/" + uid);
+  const store = new FirestoreBackendStore(firestore);
+  let failDelete = true;
+  let disabled = false;
+  let identityPresent = true;
+  const auth = {
+    async updateUser(id, fields) {
+      assert.equal(id, uid);
+      assert.equal(fields.disabled, true);
+      if (!identityPresent) throw { code: "auth/user-not-found" };
+      disabled = true;
+    },
+    async deleteUser(id) {
+      assert.equal(id, uid);
+      assert.ok(disabled);
+      if (failDelete) throw new Error("Synthetic transient failure");
+      if (!identityPresent) throw { code: "auth/user-not-found" };
+      identityPresent = false;
+    },
+  };
+  try {
+    await Promise.all([...refs.map(ref => ref.set({ uid })), other.set({ uid: "other-" + uid })]);
+    await store.saveDeletionRequestIfAbsent({ uid, status: "PENDING", requestedAtMs: 123, reauthenticatedAtSec: 1 });
+    assert.equal((await requestStatus(refs[2].path, { uid })), 403);
+    await assert.rejects(processAccountDeletion(firestore, auth, uid), /Synthetic transient failure/);
+    assert.equal((await request.get()).data().status, "PROCESSING");
+    assert.ok(disabled && identityPresent);
+    await assert.rejects(store.activateTrial({ uid, activatedAtMs: 1000, expiresAtMs: 2000, source: "user_explicit_activation" }));
+    await assert.rejects(store.createSupportTicket({ ticketId: "late-" + uid, uid }));
+    assert.equal((await store.applyPurchaseEvent({ uid, purchaseTokenHash: "late-" + uid }, false)).outcome, "deleting");
+    failDelete = false;
+    await processAccountDeletion(firestore, auth, uid);
+    await processAccountDeletion(firestore, auth, uid);
+    assert.equal(identityPresent, false);
+    assert.deepEqual((await request.get()).data(), { status: "COMPLETED" });
+    assert.ok((await firestore.getAll(...refs)).every(doc => !doc.exists));
+    assert.ok((await other.get()).exists);
+  } finally {
+    await Promise.all([...refs, other, request].map(ref => ref.delete()));
+  }
+});
+
+test("Firestore purchase updates preserve access from a different valid purchase", async () => {
+  const uid = "synthetic-" + randomUUID();
+  const store = new FirestoreBackendStore(firestore);
+  const monthly = {
+    uid, purchaseTokenHash: randomUUID(), packageName: "vn.paymentalert.app",
+    productId: "paymentalert_monthly", state: "SUBSCRIPTION_ACTIVE", validUntilMs: 3000,
+    acknowledged: true, lastEventTimeMs: 1000, updatedAtMs: 1000,
+  };
+  const annual = {
+    ...monthly, purchaseTokenHash: randomUUID(), productId: "paymentalert_annual",
+    validUntilMs: 4000, lastEventTimeMs: 1500, updatedAtMs: 1500,
+  };
+  try {
+    await store.applyPurchaseEvent(monthly, false);
+    await store.applyPurchaseEvent(annual, true);
+    await store.applyPurchaseEvent({ ...monthly, state: "SUBSCRIPTION_EXPIRED", lastEventTimeMs: 2000, updatedAtMs: 2000 }, false);
+    assert.equal((await store.getEntitlement(uid)).productId, annual.productId);
+    assert.equal((await store.getEntitlement(uid)).autoRenewing, true);
+  } finally {
+    await Promise.all([
+      firestore.doc("entitlements/" + uid).delete(),
+      ...[monthly, annual].map(record => firestore.doc("purchases/" + record.purchaseTokenHash).delete()),
+    ]);
+  }
+});
+
+test("a superseded Play purchase cannot restore access after the replacement is revoked", async () => {
+  const uid = "synthetic-" + randomUUID();
+  const otherUid = "synthetic-" + randomUUID();
+  const store = new FirestoreBackendStore(firestore);
+  const old = { uid, purchaseTokenHash: randomUUID(), packageName: "vn.paymentalert.app",
+    productId: "paymentalert_monthly", state: "SUBSCRIPTION_ACTIVE", validUntilMs: 6000,
+    acknowledged: true, lastEventTimeMs: 1000, updatedAtMs: 1000 };
+  const replacement = { ...old, purchaseTokenHash: randomUUID(), linkedPurchaseTokenHash: old.purchaseTokenHash,
+    productId: "paymentalert_annual", validUntilMs: 5000, lastEventTimeMs: 2000, updatedAtMs: 2000 };
+  try {
+    await store.applyPurchaseEvent(old, true);
+    assert.equal((await store.applyPurchaseEvent({ ...replacement, uid: otherUid }, true)).outcome, "conflict");
+    await store.applyPurchaseEvent({ ...replacement, state: "SUBSCRIPTION_PENDING", acknowledged: false }, false);
+    assert.equal((await store.getEntitlement(uid)).productId, old.productId);
+    await store.applyPurchaseEvent({ ...replacement, lastEventTimeMs: 2100 }, true);
+    assert.equal((await store.getEntitlement(uid)).productId, replacement.productId);
+    await store.applyPurchaseEvent({ ...replacement, state: "SUBSCRIPTION_REVOKED", validUntilMs: null,
+      lastEventTimeMs: 3000, updatedAtMs: 3000 }, false);
+    assert.equal((await store.applyPurchaseEvent({ ...old, lastEventTimeMs: 4000, updatedAtMs: 4000 }, true)).outcome, "stale");
+    assert.equal((await store.getEntitlement(uid)).state, "SUBSCRIPTION_REVOKED");
+    assert.equal(await store.getEntitlement(otherUid), null);
+  } finally {
+    await Promise.all([...[uid, otherUid].map(id => firestore.doc("entitlements/" + id).delete()),
+      ...[old, replacement].map(record => firestore.doc("purchases/" + record.purchaseTokenHash).delete())]);
+  }
+});
+
 test("Cloud Functions HTTP entry point reads public config from the Firestore Emulator", async () => {
   process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: project });
   const { api } = await import("../dist/src/firebaseFunctions.js");

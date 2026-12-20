@@ -204,6 +204,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * NEVER inserts into Room transactions, statistics, or order matching.
      */
     fun triggerSafeTestAnnouncement(sampleAmountVnd: Long = 150_000L) {
+        val ttsStatus = app.ttsEngine.status.value
+        if (!ttsStatus.vietnameseAvailable) {
+            _toastMessage.value = ttsStatus.lastError ?: "Giọng đọc đang khởi tạo. Vui lòng thử lại."
+            return
+        }
         val message = AnnouncementFormatter.formatSafeTest(sampleAmountVnd)
         viewModelScope.launch {
             val enqueued = app.speechQueue.enqueue(
@@ -225,7 +230,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSpeechSettings(rate: Float, pitch: Float, template: String) {
         viewModelScope.launch {
             app.preferencesRepository.updateSpeechSettings(rate, pitch, template)
-            app.ttsEngine.updateVoiceSettings(rate, pitch)
             _toastMessage.value = "Đã lưu cài đặt giọng đọc."
         }
     }
@@ -350,6 +354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 app.session.reauthenticate(activity, uid)
                 val token = app.session.idTokenFor(uid, forceRefresh = true)
                 val result = app.entitlementApiClient.requestAccountDeletion(token)
+                if (result is ApiResult.Success) app.invalidateAccountEntitlement(uid)
                 if (app.session.currentUid == uid) {
                     _toastMessage.value = when (result) {
                         is ApiResult.Error -> result.messageVi
@@ -399,7 +404,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             when (val res = app.requestAccountEntitlement(app.entitlementApiClient::activateTrial)) {
                 is ApiResult.Success -> {
-                    _toastMessage.value = "Đã kích hoạt dùng thử 7 ngày từ máy chủ."
+                    _toastMessage.value = EntitlementStateMachine.statusLabelVi(
+                        EntitlementStateMachine.effectiveState(res.data, System.currentTimeMillis()),
+                    )
                 }
                 is ApiResult.Error -> _toastMessage.value = res.messageVi
             }

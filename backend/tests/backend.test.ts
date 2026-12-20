@@ -54,18 +54,19 @@ test("support agents can update ticket status with an audit entry and retry safe
   const merchant = { uid: "merchant", authTimeSeconds: 1 };
   const created = await router({
     ...base, auth: merchant, method: "POST", path: "/v1/support",
-    body: { category: "other", message: "Cần hướng dẫn cài đặt." },
+    body: { category: "setup", message: "Cần hướng dẫn cài đặt" },
   });
   assert.equal(created.status, 201);
   const { ticketId } = created.body as { ticketId: string };
   const update = {
     ...base, method: "PATCH", path: `/v1/admin/support/${ticketId}`,
-    body: { status: "IN_REVIEW", reason: "Đang kiểm tra yêu cầu" },
+    body: { status: "IN_REVIEW", reason: "INVESTIGATION" },
   };
   const support = { ...merchant, uid: "support", role: "support_admin" as const };
   assert.equal((await router(update)).status, 401);
   assert.equal((await router({ ...update, auth: merchant })).status, 403);
-  for (const body of [{ ...update.body, status: "UNKNOWN" }, { status: "CLOSED" }]) {
+  for (const body of [{ ...update.body, status: "UNKNOWN" }, { status: "CLOSED" },
+    { ...update.body, reason: "Nội dung tổng hợp ngoài danh sách" }]) {
     assert.equal((await router({ ...update, auth: support, body })).status, 400);
   }
   assert.equal((await store.listSupportTickets())[0]?.status, "OPEN");
@@ -78,6 +79,25 @@ test("support agents can update ticket status with an audit entry and retry safe
   assert.equal(audits[0]?.targetId, ticketId);
   assert.equal(audits[0]?.actorUid, support.uid);
   assert.equal(audits[0]?.action, "UPDATE_SUPPORT_STATUS");
+  assert.equal(audits[0]?.reason, "INVESTIGATION");
+});
+
+test("admin responses omit legacy ticket text and legacy audit reasons", async () => {
+  const { router, store } = setupRouter();
+  const ticketId = "aaaaaaaa-0000-0000-0000-000000000000";
+  const legacy = "Synthetic legacy private text";
+  await store.createSupportTicket({ ticketId, uid: "merchant", category: "setup", message: legacy,
+    appVersion: "1.0", diagnosticConsent: false, status: "OPEN", createdAtMs: 1 });
+  await store.updateSupportStatus("IN_REVIEW", { eventId: "old", actorUid: "admin", actorRole: "super_admin",
+    action: "UPDATE_SUPPORT_STATUS", targetType: "support", targetId: ticketId, reason: legacy, createdAtMs: 1 });
+  const base = { headers: {}, auth: { uid: "admin", role: "super_admin" as const, authTimeSeconds: 1 }, requestId: "legacy" };
+  for (const result of [await router({ ...base, method: "GET", path: "/v1/admin/support" }),
+    await router({ ...base, method: "GET", path: "/v1/admin/audit" }),
+    await router({ ...base, method: "PATCH", path: `/v1/admin/support/${ticketId}`,
+      body: { status: "IN_REVIEW", reason: "INVESTIGATION" } })]) {
+    assert.equal(result.status, 200);
+    assert.ok(!JSON.stringify(result.body).includes(legacy));
+  }
 });
 
 test("GET /v1/config returns public non-sensitive config with 5 experimental banks", async () => {
@@ -95,7 +115,7 @@ test("admin metadata cannot promote a bank without verification evidence", async
   const result = await router({
     method: "PATCH", path: "/v1/admin/banks/mbbank", headers: {}, requestId: "bank-promotion",
     auth: { uid: "synthetic-admin", role: "super_admin", authTimeSeconds: 1 },
-    body: { status: "VERIFIED", reason: "Synthetic promotion request" },
+    body: { status: "VERIFIED", reason: "INVESTIGATION" },
   });
   assert.equal(result.status, 400);
   assert.equal((result.body as { code: string }).code, "BANK_VERIFICATION_REQUIRED");
@@ -218,6 +238,50 @@ test("POST /v1/rtdn ignores out-of-order events", async () => {
   assert.equal((freshEvent.body as { updated: boolean }).updated, true);
 });
 
+test("a newer pending or expired event for another purchase preserves valid paid access", async () => {
+  const { store, getNow } = setupRouter();
+  const now = getNow();
+  const first = {
+    uid: "synthetic-two-purchases", packageName: "vn.paymentalert.app",
+    purchaseTokenHash: "synthetic-monthly", productId: "paymentalert_monthly",
+    state: "SUBSCRIPTION_ACTIVE" as const, validUntilMs: now + 1000, acknowledged: true,
+    lastEventTimeMs: now, updatedAtMs: now,
+  };
+  const second = {
+    ...first, purchaseTokenHash: "synthetic-annual", productId: "paymentalert_annual",
+    validUntilMs: now + 2000, lastEventTimeMs: now + 1, updatedAtMs: now + 1,
+  };
+  await store.applyPurchaseEvent(first, false);
+  await store.applyPurchaseEvent({ ...second, state: "SUBSCRIPTION_PENDING", validUntilMs: null }, false);
+  assert.equal((await store.getEntitlement(first.uid))?.productId, first.productId);
+  await store.applyPurchaseEvent({ ...second, lastEventTimeMs: now + 2 }, true);
+  assert.equal((await store.getEntitlement(first.uid))?.productId, second.productId);
+  await store.applyPurchaseEvent({ ...first, state: "SUBSCRIPTION_EXPIRED", lastEventTimeMs: now + 3 }, false);
+  assert.equal((await store.getEntitlement(first.uid))?.productId, second.productId);
+  await store.applyPurchaseEvent({ ...first, lastEventTimeMs: now + 4 }, false);
+  await store.applyPurchaseEvent({ ...second, state: "SUBSCRIPTION_REVOKED", lastEventTimeMs: now + 5 }, false);
+  assert.equal((await store.getEntitlement(first.uid))?.productId, first.productId);
+  assert.equal((await store.getEntitlement(first.uid))?.state, "SUBSCRIPTION_ACTIVE");
+  assert.equal((await store.getEntitlement(first.uid))?.autoRenewing, false);
+});
+
+test("an RTDN takes precedence over a verification read started in the same millisecond", async () => {
+  const { store, getNow } = setupRouter();
+  const now = getNow();
+  const verified = {
+    uid: "synthetic-shared-timestamp", packageName: "vn.paymentalert.app",
+    purchaseTokenHash: "synthetic-shared-timestamp", productId: "paymentalert_monthly",
+    state: "SUBSCRIPTION_ACTIVE" as const, validUntilMs: now + 1000, acknowledged: true,
+    lastEventTimeMs: now, updatedAtMs: now, eventSource: "verification" as const,
+  };
+  const rtdn = { ...verified, state: "SUBSCRIPTION_REVOKED" as const, eventSource: "rtdn" as const };
+  assert.equal((await store.applyPurchaseEvent(verified, true)).outcome, "applied");
+  assert.equal((await store.applyPurchaseEvent(rtdn, false)).outcome, "applied");
+  assert.equal((await store.applyPurchaseEvent(rtdn, false)).outcome, "stale");
+  assert.equal((await store.applyPurchaseEvent(verified, true)).outcome, "stale");
+  assert.equal((await store.getEntitlement(verified.uid))?.state, "SUBSCRIPTION_REVOKED");
+});
+
 test("a delayed RTDN cannot overwrite a newer event already committed for the same purchase", async () => {
   const now = 1_700_000_000_000;
   const store = new InMemoryBackendStore(now);
@@ -328,12 +392,19 @@ test("POST /v1/support blocks OTP and raw incoming bank alerts", async () => {
   assert.equal(invalidVersion.status, 400);
   assert.equal((await store.listSupportTickets()).length, 0);
 
+  const freeText = await router({
+    method: "POST", path: "/v1/support", headers: {}, auth, requestId: "s-free-text",
+    body: { category: "speech", message: "Thông tin tổng hợp từ một thông báo mẫu" },
+  });
+  assert.equal(freeText.status, 400);
+  assert.equal((await store.listSupportTickets()).length, 0);
+
   const safeRes = await router({
     method: "POST",
     path: "/v1/support",
     headers: {},
     auth,
-    body: { category: "speech", message: "Loa doc hoi nho tren may cua toi.", appVersion: "0.1.0", diagnosticConsent: true },
+    body: { category: "speech", message: "Cần hỗ trợ giọng đọc", appVersion: "0.1.0", diagnosticConsent: true },
     requestId: "s3",
   });
   assert.equal(safeRes.status, 201);
@@ -359,6 +430,19 @@ test("POST /v1/account/deletion-requests enforces recent re-authentication", asy
   assert.equal((accepted.body as { status: string }).status, "PENDING");
   const repeated = await router({ method: "POST", path: "/v1/account/deletion-requests", headers: {}, auth: freshAuth, requestId: "d3" });
   assert.deepEqual(repeated.body, accepted.body);
+  const deniedAfterRequest = await router({ method: "POST", path: "/v1/trial/activate", headers: {}, auth: freshAuth, requestId: "d4" });
+  assert.equal(deniedAfterRequest.status, 403);
+});
+
+test("admin session reports only the role of the verified identity", async () => {
+  const { router } = setupRouter();
+  const base = { method: "GET", path: "/v1/admin/session", headers: {}, requestId: "admin-session" };
+  assert.equal((await router(base)).status, 401);
+  const auth = { uid: "synthetic-admin", authTimeSeconds: 1 };
+  assert.equal((await router({ ...base, auth })).status, 403);
+  for (const role of ["super_admin", "support_admin", "product_admin", "readonly_analyst"] as const) {
+    assert.deepEqual(await router({ ...base, auth: { ...auth, role } }), { status: 200, body: { role } });
+  }
 });
 
 test("Admin endpoints enforce RBAC and write append-only audit logs", async () => {
@@ -395,7 +479,7 @@ test("Admin endpoints enforce RBAC and write append-only audit logs", async () =
     path: "/v1/admin/banks/mbbank",
     headers: {},
     auth: adminAuth,
-    body: { status: "TEMPORARILY_UNSUPPORTED", reason: "Tam dung theo doi loi dinh dang" },
+    body: { status: "TEMPORARILY_UNSUPPORTED", reason: "INVESTIGATION" },
     requestId: "a3",
   });
   assert.equal(updated.status, 200);

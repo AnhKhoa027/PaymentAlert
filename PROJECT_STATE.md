@@ -1,5 +1,14 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #9 · `aio/job-9`
+
+- Bắt đầu từ `5f21cf2`, cùng commit với `main` sau Pipeline #8. Trạng thái `PARTIALLY_COMPLETE_BLOCKED`.
+- API chỉ lưu nhãn hỗ trợ và mã lý do audit có sẵn. Phản hồi quản trị lọc nội dung tự do từ dữ liệu cũ. Admin Web lấy vai trò từ server và chặn phản hồi đến sau khi phiên kết thúc.
+- Tác vụ Firebase xử lý xóa tài khoản theo lịch. Yêu cầu đã nhận chặn đọc và ghi dữ liệu tài khoản, các ca lỗi giữa chừng được thử lại. Tác vụ giữ dấu trạng thái tối thiểu và giữ nhật ký quản trị theo mô hình audit hiện hành.
+- Backend tổng hợp quyền thuê bao, loại gói Play đã bị thay thế và thử lại khi xác nhận Play lỗi. Android chống ghi đè cache theo mốc server và xóa cache khi phiên bị từ chối hoặc yêu cầu xóa được tiếp nhận.
+- Android giới hạn giọng đọc ở tiếng Việt ngoại tuyến đã cài, sửa điều hướng ở cỡ chữ lớn và che số tiền trên kết quả đối soát khi bật riêng tư. Cả năm ngân hàng vẫn `EXPERIMENTAL`.
+- Xem [kết quả build và test](docs/TEST_RESULTS.md), [review bảo mật](docs/SECURITY_REVIEW_ALPHA.md), [checklist nghiệm thu](docs/ALPHA_ACCEPTANCE.md) và [blocker](BLOCKERS.md). Các kết quả Alpha không xác nhận sẵn sàng phát hành.
+
 ## Pipeline #8 · `aio/job-8`
 
 - Bắt đầu từ `86dd6eb` sau khi Pipeline #7 merge, với worktree sạch. Trạng thái `PARTIALLY_COMPLETE_BLOCKED`.

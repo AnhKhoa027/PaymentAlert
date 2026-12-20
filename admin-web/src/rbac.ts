@@ -1,8 +1,10 @@
-export type AdminRole =
-  | "super_admin"
-  | "support_admin"
-  | "product_admin"
-  | "readonly_analyst";
+const ADMIN_ROLES = ["super_admin", "support_admin", "product_admin", "readonly_analyst"] as const;
+
+export type AdminRole = (typeof ADMIN_ROLES)[number];
+
+export function isAdminRole(value: unknown): value is AdminRole {
+  return ADMIN_ROLES.some(role => role === value);
+}
 
 export type AdminTab = "overview" | "banks" | "support" | "audit";
 
@@ -20,7 +22,7 @@ export interface AuditEvent {
   actorRole: AdminRole;
   action: string;
   targetId: string;
-  reason: string;
+  reason: string | null;
   createdAtMs: number;
 }
 

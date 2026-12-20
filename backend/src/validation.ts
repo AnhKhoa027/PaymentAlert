@@ -44,12 +44,12 @@ export function isVersionLabel(value: unknown): value is string {
   return typeof value === "string" && /^\d[\w.+-]{0,39}$/.test(value.trim());
 }
 
-export const SUPPORTED_CATEGORIES = new Set([
-  "setup",
-  "speech",
-  "billing",
-  "bank_format_feedback",
-  "bug",
-  "account",
-  "other",
+export const SUPPORT_TOPICS: ReadonlyMap<string, string> = new Map([
+  ["setup", "Cần hướng dẫn cài đặt"],
+  ["speech", "Cần hỗ trợ giọng đọc"],
+  ["billing", "Cần hỗ trợ về thuê bao"],
+  ["bug", "Cần hỗ trợ về lỗi ứng dụng"],
+  ["account", "Cần hỗ trợ về tài khoản"],
 ]);
+
+export const ADMIN_REASONS: ReadonlySet<unknown> = new Set(["INVESTIGATION", "RESOLUTION", "CORRECTION"]);
