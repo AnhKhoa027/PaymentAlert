@@ -1,5 +1,15 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #10 · `aio/job-10`
+
+| Việc | Checkpoint |
+|---|---|
+| 1. Toàn vẹn kho | `main` và `origin/aio/job-9` có cùng cây Git. Đối chiếu 41 tệp thay đổi và trích xuất đủ 130 tệp từ HEAD, gồm `backend/src/accountDeletion.ts`. Không có tệp đang chờ commit khi bắt đầu. |
+| 2. Môi trường | Đã xác minh JDK 21, SDK 36 và quyền đọc `core-lambda-stubs.jar`. Cấu hình SDK dùng riêng trong bản trích xuất. Maven, npm registry và Firebase CLI còn chặn. |
+| 3. Build sạch | Bản trích xuất mới chạy lại Android JVM 60/60 và tạo APK debug có SHA-256 trùng bản trước. Full build/lint còn chặn. Backend cài sạch, build đạt, Node 23/23, Firestore 8/8. Hai web dừng do thiếu Vitest 2.1.8. |
+| 4. Hồi quy | Bằng chứng JVM, AVD, Node và Firestore trong [báo cáo kiểm thử](docs/TEST_RESULTS.md). Tích hợp bên ngoài trong [checklist nghiệm thu](docs/ALPHA_ACCEPTANCE.md). |
+| 5. Review độc lập | Đã review code và bảo mật. Ghi nhận rủi ro cache thuê bao và TTS đang phát trong [BLOCKERS.md](BLOCKERS.md). Cổng nghiệm thu chưa đạt. |
+
 ## Pipeline #9 · `aio/job-9`
 
 | Việc | Checkpoint |

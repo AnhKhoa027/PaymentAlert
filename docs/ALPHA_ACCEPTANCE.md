@@ -2,6 +2,21 @@
 
 Dùng bản APK ghi trong [kết quả kiểm thử](TEST_RESULTS.md), dự án Firebase dev hoặc demo riêng và dữ liệu tổng hợp có nhãn. Các ô trống là tiêu chí nghiệm thu còn mở hoặc cần lặp lại ở môi trường đích.
 
+## Kết luận Pipeline #10
+
+Cổng nghiệm thu còn chặn. Các ô đã đánh dấu ở phần lịch sử bên dưới ghi nhận lượt trước. Bản APK dựng lại từ `66f47d7` có cùng SHA-256, đã cài và khởi chạy lạnh thành công trên AVD API 36. Xem [TEST_RESULTS.md](TEST_RESULTS.md).
+
+- [x] Cài APK debug trên AVD API 36, mở onboarding ở chế độ xem trước, kiểm lịch sử/thống kê trống, bắt đầu/tạm dừng/kết thúc ca bán và che tổng tiền trên Trang chủ.
+- [x] Chọn ảnh thử tổng hợp trong bộ chọn tệp, mở lại màn QR và xóa ảnh. Ca này không xác nhận khả năng quét QR thanh toán.
+- [x] Kiểm tra báo lỗi khi bỏ trống đối soát và kết quả chưa khớp với `150000` VND. Chẩn đoán và đọc thử hiển thị thông báo thiếu giọng Việt ngoại tuyến trên AVD.
+- [x] Chạy JVM với fixture cho Notification Engine, nhánh từ chối, chống trùng, hàng đợi đọc và điều kiện giọng Việt ngoại tuyến.
+- [x] Chạy trial, entitlement, phân quyền quản trị và ticket với dữ liệu tổng hợp trong Node và Firestore Emulator.
+- [x] Chạy xóa tài khoản tổng hợp, retry sau lỗi danh tính, giữ nguyên tài khoản khác. Bài test dùng Firestore Emulator và Auth test double.
+- [ ] Xác minh Firebase Auth, Google re-auth, Functions/Scheduler, Pub/Sub và Play RTDN trên môi trường dev hoặc sandbox tương ứng.
+- [ ] Xử lý và kiểm lại thứ tự cập nhật cache thuê bao sau thu hồi. Xác minh tắt đồng ý hoặc tạm dừng trong lúc TTS đang đọc trên thiết bị.
+- [ ] Nghiệm thu nguồn ngân hàng xác minh, lịch sử qua khởi động lại, giọng Việt ngoại tuyến và TalkBack trên thiết bị. Cả năm ngân hàng mặc định giữ `EXPERIMENTAL`.
+- [ ] Cài sạch hai web, chạy build/Vitest và kiểm giao diện trên trình duyệt với cấu hình dev.
+
 ## Android
 
 - [x] Cài APK vào AVD API 36 sạch. Mở onboarding, Trang chủ, Giao dịch, Thống kê, Cài đặt, Ngân hàng, Đối soát, Thuê bao, Chẩn đoán và QR. Thử nút Back của app và hệ thống.

@@ -1,5 +1,17 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #10
+
+| ID | Loại | Phần còn mở và cách tiếp tục |
+|---|---|---|
+| B07 | Môi trường | Hai web thiếu Vitest 2.1.8 trong cache. Npm registry trả `EACCES` và hệ thống phê duyệt trả `approval request failed`. Trên máy có registry được cấp quyền, chạy `npm.cmd ci --no-audit --no-fund`, `npm.cmd run build`, `npm.cmd test` trong từng thư mục web. |
+| B08 | Môi trường | Firestore Emulator độc lập đạt 8/8, gồm Rules 2/2. Firebase CLI chưa có và cache offline trả `ENOTCACHED`. Cài Firebase CLI qua `npm.cmd install -g firebase-tools` trong môi trường được phép, rồi từ `backend` chạy `firebase.cmd emulators:start --project demo-paymentalert-p10 --only auth,firestore,functions,pubsub`. Dùng tài khoản tổng hợp để kiểm thử tích hợp đầy đủ. |
+| B10 | Môi trường | Gradle dừng ở `lint-gradle:31.13.2`, `compose-group-mapping:2.3.21`, `lifecycle-viewmodel-savedstate:2.9.4`, `fragment:1.2.5`, `annotation-experimental:1.4.1` và `kotlin-stdlib-jdk7:1.8.0`. Google Maven/Maven Central trả `Permission denied: getsockopt` và hệ thống phê duyệt trả `approval request failed`. Trong `android`, với JDK 21, SDK 36 và kho Maven được cấp quyền, chạy `.\gradlew.bat --no-daemon -Pkotlin.compiler.execution.strategy=in-process build lint --continue`. |
+| B14 | Môi trường | Git bị từ chối tạo `index.lock` trong metadata worktree dưới `D:/PaymentAlert/.git`. Yêu cầu tăng quyền tạo commit báo `approval request failed`. Sáu tệp báo cáo nằm trong worktree. Bản vá checkpoint đầy đủ nằm ở `build/p10-verify/checkpoint.patch`. |
+| B15 | Mã nguồn · cao | Review cho thấy `GET /v1/entitlement` gắn `serverTimeMs` sau khi chờ truy vấn song song, còn Android sắp thứ tự kết quả theo timestamp đó. Phản hồi mang quyền cũ đến muộn có thể ghi đè thông tin thu hồi trong cache. Cần sửa thứ tự áp dụng trạng thái và xác minh qua test hồi quy. |
+| B16 | Mã nguồn · vừa | Luồng tắt đồng ý hoặc tạm dừng kiểm cổng trước lượt đọc tiếp theo. TTS đang phát có thể tiếp tục đến khi kết thúc lượt. Phát hiện từ review mã, còn kiểm chứng trên thiết bị. |
+| B01–B06, B11, B13 | Nghiệm thu ngoài | Còn mẫu ngân hàng và chữ ký đã xác minh, OAuth/Firebase dev, Play Billing Lab và RTDN, ký release, thiết bị thật và giọng đọc Việt, điều khoản/liên hệ, IAM và lịch chạy tác vụ xóa, trình duyệt desktop/mobile. |
+
 ## Pipeline #9
 
 | ID | Phần còn mở | Hành động trong môi trường được cấp quyền |
