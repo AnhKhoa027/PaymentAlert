@@ -8,13 +8,23 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test dist/tests/*.test.js",
-    "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\""
+    "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "test:firestore": "npm run build && node --test tests/firestoreEmulator.integration.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "14.6.0",
+    "firebase-functions": "7.4.0",
+    "google-auth-library": "11.4.0"
+  },
+  "overrides": {
+    "@firebase/util": "1.15.3"
   },
   "devDependencies": {
-    "@types/node": "22.10.2",
-    "typescript": "5.7.2"
+    "@firebase/util": "1.15.3",
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
   }
 }

@@ -38,7 +38,7 @@ object TransactionClassifier {
         """\b(?:so du|sd|balance)\s*[:=-]?\s*[+-]?\s*[\p{Sc}]?\s*\d[\d.,]*(?:\s*(?:vnd|dong|d)\b)?""",
     )
     private val AMOUNT_TOKEN = Regex(
-        """(?:(?<sign>[+-])\s*|(?<![\p{L}\p{N}.,]))(?:(?<symbol>\p{Sc})\s*)?(?<num>\d[\d.,]*)""",
+        """(?:(?<sign>[+-])\s*|(?<![\p{L}\p{N}.,]))(?:(?<symbol>\p{Sc})\s*)?(?<num>\d[\d.,]*(?: \d[\d.,]*)*)""",
     )
     private val AMOUNT_SUFFIX = Regex("""\G\s*(?:[\p{L}\p{N}_]+|\p{Sc})""")
     private val CURRENCY_PREFIX = Regex("""(?<![\p{L}\p{N}_])([a-z]{3})\s*[+-]?\s*$""")
@@ -86,7 +86,7 @@ object TransactionClassifier {
      */
     fun extractIncomingAmountVnd(rawText: String, allowUnitlessVnd: Boolean = false): Long? {
         val scrubbed = BALANCE_AMOUNT.replace(normalize(rawText), " ")
-        val candidates = mutableSetOf<Long>()
+        var amount: Long? = null
         for (match in AMOUNT_TOKEN.findAll(scrubbed)) {
             val sign = match.groups["sign"]?.value
             val symbol = match.groups["symbol"]?.value
@@ -110,9 +110,10 @@ object TransactionClassifier {
                 if (!allowUnitlessVnd || (suffix != null && !number.endsWith('.'))) return null
                 number.removeSuffix(".").takeIf { it.count(Char::isDigit) >= 4 } ?: return null
             }
-            candidates += parseIntegerVnd(digits) ?: return null
+            if (amount != null) return null
+            amount = parseIntegerVnd(digits) ?: return null
         }
-        return candidates.singleOrNull()?.takeIf { it <= MAX_SUPPORTED_AMOUNT_VND }
+        return amount?.takeIf { it <= MAX_SUPPORTED_AMOUNT_VND }
     }
 
     internal fun parseIntegerVnd(digitsWithSeparators: String): Long? {

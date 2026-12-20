@@ -18,10 +18,10 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Run Android tests, lint, and build debug APK
-        run: bash ./gradlew :engine:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+      - name: Run full Android build, tests, and lint
+        run: bash ./gradlew build lint :engine:test :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
-  android-daemon-jdk:
+  android-windows:
     runs-on: windows-latest
     defaults:
       run:
@@ -31,11 +31,9 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "25"
-      - name: Run Android tests with a provisioned JDK 21 daemon
-        env:
-          GRADLE_USER_HOME: ${{ runner.temp }}/paymentalert-daemon-jdk
-        run: .\gradlew.bat test "-Porg.gradle.java.installations.auto-detect=false"
+          java-version: "21"
+      - name: Run Android tests and build debug APK on JDK 21
+        run: .\gradlew.bat :engine:test :app:testDebugUnitTest :app:assembleDebug --no-daemon
 
   backend:
     runs-on: ubuntu-latest
@@ -47,7 +45,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
       - run: npm test
 
   admin-web:
@@ -60,7 +59,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test
 
@@ -74,7 +73,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test
 

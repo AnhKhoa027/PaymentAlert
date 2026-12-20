@@ -28,10 +28,13 @@ export interface RtdnPushVerifier {
 export interface HttpHandlerDependencies extends RouterDependencies {
   authVerifier: AuthTokenVerifier;
   rtdnVerifier: RtdnPushVerifier;
+  allowedWebOrigins?: ReadonlySet<string>;
   maxBodyBytes?: number;
 }
 
 const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
+const WEB_METHODS = new Set(["GET", "PATCH"]);
+const WEB_HEADERS = new Set(["authorization", "content-type"]);
 
 function flattenHeaders(headers: Record<string, string | string[] | undefined>): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
@@ -65,6 +68,27 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
     const method = (req.method || "GET").toUpperCase();
 
     try {
+      const origin = headers["origin"];
+      const allowedOrigin = origin && deps.allowedWebOrigins?.has(origin) ? origin : undefined;
+      res.setHeader("Vary", "Origin");
+      if (method === "OPTIONS" && origin && path.startsWith("/v1/")) {
+        const requestedMethod = headers["access-control-request-method"] ?? "";
+        const requestedHeaders = (headers["access-control-request-headers"] ?? "")
+          .split(",").map(value => value.trim().toLowerCase()).filter(Boolean);
+        res.setHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
+        if (!allowedOrigin || !WEB_METHODS.has(requestedMethod) ||
+            !requestedHeaders.every(header => WEB_HEADERS.has(header))) {
+          sendJson(res, errorResponse(403, "CORS_FORBIDDEN", "Yêu cầu từ trình duyệt không được phép.", requestId));
+          return;
+        }
+        res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+        res.setHeader("Access-Control-Allow-Methods", "GET, PATCH");
+        res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+        sendJson(res, { status: 204, body: {} });
+        return;
+      }
+      if (allowedOrigin) res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+
       // Parse and bound body size safely
       let parsedBody: unknown = req.body;
       if (parsedBody === undefined && req.rawBody !== undefined) {

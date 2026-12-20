@@ -10,10 +10,6 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    function hasRole(roles) {
-      return isSignedIn() && (request.auth.token.role in roles);
-    }
-
     // Users can only read their own profile; server manages sensitive fields.
     match /users/{uid} {
       allow read: if isOwner(uid);
@@ -44,8 +40,7 @@ service cloud.firestore {
 
     // Support tickets go through /v1/support validation; admins read via /v1/admin/support.
     match /support/{ticketId} {
-      allow read: if hasRole(['super_admin', 'support_admin']);
-      allow write: if false;
+      allow read, write: if false;
     }
 
     // Account deletion requests are server-managed.
@@ -54,10 +49,9 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Append-only admin audit log: server-only writes, restricted admin reads.
+    // Admin audit is managed on the server and read through /v1/admin/audit.
     match /adminAudit/{eventId} {
-      allow read: if hasRole(['super_admin', 'readonly_analyst']);
-      allow write: if false;
+      allow read, write: if false;
     }
 
     // Explicitly deny any banking transaction or raw notification storage in Firestore.

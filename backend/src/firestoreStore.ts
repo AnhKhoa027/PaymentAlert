@@ -1,3 +1,4 @@
+import { planPurchaseEvent, planTrialActivation } from "./entitlement.js";
 import type {
   AdminAuditEvent,
   BackendStore,
@@ -64,15 +65,19 @@ export class FirestoreBackendStore implements BackendStore {
     return snap.exists ? (snap.data() as unknown as TrialRecord) : null;
   }
 
-  async saveTrialIfAbsent(record: TrialRecord): Promise<TrialRecord> {
-    const ref = this.db.collection("trials").doc(record.uid);
+  async activateTrial(record: TrialRecord) {
+    const trialRef = this.db.collection("trials").doc(record.uid);
+    const entitlementRef = this.db.collection("entitlements").doc(record.uid);
     return this.db.runTransaction(async (tx) => {
-      const existing = await tx.get(ref);
-      if (existing.exists) {
-        return existing.data() as unknown as TrialRecord;
-      }
-      tx.set(ref, record as unknown as Record<string, unknown>);
-      return record;
+      const [trial, entitlement] = await Promise.all([tx.get(trialRef), tx.get(entitlementRef)]);
+      const result = planTrialActivation(
+        record,
+        trial.exists ? trial.data() as unknown as TrialRecord : null,
+        entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
+      );
+      if (!result.alreadyActivated) tx.set(trialRef, { ...result.trial });
+      if (result.granted) tx.set(entitlementRef, { ...result.entitlement });
+      return result;
     });
   }
 
@@ -81,17 +86,25 @@ export class FirestoreBackendStore implements BackendStore {
     return snap.exists ? (snap.data() as unknown as EntitlementRecord) : null;
   }
 
-  async saveEntitlement(record: EntitlementRecord): Promise<void> {
-    await this.db.collection("entitlements").doc(record.uid).set(record as unknown as Record<string, unknown>);
-  }
-
   async getPurchase(tokenHash: string): Promise<PurchaseRecord | null> {
     const snap = await this.db.collection("purchases").doc(tokenHash).get();
     return snap.exists ? (snap.data() as unknown as PurchaseRecord) : null;
   }
 
-  async savePurchase(record: PurchaseRecord): Promise<void> {
-    await this.db.collection("purchases").doc(record.purchaseTokenHash).set(record as unknown as Record<string, unknown>);
+  async applyPurchaseEvent(record: PurchaseRecord, autoRenewing: boolean) {
+    const purchaseRef = this.db.collection("purchases").doc(record.purchaseTokenHash);
+    const entitlementRef = this.db.collection("entitlements").doc(record.uid);
+    return this.db.runTransaction(async tx => {
+      const [purchase, entitlement] = await Promise.all([tx.get(purchaseRef), tx.get(entitlementRef)]);
+      const result = planPurchaseEvent(
+        record, autoRenewing,
+        purchase.exists ? purchase.data() as unknown as PurchaseRecord : null,
+        entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
+      );
+      if (result.outcome === "applied") tx.set(purchaseRef, { ...record });
+      if (result.updateEntitlement) tx.set(entitlementRef, { ...result.entitlement });
+      return result;
+    });
   }
 
   async getPublicConfig(): Promise<PublicConfig> {
@@ -111,11 +124,12 @@ export class FirestoreBackendStore implements BackendStore {
   }
 
   async updateBankMetadata(
-    bankId: string,
     patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>,
-    nowMs: number,
+    audit: AdminAuditEvent,
   ): Promise<BankMetadata | null> {
+    const { targetId: bankId, createdAtMs: nowMs } = audit;
     const ref = this.db.collection("config").doc("public");
+    const auditRef = this.db.collection("adminAudit").doc(audit.eventId);
     return this.db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const current: PublicConfig = snap.exists
@@ -135,6 +149,7 @@ export class FirestoreBackendStore implements BackendStore {
       const banks = current.banks.slice();
       banks[idx] = updated;
       tx.set(ref, { ...current, banks, updatedAtMs: nowMs } as unknown as Record<string, unknown>);
+      tx.set(auditRef, { ...audit });
       return updated;
     });
   }
@@ -165,10 +180,6 @@ export class FirestoreBackendStore implements BackendStore {
       tx.set(ref, req as unknown as Record<string, unknown>);
       return req;
     });
-  }
-
-  async appendAuditEvent(event: AdminAuditEvent): Promise<void> {
-    await this.db.collection("adminAudit").doc(event.eventId).set(event as unknown as Record<string, unknown>);
   }
 
   async listAuditEvents(): Promise<AdminAuditEvent[]> {

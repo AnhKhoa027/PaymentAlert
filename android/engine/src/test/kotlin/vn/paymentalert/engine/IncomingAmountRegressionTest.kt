@@ -16,6 +16,19 @@ class IncomingAmountRegressionTest {
     }
 
     @Test
+    fun rejectsSpaceSeparatedAmountsInsteadOfReadingTheLastGroup() {
+        for (notification in listOf("Nhan duoc 1 500 VND", "Nhan duoc 12\u202f345 VND", "Nhan duoc +1 500 VND")) {
+            assertNull(notification, TransactionClassifier.extractIncomingAmountVnd(notification))
+        }
+    }
+
+    @Test
+    fun rejectsMultipleAmountsEvenWhenTheirValuesAreEqual() {
+        val notification = "Nhan duoc +150000 VND va +150000 VND"
+        assertNull(TransactionClassifier.extractIncomingAmountVnd(notification))
+    }
+
+    @Test
     fun rejectsFractionalAmountEvenWhenNoCurrencyUnitIsPresent() {
         val notification = "Nhan duoc +150000.50"
 
