@@ -309,6 +309,38 @@ export function createApiRouter(deps: RouterDependencies) {
       return { status: 200, body: { items } };
     }
 
+    const ticketMatch = /^\/v1\/admin\/support\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(path);
+    if (method === "PATCH" && ticketMatch) {
+      const roleErr = requireRole(req, ["super_admin", "support_admin"]);
+      if (roleErr) return roleErr;
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const status = body.status;
+      if (status !== "OPEN" && status !== "IN_REVIEW" && status !== "CLOSED") {
+        return errorResponse(400, "INVALID_SUPPORT_STATUS", "Trạng thái yêu cầu hỗ trợ không hợp lệ.", req.requestId);
+      }
+      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+      if (!isNonEmptyString(reason, 5, 300)) {
+        return errorResponse(400, "REASON_REQUIRED", "Lý do cập nhật cần từ 5 đến 300 ký tự.", req.requestId);
+      }
+      if (containsSensitiveBankingData(reason)) {
+        return errorResponse(400, "SENSITIVE_DATA_REJECTED", "Vui lòng bỏ thông tin ngân hàng nhạy cảm khỏi lý do.", req.requestId);
+      }
+      const updated = await deps.store.updateSupportStatus(status, {
+        eventId: randomUUID(),
+        actorUid: req.auth!.uid,
+        actorRole: req.auth!.role!,
+        action: "UPDATE_SUPPORT_STATUS",
+        targetType: "support",
+        targetId: ticketMatch[1]!,
+        reason,
+        createdAtMs: nowMs(),
+      });
+      if (!updated) {
+        return errorResponse(404, "TICKET_NOT_FOUND", "Không tìm thấy yêu cầu hỗ trợ.", req.requestId);
+      }
+      return { status: 200, body: updated };
+    }
+
     // Admin audit logs
     if (method === "GET" && path === "/v1/admin/audit") {
       const roleErr = requireRole(req, ["super_admin", "readonly_analyst"]);
@@ -334,6 +366,9 @@ export function createApiRouter(deps: RouterDependencies) {
 
       const patch: { status?: ParserStatus; parserVersion?: string } = {};
       if (body.status !== undefined) {
+        if (body.status === "VERIFIED") {
+          return errorResponse(400, "BANK_VERIFICATION_REQUIRED", "Chỉ xác minh ngân hàng sau khi kiểm tra mẫu thông báo và chữ ký ứng dụng.", req.requestId);
+        }
         if (typeof body.status !== "string" || !VALID_PARSER_STATUSES.has(body.status as ParserStatus)) {
           return errorResponse(400, "INVALID_PARSER_STATUS", "Trạng thái parser không hợp lệ.", req.requestId);
         }

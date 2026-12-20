@@ -168,6 +168,7 @@ export interface BackendStore {
   updateBankMetadata(patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, audit: AdminAuditEvent): Promise<BankMetadata | null>;
   createSupportTicket(ticket: SupportTicket): Promise<void>;
   listSupportTickets(): Promise<SupportTicket[]>;
+  updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent): Promise<SupportTicket | null>;
   getDeletionRequest(uid: string): Promise<DeletionRequest | null>;
   saveDeletionRequestIfAbsent(req: DeletionRequest): Promise<DeletionRequest>;
   listAuditEvents(): Promise<AdminAuditEvent[]>;

@@ -23,6 +23,18 @@ Sao chép `.env.example` thành `.env` (không commit `.env`).
 
 Gradle dùng JDK 21 để chạy daemon. Trên Windows x64, nếu máy chưa có JDK 21, Gradle tải Microsoft OpenJDK 21 ở lần chạy đầu. Khi chạy ngoại tuyến hoặc trên nền tảng khác, cài JDK 21 và đặt `JAVA_HOME` trỏ đến thư mục cài đặt trước khi chạy wrapper.
 
+Trên Windows, nếu worktree mới báo `SDK location not found`, lấy SDK Location từ Android Studio và đặt `sdk.dir` trong `android/local.properties` của worktree đó. Ví dụ bên dưới dùng vị trí cài mặc định. Git bỏ qua tệp này.
+
+```powershell
+$sdk = Join-Path $env:LOCALAPPDATA 'Android/Sdk'
+if (-not (Test-Path -LiteralPath (Join-Path $sdk 'platforms/android-36/android.jar') -PathType Leaf)) {
+    throw 'Chưa tìm thấy Android SDK Platform 36. Kiểm tra SDK Location trong Android Studio.'
+}
+if (-not (Test-Path -LiteralPath 'android/local.properties')) {
+    Set-Content -LiteralPath 'android/local.properties' -Value ('sdk.dir=' + $sdk.Replace('\', '/')) -Encoding ascii
+}
+```
+
 ```powershell
 # Android (cần JDK 21 và Android SDK 36; thiết lập ANDROID_HOME hoặc android/local.properties)
 cd android

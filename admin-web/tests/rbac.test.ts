@@ -89,4 +89,28 @@ describe("admin RBAC & authenticated API client", () => {
     }
     expect(mockFetch).not.toHaveBeenCalled();
   });
+
+  it("validates the ticket ID and audit reason before sending an authenticated status update", async () => {
+    const mockFetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ status: "CLOSED" }) }));
+    const client = createAdminApiClient("https://api.example.com", mockFetch);
+    const ticketId = "c4a40a54-f398-4316-baa9-2a4d8054eb45";
+    expect(await client.updateSupportStatus("synthetic-token", "../audit", "CLOSED", "Đã xử lý")).toMatchObject({
+      ok: false, code: "INVALID_TICKET_ID",
+    });
+    expect(await client.updateSupportStatus("synthetic-token", ticketId, "CLOSED", "x")).toMatchObject({
+      ok: false, code: "REASON_REQUIRED",
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(await client.updateSupportStatus("synthetic-token", ticketId, "CLOSED", " Đã xử lý ")).toMatchObject({
+      ok: true, data: { status: "CLOSED" },
+    });
+    expect(mockFetch).toHaveBeenCalledWith(
+      `https://api.example.com/v1/admin/support/${ticketId}`,
+      expect.objectContaining({
+        method: "PATCH",
+        headers: expect.objectContaining({ Authorization: "Bearer synthetic-token" }),
+        body: JSON.stringify({ status: "CLOSED", reason: "Đã xử lý" }),
+      }),
+    );
+  });
 });

@@ -1,5 +1,55 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #8 · `aio/job-8` · `PARTIALLY_COMPLETE_BLOCKED`
+
+Mốc Git `86dd6eb` cùng các thay đổi hiện có của Pipeline #8. Kiểm thử dùng dữ liệu tổng hợp.
+
+### Kiểm tra tích hợp cuối trên `aio/job-8`
+
+| Phần | Kết quả chạy lại | Bằng chứng cục bộ |
+|---|---|---|
+| Android unit test và APK debug | 80 tác vụ thực thi với `--rerun-tasks`. Engine 34/34, App Debug 11/11, App Release 11/11. APK SHA-256 `854211FB79CB6F15D3F899BC6633EE857CCAECB0C05AA745AEAAE16EDB172ABA`. | `android/pipeline8-integrator-debug.log` |
+| Android full build và lint | Thất bại ngoại tuyến do thiếu `lint-gradle:31.13.2` và phụ thuộc `debugAndroidTestCompileClasspath`. Hệ thống phê duyệt tự động từ chối lượt chạy có mạng. | `android/pipeline8-integrator-full.log` |
+| Backend và Firestore | Cài sạch 208 gói theo lockfile trong thư mục riêng. TypeScript build đạt, Node 18/18 và Firestore Emulator 5/5, gồm 2 ca Security Rules. | `backend/pipeline8-integrator-clean*.log`, `backend/pipeline8-integrator-firestore.log` |
+| Admin Web | Build và Vitest 7/7 sau khi sửa luồng đăng nhập để tài khoản có quyền hỗ trợ vào thẳng tab ticket. Còn xác minh bằng tài khoản Firebase dev. | `admin-web/pipeline8-integrator-final-*.log` |
+| Landing Web | Build và Vitest 4/4. | `landing-web/pipeline8-integrator-build.log`, `landing-web/pipeline8-integrator-test.log` |
+| Cài sạch hai web | Cả hai thiếu Vitest 2.1.8 trong cache. Hệ thống phê duyệt tự động từ chối lượt tải từ registry. | `admin-web/pipeline8-integrator-clean.log`, `landing-web/pipeline8-integrator-clean.log` |
+
+Emulator API 36 cài APK debug và hiển thị trang chủ sau khi lệnh chờ khởi chạy báo timeout. Đã đi từ Cài đặt vào màn QR trống và quay lại Cài đặt bằng nút Back hệ thống. Ảnh và cây giao diện nằm trong `android/build/pipeline8-integrator-ui/`.
+
+`git diff --check` đạt. Rà 33 tệp mã nguồn và tài liệu thay đổi, gồm ba tệp Kotlin mới. Không phát hiện dấu xung đột, mẫu bí mật phổ biến hoặc tệp sinh ra trong tập thay đổi.
+
+### Kiểm tra lại sau lỗi Android SDK của QA
+
+- `test --dry-run --offline --no-daemon` tái hiện `SDK location not found` ở `:app:testDebugUnitTest` khi worktree thiếu `android/local.properties` và không có biến môi trường SDK. Lệnh đạt sau khi đặt `sdk.dir`. Bằng chứng nằm trong `android/pipeline8-sdk-config-red.log` và `android/pipeline8-sdk-config-green.log`.
+- Gradle Wrapper thử tải bản 8.13 trong sandbox và bị từ chối kết nối. Hệ thống phê duyệt tự động trả `approval request failed` khi xin chạy lại. Lượt kiểm tra dùng bản Gradle 8.13 đã có trong worktree, JDK 21 và bản sao SDK 36 cục bộ sau khi trình biên dịch Java gặp `AccessDeniedException` ở SDK hệ thống.
+- `test :app:assembleDebug --continue --rerun-tasks --offline --no-daemon` chạy đủ 80 tác vụ. Engine đạt 34/34, App Debug 11/11 và App Release 11/11, 0 ca lỗi hoặc bỏ qua. Log `android/pipeline8-sdk-workspace-test.log`. APK debug mới có SHA-256 `854211FB79CB6F15D3F899BC6633EE857CCAECB0C05AA745AEAAE16EDB172ABA`.
+- APK mới cài và mở được trên emulator API 36. Lần mở đầu bị hộp thoại System UI của emulator che. Sau khi chọn Wait, cây giao diện có 67 nút thuộc PaymentAlert. Bằng chứng nằm trong `android/build/pipeline8-sdk-ui/launch.png` và `window-after-wait.xml`.
+- `build lint --continue --offline --no-daemon` vẫn lỗi vì thiếu `lint-gradle:31.13.2` và phụ thuộc của `:app:debugAndroidTestCompileClasspath`. Log `android/pipeline8-sdk-retry-full.log`. Hệ thống phê duyệt tự động từ chối yêu cầu chạy lại có mạng.
+- Backend build và test đạt 18/18, kể cả khi chạy từ thư mục cài sạch. Firestore Emulator đạt 5/5, gồm hai ca Security Rules. Admin Web và Landing Web build đạt và chạy Vitest 7/7 và 4/4. Cài sạch hai web thiếu Vitest 2.1.8 trong cache. Hệ thống phê duyệt tự động từ chối lượt tải. Các log có tiền tố `pipeline8-sdk-retry-` trong từng module.
+
+### Lượt kiểm tra ghép nối trước đó
+
+| Phần | Kết quả | Bằng chứng cục bộ |
+|---|---|---|
+| Android debug | JDK 21, Gradle 8.13 và SDK 36. Chạy lại cả 51 tác vụ debug ở lượt tích hợp. Sau khi sửa bộ lọc độ tin cậy, chạy lại `:engine:test :app:testDebugUnitTest :app:assembleDebug`, đạt engine 34/34 và app 11/11, 0 ca lỗi hoặc bỏ qua. | `android/pipeline8-integrated-debug.log`, `android/pipeline8-confidence-green.log`, `android/app/build/outputs/apk/debug/app-debug.apk` |
+| Android full build và lint | `build lint --offline --continue` dừng do thiếu `lint-gradle:31.13.2` và phụ thuộc AndroidTest. Kiểm tra kết nối Google Maven thất bại. Hệ thống phê duyệt tự động trả `approval request failed` cho lần tải phụ thuộc. | `android/pipeline8-integrated-full.log`, `android/pipeline8-latest-full.log`, `android/pipeline8-google-maven.log` |
+| Backend | `npm ci --offline --no-audit --no-fund` cài 208 gói, TypeScript build đạt, Node test 18/18. | `backend/pipeline8-final-install.log`, `backend/pipeline8-final-build.log`, `backend/pipeline8-final-test.log` |
+| Firestore Emulator | 5/5, gồm hai ca Security Rules, thử tranh chấp trial, giao dịch cập nhật ticket/audit và entry point HTTP. Firebase CLI báo `ENOTCACHED`. Còn Auth, Functions và Pub/Sub qua Emulator Suite. | `backend/pipeline8-final-firestore.log`, `backend/pipeline8-final-firebase-cli.log` |
+| Admin Web và Landing Web | Build đạt với các gói hiện có. Vitest đạt 7/7 và 4/4. Cài sạch trong thư mục riêng thiếu Vitest 2.1.8. Lần yêu cầu tải bị từ chối ở bước phê duyệt tự động. | `pipeline8-final-build.log`, `pipeline8-final-test.log`, `pipeline8-final-clean.log` trong mỗi thư mục web |
+
+APK debug có SHA-256 `E07A2E0D9E774A10CDD97D5DE0AEE723C7EA62E63200ACEB0CD7EC6E8D704C03`. Emulator API 36 đã mở trang chủ, giao dịch và thống kê. Kịch bản QR chọn ảnh PNG tổng hợp, xác minh ảnh còn sau khi dừng và mở lại ứng dụng, rồi xóa ảnh. Màn đối soát báo lỗi khi bỏ trống và giữ giá trị `150000` sau khi đổi khung sang 720 × 1280 và hệ số chữ 1,3. Ảnh và cây giao diện nằm ở `android/build/pipeline8-ui/final-*.png` và `final-*.xml`.
+
+Đã cài APK có chữ ký v2 hợp lệ và chụp giao diện Cài đặt sáng và tối, danh sách ngân hàng và màn thuê bao khi chưa đăng nhập. Nút đọc thử hiển thị xác nhận và lịch sử giao dịch vẫn rỗng ngay sau đó. Âm thanh chưa được nghe trực tiếp trên emulator headless.
+
+Hai web preview phản hồi HTTP 200. Kiểm tra desktop/mobile bằng trình duyệt còn mở do công cụ Computer Use không có trình duyệt và Chrome headless lỗi khởi động GPU trong sandbox. Hạng mục còn mở gồm Firebase/OAuth dev, Play Billing sandbox, xử lý xóa tài khoản phía server và review độc lập. Xem [BLOCKERS.md](../BLOCKERS.md).
+
+### Tệp sửa trong lượt kiểm tra ghép nối
+
+- Android app. `MainActivity.kt`, `LocalQrImage.kt`, `CurrencyFormat.kt`, `MainViewModel.kt`, `MainScreens.kt`, `QrScreen.kt`, `CurrencyFormatTest.kt`, `LocalQrImageTest.kt`.
+- Notification Engine. `TransactionClassifier.kt`, `NotificationProcessingPipelineTest.kt`, `TransactionClassifierAndParserTest.kt`.
+- Tài liệu. `BLOCKERS.md`, `PROJECT_STATE.md`, `REQUIREMENTS_TRACEABILITY.md`, `TASK_BOARD.md`, `docs/TEST_RESULTS.md`.
+
 ## Pipeline #7 · `PARTIALLY_COMPLETE_BLOCKED`
 
 ### Lượt kiểm tra ghép nối trên `aio/job-7`

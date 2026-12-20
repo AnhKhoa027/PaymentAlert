@@ -12,6 +12,7 @@ import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.UUID
 
 sealed interface ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>
@@ -19,6 +20,14 @@ sealed interface ApiResult<out T> {
 }
 
 enum class AccountDeletionStatus { PENDING, PROCESSING, COMPLETED }
+
+enum class SupportTopic(val category: String, val label: String) {
+    SETUP("setup", "Cần hướng dẫn cài đặt"),
+    SPEECH("speech", "Cần hỗ trợ giọng đọc"),
+    BILLING("billing", "Cần hỗ trợ về thuê bao"),
+    ACCOUNT("account", "Cần hỗ trợ về tài khoản"),
+    BUG("bug", "Cần hỗ trợ về lỗi ứng dụng"),
+}
 
 /**
  * Lightweight HTTPS client for PaymentAlert backend `/v1` entitlement & subscription APIs.
@@ -43,6 +52,22 @@ class EntitlementApiClient(
             val name = parseObject(body)?.stringField("status") ?: return@request null
             AccountDeletionStatus.entries.firstOrNull { it.name == name }
         }
+
+    suspend fun submitSupport(idToken: String, topic: SupportTopic, appVersion: String): ApiResult<String> {
+        val body = JsonObject().apply {
+            addProperty("category", topic.category)
+            addProperty("message", topic.label)
+            addProperty("appVersion", appVersion)
+        }.toString()
+        return request("POST", "/v1/support", idToken, body) { status, response ->
+            if (status != 201) return@request null
+            val ticket = parseObject(response) ?: return@request null
+            if (ticket.stringField("status") != "OPEN") return@request null
+            val ticketId = ticket.stringField("ticketId") ?: return@request null
+            if (ticketId.length != 36) return@request null
+            runCatching { UUID.fromString(ticketId).toString() }.getOrNull()?.takeIf { it == ticketId }
+        }
+    }
 
     suspend fun verifyPurchase(
         idToken: String,

@@ -1,5 +1,18 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #8
+
+| ID | Kết quả kiểm tra trên `aio/job-8` |
+|---|---|
+| B01–B06 | Còn chờ bằng chứng ngân hàng, cấu hình Firebase/OAuth dev và Play sandbox, thiết bị thật, ký release và thông tin pháp lý/liên hệ. |
+| B07 | Cài sạch hai web báo `ENOTCACHED` cho Vitest 2.1.8. Yêu cầu quyền tải bị hệ thống phê duyệt tự động trả `approval request failed`. Build và test chạy với phụ thuộc cục bộ từ Pipeline #7. |
+| B08 | Firebase CLI và SDK Firebase Web không cài được từ cache. Firestore Emulator chạy được. Còn thiếu xác minh Auth, Functions và Pub/Sub qua Emulator Suite. |
+| B10 | Gradle dùng bản 8.13 và cache cục bộ trong worktree. Full build/lint còn thiếu `lint-gradle:31.13.2` và bốn artifact `debugAndroidTestCompileClasspath`. Yêu cầu quyền tải bị hệ thống phê duyệt tự động trả `approval request failed`. |
+| B11 | API vẫn tiếp nhận yêu cầu xóa ở trạng thái `PENDING`. Còn xử lý yêu cầu phía server, Firebase re-auth thực tế và nghiệm thu luồng xóa. |
+| B12 | Quality gate còn thiếu review độc lập. |
+| B13 | Hai web preview trả HTTP 200. Trình duyệt UI không khả dụng trong công cụ Computer Use, còn Chrome headless lỗi khởi động tiến trình GPU trong sandbox. Còn kiểm tra responsive và thao tác web trên trình duyệt. |
+| B14 | Chưa tạo commit checkpoint. Git bị từ chối tạo `index.lock` ở `D:/PaymentAlert/.git/worktrees/PaymentAlert-job8`, ngoài vùng ghi. Lượt xin quyền ghi nhận `approval request failed`. Thay đổi vẫn nằm trong worktree `aio/job-8`. |
+
 ## Pipeline #7
 
 | ID | Phần bị chặn | Bằng chứng và điều kiện tiếp tục |
