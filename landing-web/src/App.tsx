@@ -1,28 +1,38 @@
-import { useState } from "react";
-import { FAQ_ITEMS, SITE_INFO, TARGET_BANKS } from "./siteData";
+import { useEffect, useState } from "react";
+import { FAQ_ITEMS, pageFromHash, SITE_INFO, TARGET_BANKS } from "./siteData";
 
-type Page = "home" | "privacy" | "terms" | "delete-account";
+const NAVIGATION = {
+  home: "Trang chủ",
+  privacy: "Quyền riêng tư",
+  terms: "Điều khoản",
+  "delete-account": "Xóa tài khoản",
+} as const;
 
 export function App() {
-  const [page, setPage] = useState<Page>("home");
+  const [page, setPage] = useState(() => pageFromHash(window.location.hash));
+  useEffect(() => {
+    function handleNavigation() {
+      setPage(pageFromHash(window.location.hash));
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener("hashchange", handleNavigation);
+    return () => window.removeEventListener("hashchange", handleNavigation);
+  }, []);
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
       <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <button
-            type="button"
-            onClick={() => setPage("home")}
-            className="text-left"
-          >
+          <a href="#home" className="text-left">
             <span className="text-lg font-bold text-merchant">{SITE_INFO.productName}</span>
             <span className="block text-xs text-slate-600">{SITE_INFO.slogan}</span>
-          </button>
+          </a>
           <nav aria-label="Điều hướng chính" className="flex flex-wrap gap-4 text-sm">
-            <button type="button" onClick={() => setPage("home")} className="hover:text-merchant">Trang chủ</button>
-            <button type="button" onClick={() => setPage("privacy")} className="hover:text-merchant">Quyền riêng tư</button>
-            <button type="button" onClick={() => setPage("terms")} className="hover:text-merchant">Điều khoản</button>
-            <button type="button" onClick={() => setPage("delete-account")} className="hover:text-merchant">Xóa tài khoản</button>
+            {Object.entries(NAVIGATION).map(([id, label]) => (
+              <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined} className="hover:text-merchant">
+                {label}
+              </a>
+            ))}
           </nav>
         </div>
       </header>
@@ -50,7 +60,7 @@ export function App() {
                   </a>
                 ) : (
                   <span className="rounded-xl border border-emerald-200 bg-white px-5 py-3 text-sm font-medium text-emerald-900">
-                    Đang chuẩn bị phát hành trên Google Play (chưa mở tải công khai)
+                    Chưa có liên kết tải trên Google Play
                   </span>
                 )}
               </div>
@@ -157,18 +167,23 @@ export function App() {
             <ol className="list-decimal space-y-2 pl-6 text-slate-700">
               <li><strong>Xóa dữ liệu cục bộ trên máy</strong>: Vào ứng dụng PaymentAlert → Giao dịch → biểu tượng thùng rác để xóa toàn bộ lịch sử giao dịch, hoặc gỡ cài đặt ứng dụng.</li>
               <li><strong>Thu hồi quyền nghe thông báo</strong>: Vào Cài đặt Android → Quyền truy cập thông báo → tắt PaymentAlert.</li>
-              <li><strong>Yêu cầu xóa tài khoản đám mây</strong>: Gửi yêu cầu từ mục Tài khoản trong ứng dụng (yêu cầu xác thực lại gần đây) hoặc liên hệ email hỗ trợ bên dưới.</li>
+              <li><strong>Yêu cầu xóa tài khoản đám mây</strong>: Vào PaymentAlert → Cài đặt → Quản lý thuê bao &amp; dùng thử, chọn Yêu cầu xóa tài khoản và xác thực lại để gửi yêu cầu.</li>
             </ol>
-            <p className="text-sm text-slate-600">
-              Email hỗ trợ (placeholder cấu hình): <strong>{SITE_INFO.supportEmail}</strong>
-            </p>
+            {SITE_INFO.supportEmail && (
+              <p className="text-sm text-slate-600">
+                Bạn cũng có thể liên hệ <a className="underline" href={`mailto:${SITE_INFO.supportEmail}`}>{SITE_INFO.supportEmail}</a>.
+              </p>
+            )}
           </article>
         )}
       </main>
 
       <footer className="border-t border-slate-200 bg-slate-50">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-xs text-slate-600">
-          <p>© PaymentAlert • Liên hệ: {SITE_INFO.supportEmail}</p>
+          <p>
+            © PaymentAlert
+            {SITE_INFO.supportEmail && <> · <a className="underline" href={`mailto:${SITE_INFO.supportEmail}`}>Liên hệ hỗ trợ</a></>}
+          </p>
           <p>Không lưu mật khẩu/OTP ngân hàng • Không gửi lịch sử giao dịch lên cloud</p>
         </div>
       </footer>

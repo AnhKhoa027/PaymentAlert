@@ -37,6 +37,7 @@ import vn.paymentalert.app.ui.screens.DiagnosticsScreen
 import vn.paymentalert.app.ui.screens.HomeScreen
 import vn.paymentalert.app.ui.screens.OnboardingScreen
 import vn.paymentalert.app.ui.screens.OrderMatchScreen
+import vn.paymentalert.app.ui.screens.QrScreen
 import vn.paymentalert.app.ui.screens.SettingsScreen
 import vn.paymentalert.app.ui.screens.StatisticsScreen
 import vn.paymentalert.app.ui.screens.SubscriptionScreen
@@ -52,6 +53,7 @@ private enum class AppRoute {
     DIAGNOSTICS,
     ORDER_MATCH,
     SUBSCRIPTION,
+    QR,
 }
 
 class MainActivity : ComponentActivity() {
@@ -169,11 +171,13 @@ private fun PaymentAlertShell(
                     onNavigateBanks = { navigateToDetails(AppRoute.BANKS) },
                     onNavigateDiagnostics = { navigateToDetails(AppRoute.DIAGNOSTICS) },
                     onNavigateSubscription = { navigateToDetails(AppRoute.SUBSCRIPTION) },
+                    onNavigateQr = { navigateToDetails(AppRoute.QR) },
                 )
                 AppRoute.BANKS -> BanksScreen(state = state, viewModel = viewModel, onBack = goBack)
                 AppRoute.DIAGNOSTICS -> DiagnosticsScreen(state = state, viewModel = viewModel, onBack = goBack)
                 AppRoute.ORDER_MATCH -> OrderMatchScreen(viewModel = viewModel, onBack = goBack)
                 AppRoute.SUBSCRIPTION -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack)
+                AppRoute.QR -> QrScreen(state.prefs, viewModel, goBack)
             }
         }
     }

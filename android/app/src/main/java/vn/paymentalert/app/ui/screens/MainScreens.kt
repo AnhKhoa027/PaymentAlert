@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import vn.paymentalert.app.data.remote.SupportTopic
 import vn.paymentalert.app.ui.CurrencyFormat
 import vn.paymentalert.app.ui.MainUiState
 import vn.paymentalert.app.ui.MainViewModel
@@ -542,24 +544,35 @@ fun BanksScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit
 
 @Composable
 fun OrderMatchScreen(viewModel: MainViewModel, onBack: () -> Unit) {
-    var input by remember { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf("") }
+    var invalidAmount by rememberSaveable { mutableStateOf(false) }
     var result by remember { mutableStateOf<OrderMatchResult?>(null) }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text("Đối soát số tiền đơn hàng", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text("So khớp số tiền dự kiến với thông báo tiền đến nhận được trong 30 phút gần đây. Không thay thế xác nhận quyết toán từ ngân hàng.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(
             value = input,
-            onValueChange = { input = it.filter { ch -> ch.isDigit() } },
+            onValueChange = {
+                input = it
+                invalidAmount = false
+                result = null
+            },
             label = { Text("Số tiền đơn hàng (VND)") },
+            isError = invalidAmount,
+            supportingText = { if (invalidAmount) Text("Nhập số nguyên dương, ví dụ 150000.") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         Button(
             onClick = {
-                val amount = input.toLongOrNull() ?: 0L
-                result = viewModel.matchOrderAmount(amount)
+                val amount = CurrencyFormat.parseOrderAmount(input)
+                invalidAmount = amount == null
+                result = amount?.let { viewModel.matchOrderAmount(it) }
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -612,16 +625,21 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
     val activity = context as? android.app.Activity
     val signedIn by viewModel.signedIn.collectAsState(initial = false)
     val deletionInProgress by viewModel.deletionInProgress.collectAsState()
+    val supportInProgress by viewModel.supportInProgress.collectAsState()
     var confirmDeletion by remember { mutableStateOf(false) }
+    var chooseSupportTopic by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Dùng thử & Thuê bao", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         if (signedIn) {
-            OutlinedButton(onClick = viewModel::signOut, enabled = !deletionInProgress) { Text("Đăng xuất") }
+            OutlinedButton(onClick = viewModel::signOut, enabled = !deletionInProgress && !supportInProgress) { Text("Đăng xuất") }
             if (activity != null) {
                 OutlinedButton(onClick = { confirmDeletion = true }, enabled = !deletionInProgress) {
                     Text(if (deletionInProgress) "Đang gửi yêu cầu…" else "Yêu cầu xóa tài khoản")
                 }
+            }
+            OutlinedButton(onClick = { chooseSupportTopic = true }, enabled = !supportInProgress && !deletionInProgress) {
+                Text(if (supportInProgress) "Đang gửi hỗ trợ…" else "Gửi yêu cầu hỗ trợ")
             }
         } else if (activity != null) {
             Button(onClick = { viewModel.signIn(activity) }) { Text("Đăng nhập với Google") }
@@ -689,6 +707,27 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
             },
         )
     }
+    if (chooseSupportTopic && signedIn) {
+        AlertDialog(
+            onDismissRequest = { chooseSupportTopic = false },
+            title = { Text("Chọn chủ đề hỗ trợ") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Chọn một chủ đề để gửi yêu cầu. Ứng dụng chỉ gửi chủ đề và phiên bản.")
+                    SupportTopic.entries.forEach { topic ->
+                        TextButton(
+                            onClick = {
+                                chooseSupportTopic = false
+                                viewModel.submitSupport(topic)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(topic.label) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooseSupportTopic = false }) { Text("Hủy") } },
+        )
+    }
 }
 
 @Composable
@@ -698,6 +737,7 @@ fun SettingsScreen(
     onNavigateBanks: () -> Unit,
     onNavigateDiagnostics: () -> Unit,
     onNavigateSubscription: () -> Unit,
+    onNavigateQr: () -> Unit,
 ) {
     var rate by remember(state.prefs.speechRate) { mutableFloatStateOf(state.prefs.speechRate) }
     var template by remember(state.prefs.announcementTemplate) { mutableStateOf(state.prefs.announcementTemplate) }
@@ -738,6 +778,7 @@ fun SettingsScreen(
         HorizontalDivider()
         OutlinedButton(onClick = onNavigateBanks, modifier = Modifier.fillMaxWidth()) { Text("Quản lý ngân hàng") }
         OutlinedButton(onClick = onNavigateSubscription, modifier = Modifier.fillMaxWidth()) { Text("Quản lý thuê bao & dùng thử") }
+        OutlinedButton(onClick = onNavigateQr, modifier = Modifier.fillMaxWidth()) { Text("Mã QR nhận tiền") }
         OutlinedButton(onClick = onNavigateDiagnostics, modifier = Modifier.fillMaxWidth()) { Text("Trung tâm chẩn đoán") }
         OutlinedButton(onClick = { viewModel.shareCsvExport() }, modifier = Modifier.fillMaxWidth()) { Text("Xuất dữ liệu lịch sử (CSV)") }
 

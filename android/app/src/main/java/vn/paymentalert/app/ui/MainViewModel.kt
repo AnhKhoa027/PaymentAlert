@@ -3,9 +3,12 @@ package vn.paymentalert.app.ui
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
@@ -14,11 +17,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import vn.paymentalert.app.BuildConfig
 import vn.paymentalert.app.PaymentAlertApplication
 import vn.paymentalert.app.data.local.AppPreferences
+import vn.paymentalert.app.data.local.LocalQrImage
 import vn.paymentalert.app.data.local.MerchantSessionEntity
 import vn.paymentalert.app.data.remote.AccountDeletionStatus
 import vn.paymentalert.app.data.remote.ApiResult
+import vn.paymentalert.app.data.remote.SupportTopic
 import vn.paymentalert.app.service.NotificationAccessHelper
 import vn.paymentalert.app.service.PaymentNotificationListenerService
 import vn.paymentalert.app.service.SubscriptionProductUi
@@ -53,6 +62,12 @@ data class MainUiState(
     val mediaVolumePercent: Int = 0,
 )
 
+internal data class QrImageState(
+    val bitmap: Bitmap? = null,
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PaymentAlertApplication
     private val _toastMessage = MutableStateFlow<String?>(null)
@@ -60,6 +75,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
     private val _deletionInProgress = MutableStateFlow(false)
     val deletionInProgress = _deletionInProgress.asStateFlow()
+    private val _supportInProgress = MutableStateFlow(false)
+    val supportInProgress = _supportInProgress.asStateFlow()
+    private val localQrImage = LocalQrImage(app)
+    private val qrImageLock = Mutex()
+    private val _qrImage = MutableStateFlow(QrImageState())
+    internal val qrImage = _qrImage.asStateFlow()
 
     private val _accessGranted = MutableStateFlow(NotificationAccessHelper.isNotificationAccessGranted(app))
     private val _volumePercent = MutableStateFlow(app.ttsEngine.getMediaVolumePercent())
@@ -224,6 +245,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun loadQrImage() = updateQrImage("Không thể mở ảnh QR đã lưu.", localQrImage::load)
+
+    fun selectQrImage(uri: Uri) = updateQrImage("Không thể đọc ảnh. Chọn ảnh tối đa 5 MB và 2.048 px mỗi chiều.") {
+        requireNotNull(localQrImage.replace(uri))
+    }
+
+    fun removeQrImage() = updateQrImage("Không thể xóa ảnh QR. Vui lòng thử lại.") {
+        localQrImage.remove()
+        null
+    }
+
+    private fun updateQrImage(errorMessage: String, action: () -> Bitmap?) {
+        viewModelScope.launch {
+            qrImageLock.withLock {
+                val previous = _qrImage.value
+                _qrImage.value = previous.copy(busy = true, error = null)
+                _qrImage.value = try {
+                    QrImageState(bitmap = withContext(Dispatchers.IO) { action() })
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    previous.copy(error = errorMessage)
+                }
+            }
+        }
+    }
+
     fun deleteTransaction(id: String) {
         viewModelScope.launch {
             app.repository.deleteTransaction(id)
@@ -318,6 +366,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _toastMessage.value = "Không thể xác thực lại tài khoản. Vui lòng thử lại."
             } finally {
                 _deletionInProgress.value = false
+            }
+        }
+    }
+
+    fun submitSupport(topic: SupportTopic) {
+        val uid = app.session.currentUid ?: return
+        if (!_supportInProgress.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                val token = app.session.idTokenFor(uid)
+                val result = app.entitlementApiClient.submitSupport(token, topic, BuildConfig.VERSION_NAME)
+                if (app.session.currentUid == uid) {
+                    _toastMessage.value = when (result) {
+                        is ApiResult.Error -> result.messageVi
+                        is ApiResult.Success -> "Đã gửi yêu cầu hỗ trợ. Mã yêu cầu: ${result.data}"
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (app.session.currentUid == uid) {
+                    _toastMessage.value = "Không thể xác thực để gửi yêu cầu. Vui lòng thử lại."
+                }
+            } finally {
+                _supportInProgress.value = false
             }
         }
     }

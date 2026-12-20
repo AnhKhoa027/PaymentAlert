@@ -10,11 +10,50 @@ import org.junit.Test
 import vn.paymentalert.app.data.remote.ApiResult
 import vn.paymentalert.app.data.remote.AccountDeletionStatus
 import vn.paymentalert.app.data.remote.EntitlementApiClient
+import vn.paymentalert.app.data.remote.SupportTopic
 import vn.paymentalert.engine.model.EntitlementState
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 
 class EntitlementApiClientTest {
+    @Test
+    fun supportSendsOnlyTheSelectedTopicAndRequiresAValidTicket() = runTest {
+        var httpStatus = 201
+        val ticketId = "7a0dd912-d410-4e7b-8612-decc6a621b3a"
+        var body = """{"ticketId":"$ticketId","status":"OPEN"}"""
+        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
+            assertEquals("https://api.example.test/v1/support", target.toString())
+            object : HttpURLConnection(target) {
+                private val sent = ByteArrayOutputStream()
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = sent
+                override fun getInputStream() = body.byteInputStream()
+                override fun getResponseCode(): Int {
+                    assertEquals("POST", requestMethod)
+                    assertEquals("Bearer synthetic-token", getRequestProperty("Authorization"))
+                    val json = com.google.gson.JsonParser.parseString(sent.toString(Charsets.UTF_8.name())).asJsonObject
+                    assertEquals(setOf("category", "message", "appVersion"), json.keySet())
+                    assertEquals("speech", json["category"].asString)
+                    assertEquals(SupportTopic.SPEECH.label, json["message"].asString)
+                    assertEquals("0.1.0", json["appVersion"].asString)
+                    return httpStatus
+                }
+            }
+        }
+        suspend fun submit() = client.submitSupport("synthetic-token", SupportTopic.SPEECH, "0.1.0")
+
+        assertEquals(ApiResult.Success(ticketId), submit())
+        httpStatus = 200
+        assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)
+        httpStatus = 201
+        body = """{"ticketId":"$ticketId","status":"CLOSED"}"""
+        assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)
+        body = """{"ticketId":"invalid","status":"OPEN"}"""
+        assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)
+    }
+
     @Test
     fun accountDeletionRequiresAcceptedStatusAndReadsPendingResponse() = runTest {
         val url = "https://api.example.test/v1/account/deletion-requests"

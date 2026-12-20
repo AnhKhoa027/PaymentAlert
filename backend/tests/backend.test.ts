@@ -48,6 +48,38 @@ function setupRouter(initialTimeMs = 1_700_000_000_000, verifierResult?: Verifie
   };
 }
 
+test("support agents can update ticket status with an audit entry and retry safely", async () => {
+  const { router, store } = setupRouter();
+  const base = { headers: {}, requestId: "support-status" };
+  const merchant = { uid: "merchant", authTimeSeconds: 1 };
+  const created = await router({
+    ...base, auth: merchant, method: "POST", path: "/v1/support",
+    body: { category: "other", message: "Cần hướng dẫn cài đặt." },
+  });
+  assert.equal(created.status, 201);
+  const { ticketId } = created.body as { ticketId: string };
+  const update = {
+    ...base, method: "PATCH", path: `/v1/admin/support/${ticketId}`,
+    body: { status: "IN_REVIEW", reason: "Đang kiểm tra yêu cầu" },
+  };
+  const support = { ...merchant, uid: "support", role: "support_admin" as const };
+  assert.equal((await router(update)).status, 401);
+  assert.equal((await router({ ...update, auth: merchant })).status, 403);
+  for (const body of [{ ...update.body, status: "UNKNOWN" }, { status: "CLOSED" }]) {
+    assert.equal((await router({ ...update, auth: support, body })).status, 400);
+  }
+  assert.equal((await store.listSupportTickets())[0]?.status, "OPEN");
+  assert.deepEqual(await store.listAuditEvents(), []);
+  const results = await Promise.all([router({ ...update, auth: support }), router({ ...update, auth: support })]);
+  assert.deepEqual(results.map(result => result.status), [200, 200]);
+  assert.equal((await store.listSupportTickets())[0]?.status, "IN_REVIEW");
+  const audits = await store.listAuditEvents();
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0]?.targetId, ticketId);
+  assert.equal(audits[0]?.actorUid, support.uid);
+  assert.equal(audits[0]?.action, "UPDATE_SUPPORT_STATUS");
+});
+
 test("GET /v1/config returns public non-sensitive config with 5 experimental banks", async () => {
   const { router } = setupRouter();
   const res = await router({ method: "GET", path: "/v1/config", headers: {}, requestId: "r1" });
@@ -56,6 +88,19 @@ test("GET /v1/config returns public non-sensitive config with 5 experimental ban
   assert.equal(body.trialDurationDays, 7);
   assert.equal(body.banks.length, 5);
   assert.ok(body.banks.every((b) => b.status === "EXPERIMENTAL"));
+});
+
+test("admin metadata cannot promote a bank without verification evidence", async () => {
+  const { router, store } = setupRouter();
+  const result = await router({
+    method: "PATCH", path: "/v1/admin/banks/mbbank", headers: {}, requestId: "bank-promotion",
+    auth: { uid: "synthetic-admin", role: "super_admin", authTimeSeconds: 1 },
+    body: { status: "VERIFIED", reason: "Synthetic promotion request" },
+  });
+  assert.equal(result.status, 400);
+  assert.equal((result.body as { code: string }).code, "BANK_VERIFICATION_REQUIRED");
+  assert.equal((await store.getPublicConfig()).banks.find(bank => bank.bankId === "mbbank")?.status, "EXPERIMENTAL");
+  assert.deepEqual(await store.listAuditEvents(), []);
 });
 
 test("POST /v1/trial/activate is idempotent and prevents reset after expiration", async () => {

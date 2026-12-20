@@ -1,5 +1,16 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Bằng chứng bổ sung từ Pipeline #8
+
+| Yêu cầu | Bằng chứng mới | Nghiệm thu còn mở |
+|---|---|---|
+| FR05, FR14 | Backend test chặn đặt `VERIFIED` qua API metadata. Năm ngân hàng mặc định giữ `EXPERIMENTAL`. | Mẫu ẩn danh được phép và chữ ký ứng dụng. |
+| FR21, ADMIN | Android test kiểm tra trường gửi, mã ticket và phản hồi lỗi cấu trúc. Backend, Firestore Emulator và Vitest kiểm tra API cập nhật ticket có RBAC và audit. Luồng đăng nhập Admin kiểm tra quyền hỗ trợ trước khi mở tab ticket nếu tổng quan trả `403`. | Gửi, đăng nhập và xử lý bằng tài khoản dev qua Firebase. |
+| FR15 | Ảnh QR được sao chép vào bộ nhớ riêng, giới hạn 5 MiB và 2.048 px mỗi chiều trước khi giải mã. Test JVM kiểm tra hai giới hạn. Emulator API 36 kiểm tra chọn, mở lại và xóa ảnh tổng hợp. | Nghiệm thu bằng QR có thể quét trên thiết bị thật. |
+| FR16 | Test JVM kiểm tra số nguyên dương, dấu, số thập phân, ký hiệu ngoại tệ và tràn `Long`. Trường nhập giữ dữ liệu khi Activity tạo lại. | Kiểm tra với lịch sử giao dịch thực sau khi xác minh ngân hàng. |
+| FR06, FR07 | Unit test từ chối độ tin cậy `NaN`, vô hạn và ngoài khoảng. Test mô phỏng kết nối lại, pipeline mới đọc cùng kho chống trùng và hai thông báo riêng có cùng số tiền. | Kiểm tra kho Room qua khởi động lại thiết bị với nguồn ngân hàng đã xác minh. |
+| LANDING | Liên kết trực tiếp `#delete-account`, `#privacy` và `#terms`. Vitest kiểm tra điều hướng và liên kết cấu hình. | Kiểm tra desktop/mobile thực tế và rà soát pháp lý. |
+
 ## Kết quả Pipeline #7
 
 | Yêu cầu | Bằng chứng hiện hành |

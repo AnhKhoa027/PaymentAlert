@@ -8,13 +8,16 @@ export interface OverviewStats {
   bankingTransactionsAccessible: boolean;
 }
 
+export const SUPPORT_STATUSES = ["OPEN", "IN_REVIEW", "CLOSED"] as const;
+export type SupportStatus = (typeof SUPPORT_STATUSES)[number];
+
 export interface SupportTicketItem {
   ticketId: string;
   uid: string;
   category: string;
   message: string;
   appVersion: string;
-  status: string;
+  status: SupportStatus;
   createdAtMs: number;
 }
 
@@ -120,6 +123,27 @@ export function createAdminApiClient(
     getPublicConfig: () => request<{ banks: BankMetadata[] }>("/v1/config", null, undefined, false),
     getOverview: (idToken: string | null) => request<OverviewStats>("/v1/admin/overview", idToken),
     getSupportTickets: (idToken: string | null) => request<{ items: SupportTicketItem[] }>("/v1/admin/support", idToken),
+    updateSupportStatus: async (
+      idToken: string | null,
+      ticketId: string,
+      status: SupportStatus,
+      reason: string,
+    ): Promise<AdminApiResult<SupportTicketItem>> => {
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ticketId)) {
+        return { ok: false, status: 400, code: "INVALID_TICKET_ID", message: "Mã yêu cầu hỗ trợ không hợp lệ." };
+      }
+      if (!SUPPORT_STATUSES.includes(status)) {
+        return { ok: false, status: 400, code: "INVALID_SUPPORT_STATUS", message: "Trạng thái hỗ trợ không hợp lệ." };
+      }
+      const trimmedReason = reason.trim();
+      if (trimmedReason.length < 5 || trimmedReason.length > 300) {
+        return { ok: false, status: 400, code: "REASON_REQUIRED", message: "Lý do cập nhật cần từ 5 đến 300 ký tự." };
+      }
+      return request<SupportTicketItem>(`/v1/admin/support/${ticketId}`, idToken, {
+        method: "PATCH",
+        body: { status, reason: trimmedReason },
+      });
+    },
     getAuditLogs: (idToken: string | null) => request<{ items: AuditEvent[] }>("/v1/admin/audit", idToken),
     updateBankMetadata: (
       idToken: string | null,

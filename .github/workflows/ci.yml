@@ -32,8 +32,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Run Android tests and build debug APK on JDK 21
-        run: .\gradlew.bat :engine:test :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - name: Run Android tests and build debug APK using the worktree SDK configuration
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk -or -not (Test-Path -LiteralPath (Join-Path $sdk 'platforms/android-36/android.jar') -PathType Leaf)) {
+            throw 'Install Android SDK Platform 36 before running Gradle.'
+          }
+          Set-Content -LiteralPath local.properties -Value ('sdk.dir=' + $sdk.Replace('\', '/')) -Encoding ascii
+          Remove-Item Env:ANDROID_HOME, Env:ANDROID_SDK_ROOT -ErrorAction SilentlyContinue
+          .\gradlew.bat test :app:assembleDebug --no-daemon
 
   backend:
     runs-on: ubuntu-latest
