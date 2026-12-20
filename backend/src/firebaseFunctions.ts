@@ -4,7 +4,9 @@ import { getFirestore } from "firebase-admin/firestore";
 import { defineString } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 import { onMessagePublished } from "firebase-functions/v2/pubsub";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { GoogleAuth } from "google-auth-library";
+import { processPendingAccountDeletions } from "./accountDeletion.js";
 import { FirestoreBackendStore } from "./firestoreStore.js";
 import { createApiRouter, type RouterDependencies } from "./handlers.js";
 import { createHttpHandler } from "./httpHandler.js";
@@ -72,3 +74,8 @@ export const playRtdn = onMessagePublished({ topic, region, retry: true }, async
   }
   await createPlayRtdnHandler(createApiRouter(dependencies()))(event.id, data);
 });
+
+export const processAccountDeletions = onSchedule(
+  { schedule: "every 15 minutes", region, timeoutSeconds: 300, maxInstances: 1 },
+  async () => processPendingAccountDeletions(getFirestore(), getAuth()),
+);

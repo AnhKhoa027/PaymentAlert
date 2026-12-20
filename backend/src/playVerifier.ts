@@ -1,4 +1,5 @@
 import type { EntitlementState, PurchaseVerifier, VerifiedPurchaseResult } from "./types.js";
+import { hashPurchaseToken, isNonEmptyString } from "./validation.js";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<{
   ok: boolean;
@@ -16,6 +17,7 @@ interface SubscriptionsV2Response {
   subscriptionState?: string;
   acknowledgementState?: string;
   startTime?: string;
+  linkedPurchaseToken?: string;
   lineItems?: SubscriptionsV2LineItem[];
   externalAccountIdentifiers?: { obfuscatedExternalAccountId?: string };
 }
@@ -83,6 +85,8 @@ export class GooglePlayDeveloperApiVerifier implements PurchaseVerifier {
     const encodedToken = encodeURIComponent(params.purchaseToken);
     const getUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodedPkg}/purchases/subscriptionsv2/tokens/${encodedToken}`;
 
+    // Order the snapshot by when the read started, before any network or acknowledgement delay.
+    const eventTimeMs = this.nowProvider();
     const res = await this.fetchImpl(getUrl, {
       method: "GET",
       headers: {
@@ -109,6 +113,10 @@ export class GooglePlayDeveloperApiVerifier implements PurchaseVerifier {
     if (state === "ENTITLEMENT_UNKNOWN") {
       return this.invalidResult(params);
     }
+    const linkedToken = payload.linkedPurchaseToken;
+    if (linkedToken !== undefined && (!isNonEmptyString(linkedToken, 10, 2048) || linkedToken === params.purchaseToken)) {
+      return this.invalidResult(params);
+    }
 
     const validUntilMs = lineItem.expiryTime ? Date.parse(lineItem.expiryTime) : null;
     const normalizedValidUntil = validUntilMs !== null && Number.isFinite(validUntilMs) ? validUntilMs : null;
@@ -117,7 +125,8 @@ export class GooglePlayDeveloperApiVerifier implements PurchaseVerifier {
     if (
       this.autoAcknowledge &&
       !acknowledged &&
-      (state === "SUBSCRIPTION_ACTIVE" || state === "SUBSCRIPTION_GRACE_PERIOD")
+      (state === "SUBSCRIPTION_ACTIVE" || state === "SUBSCRIPTION_GRACE_PERIOD" ||
+        (state === "SUBSCRIPTION_CANCELED" && normalizedValidUntil !== null && normalizedValidUntil > eventTimeMs))
     ) {
       const ackUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodedPkg}/purchases/subscriptions/${encodeURIComponent(params.productId)}/tokens/${encodedToken}:acknowledge`;
       const ackRes = await this.fetchImpl(ackUrl, {
@@ -128,18 +137,20 @@ export class GooglePlayDeveloperApiVerifier implements PurchaseVerifier {
         },
         body: JSON.stringify({}),
       });
-      acknowledged = ackRes.ok;
+      if (!ackRes.ok) throw new Error("Play purchase acknowledgement failed");
+      acknowledged = true;
     }
 
     return {
       valid: true,
+      ...(linkedToken && { linkedPurchaseTokenHash: hashPurchaseToken(linkedToken) }),
       state,
       validUntilMs: normalizedValidUntil,
       autoRenewing: Boolean(lineItem.autoRenewingPlan?.autoRenewEnabled),
       productId: params.productId,
       packageName: params.packageName,
       acknowledged,
-      eventTimeMs: this.nowProvider(),
+      eventTimeMs,
     };
   }
 

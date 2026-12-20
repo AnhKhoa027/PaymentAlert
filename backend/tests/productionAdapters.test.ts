@@ -9,6 +9,7 @@ import {
   mapPlaySubscriptionState,
   type FirestoreDocSnapshotLike,
   type FirestoreLike,
+  type FirestoreQuerySnapshotLike,
   type HttpOutgoingResponse,
 } from "../src/index.js";
 
@@ -51,12 +52,19 @@ function createFakeFirestore(rejectAuditWrite = false) {
         async get() {
           return { docs: Array.from(col.values()).map((d) => makeSnap(d)) };
         },
+        where(field, _op, value) {
+          return {
+            async get() {
+              return { docs: Array.from(col.values()).filter(doc => doc[field] === value).map(makeSnap) };
+            },
+          };
+        },
       };
     },
     async runTransaction(fn) {
       const writes: Array<() => void> = [];
       const result = await fn({
-        async get(ref) {
+        async get<T extends FirestoreDocSnapshotLike | FirestoreQuerySnapshotLike>(ref: { get(): Promise<T> }) {
           return ref.get();
         },
         set(ref, data, options) {
@@ -136,7 +144,7 @@ test("admin bank metadata stays unchanged when its audit write fails", async () 
     path: "/v1/admin/banks/mbbank",
     headers: {},
     auth: { uid: "admin-test", role: "product_admin", authTimeSeconds: 0 },
-    body: { status: "DISABLED", reason: "Synthetic audit failure" },
+    body: { status: "DISABLED", reason: "CORRECTION" },
     requestId: "audit-failure",
   }), /Audit write failed/);
   assert.equal((await store.getPublicConfig()).banks.find(bank => bank.bankId === "mbbank")?.status, "EXPERIMENTAL");
@@ -146,7 +154,7 @@ test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges activ
   const calls: Array<{ url: string; method: string }> = [];
   const verifier = new GooglePlayDeveloperApiVerifier({
     getAccessToken: async () => "ya29.fake-access-token",
-    nowProvider: () => 1_700_000_000_000,
+    nowProvider: () => calls.length === 0 ? 1_700_000_000_000 : 1_700_000_000_200,
     fetchImpl: async (url, init) => {
       calls.push({ url, method: init?.method ?? "GET" });
       if (url.includes(":acknowledge")) {
@@ -158,6 +166,7 @@ test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges activ
         json: async () => ({
           subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
           acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING",
+          linkedPurchaseToken: "synthetic-previous-purchase",
           lineItems: [
             {
               productId: "paymentalert_monthly",
@@ -178,6 +187,9 @@ test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges activ
   assert.equal(ok.valid, true);
   assert.equal(ok.state, "SUBSCRIPTION_ACTIVE");
   assert.equal(ok.acknowledged, true);
+  assert.match(ok.linkedPurchaseTokenHash ?? "", /^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(ok).includes("synthetic-previous-purchase"));
+  assert.equal(ok.eventTimeMs, 1_700_000_000_000);
   assert.equal(calls.length, 2);
   assert.ok(calls[0]!.url.includes("purchases/subscriptionsv2/tokens/tok_abc123456789"));
   assert.ok(calls[1]!.url.includes(":acknowledge"));
@@ -196,6 +208,21 @@ test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges activ
   assert.equal(bad.state, "ENTITLEMENT_UNKNOWN");
   assert.equal(mapPlaySubscriptionState("SUBSCRIPTION_STATE_CANCELED"), "SUBSCRIPTION_CANCELED");
   assert.equal(mapPlaySubscriptionState("SUBSCRIPTION_STATE_IN_GRACE_PERIOD"), "SUBSCRIPTION_GRACE_PERIOD");
+});
+
+test("active purchases are not accepted when Play acknowledgement fails", async () => {
+  const verifier = new GooglePlayDeveloperApiVerifier({
+    getAccessToken: async () => "synthetic-access-token",
+    fetchImpl: async (_url, init) => init?.method === "POST"
+      ? { ok: false, status: 503, json: async () => ({}) }
+      : { ok: true, status: 200, json: async () => ({
+        subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
+        acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING",
+        lineItems: [{ productId: "paymentalert_monthly", expiryTime: "2027-01-19T00:00:00Z" }],
+      }) },
+  });
+  await assert.rejects(verifier.verifySubscription({ purchaseToken: "synthetic-purchase-token",
+    productId: "paymentalert_monthly", packageName: "vn.paymentalert.app" }), /acknowledgement/);
 });
 
 test("createHttpHandler verifies bearer tokens, blocks forged RTDN, and guards JSON errors/size", async () => {

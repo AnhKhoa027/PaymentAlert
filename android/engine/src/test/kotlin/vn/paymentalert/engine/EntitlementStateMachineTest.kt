@@ -13,6 +13,17 @@ class EntitlementStateMachineTest {
     private val oneHour = 3_600_000L
 
     @Test
+    fun staleOrTiedGrantCannotReplaceDeniedSnapshot() {
+        val allowed = EntitlementSnapshot(EntitlementState.SUBSCRIPTION_ACTIVE, now + oneHour, now)
+        val denied = EntitlementSnapshot(EntitlementState.SUBSCRIPTION_REVOKED, null, now)
+        val machine = EntitlementStateMachine
+        assertFalse(machine.shouldUpdateCache(denied, allowed.copy(lastSyncedAtUtcMs = now - 1)))
+        assertFalse(machine.shouldUpdateCache(denied, allowed))
+        assertTrue(machine.shouldUpdateCache(allowed, denied))
+        assertTrue(machine.shouldUpdateCache(denied, allowed.copy(lastSyncedAtUtcMs = now + 1)))
+    }
+
+    @Test
     fun activeTrialWithinOfflineTtlAllowsProcessing() {
         val snap = EntitlementSnapshot(
             state = EntitlementState.TRIAL_ACTIVE,

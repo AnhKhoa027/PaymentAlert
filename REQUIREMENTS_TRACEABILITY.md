@@ -1,5 +1,16 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Bằng chứng từ Pipeline #9
+
+| Yêu cầu | Bằng chứng | Nghiệm thu còn mở |
+|---|---|---|
+| FR02 | Node kiểm tra gần thời điểm xác thực và idempotency. Firestore Emulator cùng Auth test double kiểm tra tiếp tục từ `PROCESSING`, xóa hồ sơ theo UID, giữ tài khoản khác, khóa ghi lại. | OAuth dev qua Android, Firebase Auth Emulator thật, IAM và lịch chạy của Cloud Functions. |
+| FR04–FR09, FR14, FR20 | JVM dùng thông báo tổng hợp để kiểm tra phân loại, nguồn, quyền, chống trùng và hàng đợi. App JVM kiểm tra điều kiện giọng Việt ngoại tuyến. | Listener với ngân hàng xác minh, Room qua khởi động lại và nghe tiếng Việt ngoại tuyến trên thiết bị. |
+| FR15, FR16 | App JVM kiểm tra giới hạn ảnh QR và số nguyên VND. Đối soát dùng cùng định dạng che số tiền với lịch sử và thống kê. | QR có thể quét và đối soát với giao dịch từ ngân hàng đã xác minh. |
+| FR17 | Test Node kiểm lỗi xác nhận Play. Firestore Emulator kiểm tra nhiều purchase, đổi gói và thu hồi gói thay thế. Android JVM kiểm tra thứ tự cache. | Play license tester, đổi gói, khôi phục, RTDN end-to-end và mua trong sandbox. |
+| FR21, ADMIN | Node xác nhận chủ đề, mã audit cố định, lọc phản hồi dữ liệu cũ và RBAC. Vitest kiểm tra quyền tab. Firestore Emulator kiểm tra cập nhật ticket và audit nguyên tử. | Firebase dev trên trình duyệt, luồng gửi và xử lý ticket từ app đến Admin Web. |
+| LANDING | Vite build, Vitest và HTTP preview. Chuyển mục điều hướng đặt tiêu điểm vào vùng chính. | Desktop/mobile trên trình duyệt, nội dung pháp lý và thông tin liên hệ đã được duyệt. |
+
 ## Bằng chứng bổ sung từ Pipeline #8
 
 | Yêu cầu | Bằng chứng mới | Nghiệm thu còn mở |

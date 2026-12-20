@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FAQ_ITEMS, pageFromHash, SITE_INFO, TARGET_BANKS } from "./siteData";
 
 const NAVIGATION = {
@@ -10,14 +10,23 @@ const NAVIGATION = {
 
 export function App() {
   const [page, setPage] = useState(() => pageFromHash(window.location.hash));
+  const previousPage = useRef(page);
+  const mainRef = useRef<HTMLElement>(null);
+
   useEffect(() => {
     function handleNavigation() {
       setPage(pageFromHash(window.location.hash));
-      window.scrollTo(0, 0);
     }
     window.addEventListener("hashchange", handleNavigation);
     return () => window.removeEventListener("hashchange", handleNavigation);
   }, []);
+
+  useEffect(() => {
+    if (previousPage.current === page) return;
+    previousPage.current = page;
+    window.scrollTo(0, 0);
+    mainRef.current?.focus({ preventScroll: true });
+  }, [page]);
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
@@ -37,7 +46,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-6 py-10">
+      <main ref={mainRef} tabIndex={-1} className="mx-auto max-w-5xl px-6 py-10">
         {page === "home" && (
           <div className="space-y-14">
             <section className="rounded-3xl bg-emerald-50 p-8 md:p-12">

@@ -1,7 +1,10 @@
 package vn.paymentalert.engine.speech
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import vn.paymentalert.engine.model.AnnouncementStatus
 
 data class SpeechItem(
@@ -62,9 +65,16 @@ class SpeechQueueCoordinator(
         }
         if (!shouldStart) return
 
+        var ownsDrain = true
         try {
             while (true) {
-                val next = mutex.withLock { queue.removeFirstOrNull() } ?: break
+                val next = mutex.withLock {
+                    queue.removeFirstOrNull() ?: run {
+                        draining = false
+                        ownsDrain = false
+                        null
+                    }
+                } ?: break
                 var status = AnnouncementStatus.COMPLETED
                 for (attempt in 1..next.repeatCount) {
                     if (!canSpeak(next)) {
@@ -74,7 +84,10 @@ class SpeechQueueCoordinator(
                     if (attempt == 1) onStatusChange(next.id, next.isTest, AnnouncementStatus.SPEAKING)
                     val ok = try {
                         sink.speak("${next.id}_$attempt", next.text)
-                    } catch (_: Throwable) {
+                    } catch (cancelled: CancellationException) {
+                        onStatusChange(next.id, next.isTest, AnnouncementStatus.SKIPPED)
+                        throw cancelled
+                    } catch (_: Exception) {
                         false
                     }
                     if (!ok) {
@@ -85,7 +98,9 @@ class SpeechQueueCoordinator(
                 onStatusChange(next.id, next.isTest, status)
             }
         } finally {
-            mutex.withLock { draining = false }
+            if (ownsDrain) withContext(NonCancellable) {
+                mutex.withLock { draining = false }
+            }
         }
     }
 

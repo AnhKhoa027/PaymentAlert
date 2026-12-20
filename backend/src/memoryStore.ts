@@ -1,4 +1,5 @@
 import { planPurchaseEvent, planTrialActivation } from "./entitlement.js";
+import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
   BackendStore,
@@ -56,6 +57,7 @@ export class InMemoryBackendStore implements BackendStore {
 
   async getTrial(uid: string) { return this.trials.get(uid) ?? null; }
   async activateTrial(record: TrialRecord) {
+    if (this.deletions.has(record.uid)) throw new AccountDeletionRequestedError();
     const result = planTrialActivation(record, this.trials.get(record.uid) ?? null, this.entitlements.get(record.uid) ?? null);
     if (!result.alreadyActivated) this.trials.set(record.uid, result.trial);
     if (result.granted) this.entitlements.set(record.uid, result.entitlement);
@@ -64,12 +66,18 @@ export class InMemoryBackendStore implements BackendStore {
   async getEntitlement(uid: string) { return this.entitlements.get(uid) ?? null; }
   async getPurchase(hash: string) { return this.purchases.get(hash) ?? null; }
   async applyPurchaseEvent(record: PurchaseRecord, autoRenewing: boolean) {
+    if (this.deletions.has(record.uid)) return { outcome: "deleting" as const, entitlement: null };
     const result = planPurchaseEvent(
       record, autoRenewing,
       this.purchases.get(record.purchaseTokenHash) ?? null,
       this.entitlements.get(record.uid) ?? null,
+      Array.from(this.purchases.values()).filter(purchase => purchase.uid === record.uid),
+      record.linkedPurchaseTokenHash ? this.purchases.get(record.linkedPurchaseTokenHash) ?? null : null,
     );
-    if (result.outcome === "applied") this.purchases.set(record.purchaseTokenHash, record);
+    if (result.outcome === "applied") {
+      if (result.superseded) this.purchases.set(result.superseded.purchaseTokenHash, result.superseded);
+      this.purchases.set(record.purchaseTokenHash, { ...record, autoRenewing });
+    }
     if (result.updateEntitlement && result.entitlement) this.entitlements.set(record.uid, result.entitlement);
     return result;
   }
@@ -84,7 +92,10 @@ export class InMemoryBackendStore implements BackendStore {
     this.audits.unshift(audit);
     return updated;
   }
-  async createSupportTicket(ticket: SupportTicket) { this.tickets.unshift(ticket); }
+  async createSupportTicket(ticket: SupportTicket) {
+    if (this.deletions.has(ticket.uid)) throw new AccountDeletionRequestedError();
+    this.tickets.unshift(ticket);
+  }
   async listSupportTickets() { return [...this.tickets]; }
   async updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent) {
     const index = this.tickets.findIndex(ticket => ticket.ticketId === audit.targetId);
@@ -97,7 +108,7 @@ export class InMemoryBackendStore implements BackendStore {
     return updated;
   }
   async getDeletionRequest(uid: string) { return this.deletions.get(uid) ?? null; }
-  async saveDeletionRequestIfAbsent(req: DeletionRequest) {
+  async saveDeletionRequestIfAbsent(req: Exclude<DeletionRequest, { status: "COMPLETED" }>) {
     const existing = this.deletions.get(req.uid);
     if (existing) return existing;
     this.deletions.set(req.uid, req);

@@ -72,12 +72,16 @@ export interface EntitlementRecord {
 
 export interface PurchaseRecord {
   purchaseTokenHash: string;
+  linkedPurchaseTokenHash?: string;
+  supersededBy?: string;
   uid: string;
   productId: string;
   packageName: string;
   state: EntitlementState;
   validUntilMs: number | null;
   acknowledged: boolean;
+  autoRenewing?: boolean;
+  eventSource?: "verification" | "rtdn";
   lastEventTimeMs: number;
   updatedAtMs: number;
 }
@@ -112,12 +116,14 @@ export interface SupportTicket {
   createdAtMs: number;
 }
 
-export interface DeletionRequest {
+export type DeletionRequest = {
   uid: string;
   requestedAtMs: number;
   reauthenticatedAtSec: number;
-  status: "PENDING" | "PROCESSING" | "COMPLETED";
-}
+  status: "PENDING" | "PROCESSING";
+} | { status: "COMPLETED" };
+
+export class AccountDeletionRequestedError extends Error {}
 
 export interface AdminAuditEvent {
   eventId: string;
@@ -132,6 +138,7 @@ export interface AdminAuditEvent {
 
 export interface VerifiedPurchaseResult {
   valid: boolean;
+  linkedPurchaseTokenHash?: string;
   state: EntitlementState;
   validUntilMs: number | null;
   autoRenewing: boolean;
@@ -161,7 +168,7 @@ export interface BackendStore {
   getEntitlement(uid: string): Promise<EntitlementRecord | null>;
   getPurchase(tokenHash: string): Promise<PurchaseRecord | null>;
   applyPurchaseEvent(purchase: PurchaseRecord, autoRenewing: boolean): Promise<{
-    outcome: "applied" | "stale" | "conflict";
+    outcome: "applied" | "stale" | "conflict" | "deleting";
     entitlement: EntitlementRecord | null;
   }>;
   getPublicConfig(): Promise<PublicConfig>;
@@ -170,7 +177,7 @@ export interface BackendStore {
   listSupportTickets(): Promise<SupportTicket[]>;
   updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent): Promise<SupportTicket | null>;
   getDeletionRequest(uid: string): Promise<DeletionRequest | null>;
-  saveDeletionRequestIfAbsent(req: DeletionRequest): Promise<DeletionRequest>;
+  saveDeletionRequestIfAbsent(req: Exclude<DeletionRequest, { status: "COMPLETED" }>): Promise<DeletionRequest>;
   listAuditEvents(): Promise<AdminAuditEvent[]>;
   getOverviewStats(): Promise<{
     totalTrials: number;

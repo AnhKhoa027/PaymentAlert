@@ -1,4 +1,14 @@
-import type { AuditEvent, BankMetadata } from "./rbac";
+import { isAdminRole, type AdminRole, type AuditEvent, type BankMetadata } from "./rbac";
+
+export const ADMIN_REASON_LABELS = {
+  INVESTIGATION: "Đang kiểm tra",
+  RESOLUTION: "Đã xử lý",
+  CORRECTION: "Điều chỉnh thông tin",
+};
+
+export function isAdminReason(value: unknown): value is keyof typeof ADMIN_REASON_LABELS {
+  return typeof value === "string" && Object.hasOwn(ADMIN_REASON_LABELS, value);
+}
 
 export interface OverviewStats {
   totalTrials: number;
@@ -16,7 +26,7 @@ export interface SupportTicketItem {
   uid: string;
   category: string;
   message: string;
-  appVersion: string;
+  appVersion: string | null;
   status: SupportStatus;
   createdAtMs: number;
 }
@@ -96,7 +106,10 @@ export function createAdminApiClient(
         headers,
         body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       });
-      const payload = (await res.json()) as Record<string, unknown>;
+      const json = await res.json().catch(() => null);
+      const payload = json && typeof json === "object" && !Array.isArray(json)
+        ? json as Record<string, unknown>
+        : null;
       if (!res.ok) {
         const code = typeof payload?.code === "string" ? payload.code : `HTTP_${res.status}`;
         const defaultMsg =
@@ -107,6 +120,9 @@ export function createAdminApiClient(
               : "Không thể tải dữ liệu từ máy chủ quản trị.";
         const message = typeof payload?.message === "string" ? payload.message : defaultMsg;
         return { ok: false, status: res.status, code, message };
+      }
+      if (!payload) {
+        return { ok: false, status: res.status, code: "INVALID_RESPONSE", message: "Máy chủ trả về dữ liệu không hợp lệ." };
       }
       return { ok: true, data: payload as unknown as T };
     } catch {
@@ -120,6 +136,14 @@ export function createAdminApiClient(
   }
 
   return {
+    getSession: async (idToken: string | null): Promise<AdminApiResult<{ role: AdminRole }>> => {
+      const result = await request<{ role: unknown }>("/v1/admin/session", idToken);
+      if (!result.ok) return result;
+      if (!isAdminRole(result.data.role)) {
+        return { ok: false, status: 403, code: "INVALID_SESSION", message: "Máy chủ chưa xác nhận vai trò quản trị." };
+      }
+      return { ok: true, data: { role: result.data.role } };
+    },
     getPublicConfig: () => request<{ banks: BankMetadata[] }>("/v1/config", null, undefined, false),
     getOverview: (idToken: string | null) => request<OverviewStats>("/v1/admin/overview", idToken),
     getSupportTickets: (idToken: string | null) => request<{ items: SupportTicketItem[] }>("/v1/admin/support", idToken),
@@ -135,32 +159,35 @@ export function createAdminApiClient(
       if (!SUPPORT_STATUSES.includes(status)) {
         return { ok: false, status: 400, code: "INVALID_SUPPORT_STATUS", message: "Trạng thái hỗ trợ không hợp lệ." };
       }
-      const trimmedReason = reason.trim();
-      if (trimmedReason.length < 5 || trimmedReason.length > 300) {
-        return { ok: false, status: 400, code: "REASON_REQUIRED", message: "Lý do cập nhật cần từ 5 đến 300 ký tự." };
+      if (!isAdminReason(reason)) {
+        return { ok: false, status: 400, code: "REASON_REQUIRED", message: "Vui lòng chọn lý do cập nhật." };
       }
       return request<SupportTicketItem>(`/v1/admin/support/${ticketId}`, idToken, {
         method: "PATCH",
-        body: { status, reason: trimmedReason },
+        body: { status, reason },
       });
     },
     getAuditLogs: (idToken: string | null) => request<{ items: AuditEvent[] }>("/v1/admin/audit", idToken),
     updateBankMetadata: (
       idToken: string | null,
       bankId: string,
-      patch: { status: BankMetadata["status"]; reason: string },
-    ) => {
-      if (!patch.reason || patch.reason.trim().length < 5) {
-        return Promise.resolve<AdminApiResult<BankMetadata>>({
+      patch: { status: "EXPERIMENTAL" | "TEMPORARILY_UNSUPPORTED"; reason: string },
+    ): Promise<AdminApiResult<BankMetadata>> => {
+      if (!/^[a-z0-9_]+$/.test(bankId)) {
+        return Promise.resolve({ ok: false, status: 400, code: "INVALID_BANK_ID", message: "Mã ngân hàng không hợp lệ." });
+      }
+      const { reason } = patch;
+      if (!isAdminReason(reason)) {
+        return Promise.resolve({
           ok: false,
           status: 400,
           code: "REASON_REQUIRED",
-          message: "Bắt buộc nhập lý do tối thiểu 5 ký tự để ghi nhật ký audit.",
+          message: "Vui lòng chọn lý do cập nhật.",
         });
       }
-      return request<BankMetadata>(`/v1/admin/banks/${encodeURIComponent(bankId)}`, idToken, {
+      return request<BankMetadata>(`/v1/admin/banks/${bankId}`, idToken, {
         method: "PATCH",
-        body: { status: patch.status, reason: patch.reason.trim() },
+        body: { status: patch.status, reason },
       });
     },
   };

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createApiRouter, type RouterDependencies } from "./handlers.js";
 import type { ApiResponse, AuthContext } from "./types.js";
+import { AccountDeletionRequestedError } from "./types.js";
 import { errorResponse } from "./validation.js";
 
 export interface HttpIncomingRequest {
@@ -151,7 +152,11 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
         requestId,
       });
       sendJson(res, apiRes);
-    } catch {
+    } catch (error) {
+      if (error instanceof AccountDeletionRequestedError) {
+        sendJson(res, errorResponse(403, "ACCOUNT_DELETION_REQUESTED", "Tài khoản đã được yêu cầu xóa.", requestId));
+        return;
+      }
       // Never leak stack traces or internal exception messages to clients.
       sendJson(res, errorResponse(500, "INTERNAL_ERROR", "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.", requestId, true));
     }

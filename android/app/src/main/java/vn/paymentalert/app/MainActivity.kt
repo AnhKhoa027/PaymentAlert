@@ -175,7 +175,9 @@ private fun PaymentAlertShell(
                 )
                 AppRoute.BANKS -> BanksScreen(state = state, viewModel = viewModel, onBack = goBack)
                 AppRoute.DIAGNOSTICS -> DiagnosticsScreen(state = state, viewModel = viewModel, onBack = goBack)
-                AppRoute.ORDER_MATCH -> OrderMatchScreen(viewModel = viewModel, onBack = goBack)
+                AppRoute.ORDER_MATCH -> OrderMatchScreen(
+                    viewModel = viewModel, masked = state.prefs.privacyModeEnabled, onBack = goBack,
+                )
                 AppRoute.SUBSCRIPTION -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack)
                 AppRoute.QR -> QrScreen(state.prefs, viewModel, goBack)
             }
