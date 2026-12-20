@@ -1,5 +1,12 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #10 · `aio/job-10`
+
+- Mốc nghiệm thu `66f47d7d7cd44e2deeb9b0ea073cef7927dbe955`. Cây Git trùng `origin/aio/job-9` và đã chứa mã tác vụ xóa tài khoản cùng các tệp build. Không có thay đổi mã sản phẩm trong Pipeline #10.
+- Trạng thái `PARTIALLY_COMPLETE_BLOCKED`. Android JVM 60/60, Node 23/23, Firestore Emulator 8/8 và APK debug đã chạy trên AVD API 36. Cả năm ngân hàng giữ `EXPERIMENTAL`.
+- Full build/lint Android, hai web và Firebase Emulator Suite còn chặn bởi môi trường. Review độc lập ghi nhận rủi ro cache thuê bao áp dụng phản hồi cũ và lượt TTS đang phát có thể tiếp tục sau khi tắt đồng ý.
+- Xem [kết quả theo lệnh](docs/TEST_RESULTS.md), [nghiệm thu theo luồng](docs/ALPHA_ACCEPTANCE.md) và [blocker](BLOCKERS.md).
+
 ## Pipeline #9 · `aio/job-9`
 
 - Bắt đầu từ `5f21cf2`, cùng commit với `main` sau Pipeline #8. Trạng thái `PARTIALLY_COMPLETE_BLOCKED`.

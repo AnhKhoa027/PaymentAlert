@@ -1,5 +1,35 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #10 · `66f47d7d7cd44e2deeb9b0ea073cef7927dbe955`
+
+Mã nguồn được trích từ `git archive HEAD` vào `build/pipeline10/checkout` với đủ 130 tệp do Git theo dõi. Không dùng đầu ra build từ Pipeline #9. Gradle/npm cache và SDK là phụ thuộc môi trường. Backend dùng Node 22.13.0, npm 10.9.2. Android dùng Microsoft JDK 21.0.13.1, Gradle Wrapper 8.13 và SDK 36. `android/local.properties` được tạo riêng trong bản trích xuất để trỏ vào SDK và không chứa bí mật.
+
+| Khu vực | Lệnh | Kết quả |
+|---|---|---|
+| Android | `gradlew.bat build lint :engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug --continue` | Thoát 1. Sáu tác vụ lỗi do thiếu Compose Mapping, `lint-gradle:31.13.2` và bốn artifact của `debugAndroidTestCompileClasspath`. Các truy vấn Maven trả `Permission denied: getsockopt`. |
+| Android JVM | `:engine:test`, `:app:testDebugUnitTest`, `:app:testReleaseUnitTest` | Các tác vụ chạy và đạt lần lượt 36/36, 12/12 và 12/12. XML không có ca lỗi hay bị bỏ qua. |
+| Android APK | `:app:assembleDebug`, `apksigner verify --verbose` | APK debug được tạo và xác minh chữ ký v2. Đã cài và mở thành công trên AVD API 36. |
+| Android kiểm tra riêng | `gradlew.bat --offline --no-daemon -Pkotlin.compiler.execution.strategy=in-process :engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug` | Thoát 0, 80 tác vụ dùng lại đầu ra từ lượt thực thi trong cùng checkout sạch. |
+| Backend | `npm.cmd ci --offline --no-audit --no-fund` | Đạt, cài 208 gói theo lockfile từ cache. |
+| Backend | `npm.cmd run build` | Đạt, biên dịch TypeScript. |
+| Backend | `npm.cmd test` | 23/23, gồm trial, entitlement, RBAC, ticket và kiểm tra gần thời điểm xác thực. |
+| Firestore Emulator 1.22.0 | `npm.cmd run test:firestore` với project demo và Rules trong Git | 8/8, gồm Security Rules 2/2, xóa tài khoản tổng hợp với Auth test double, kiểm thử trial, ticket/audit, purchase, thu hồi và HTTP entry point. |
+| Firebase Emulator Suite | Auth, Functions, Firestore, Pub/Sub | Chưa chạy đủ suite do thiếu Firebase CLI. Firestore chạy độc lập trên loopback. |
+| Admin Web | `npm.cmd ci --offline --no-audit --no-fund`, `npm.cmd run build`, `npm.cmd test` | Cả ba lệnh thoát 1. Cache thiếu Vitest 2.1.8. Build thiếu `tsc`, test thiếu `vitest` sau cài thất bại. |
+| Landing Web | `npm.cmd ci --offline --no-audit --no-fund`, `npm.cmd run build`, `npm.cmd test` | Cả ba lệnh thoát 1, cùng nguyên nhân với Admin Web. |
+
+APK `build/pipeline10/checkout/android/app/build/outputs/apk/debug/app-debug.apk`, 23.759.425 byte. SHA-256 `EA226268A5CC4427A6E600FAD0D1FCB87E8D144C51670515EDF2FDD49010A7BF`.
+
+Lượt xác minh tích hợp trích lại `HEAD` vào `build/p10-verify` và đối chiếu SHA-256 của từng tệp với bản trích xuất trước. Cả 130 tệp đều khớp. Lệnh Android offline chạy lại 80 tác vụ, đạt Engine 36/36, App Debug 12/12, App Release 12/12 và `:app:assembleDebug`. APK mới tại `build/p10-verify/android/app/build/outputs/apk/debug/app-debug.apk` có cùng SHA-256, xác minh chữ ký v2 và vượt qua lượt cài, khởi chạy lạnh trên AVD API 36. Backend chạy lại `npm.cmd ci --offline --no-audit --no-fund`, `npm.cmd run build`, `npm.cmd test` và `npm.cmd run test:firestore`, đạt 23/23 Node và 8/8 Firestore, gồm 2/2 Security Rules. Admin và Landing tiếp tục thoát 1 ở cả ba lệnh, bắt đầu từ lỗi `ENOTCACHED` cho Vitest 2.1.8.
+
+Chạy lại `gradlew.bat --offline --no-daemon -Pkotlin.compiler.execution.strategy=in-process build lint --continue` thoát 1. Cache thiếu `lint-gradle:31.13.2` và bốn artifact AndroidTest ghi trong [B10](../BLOCKERS.md).
+
+Lượt truy cập npm registry trả `EACCES`. Hai yêu cầu tăng quyền tải npm và Gradle đều trả `approval request failed`. Kotlin tự chuyển sang biên dịch trong tiến trình sau khi bị từ chối ghi tệp tạm của daemon. JDK 21, SDK 36 và `core-lambda-stubs.jar` đã được kiểm tra trực tiếp và dùng để tạo APK.
+
+Hồi quy AVD API 36 dùng bản APK ở trên. Đã kiểm onboarding ở chế độ xem trước khi chưa đồng ý, bắt đầu/tạm dừng/kết thúc ca bán, điều hướng đến lịch sử và thống kê trống, che tổng tiền, chọn/mở lại/xóa ảnh thử cục bộ, báo lỗi khi bỏ trống đối soát và báo chưa khớp với `150000` VND. Chẩn đoán và nút đọc thử báo thiết bị thiếu giọng tiếng Việt ngoại tuyến. Các bản chụp cây giao diện đặt tại `build/pipeline10/`.
+
+JVM dùng fixture cho Notification Engine, khôi phục pipeline, chống trùng, từ chối khi thiếu đồng ý hoặc quyền thuê bao, chế độ bán hàng khi tạm dừng, thống kê theo giờ Việt Nam, đối soát và giới hạn ảnh QR. Kiểm tra với nguồn ngân hàng thật, khả năng quét QR và phát âm tiếng Việt vẫn mở.
+
 ## Pipeline #9 · `aio/job-9`
 
 | Thành phần | Kết quả | Đầu ra |
