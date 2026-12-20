@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #10 · Bằng chứng trên `66f47d7`
+
+| Yêu cầu | Bằng chứng mới | Nghiệm thu còn mở |
+|---|---|---|
+| FR02 | Node kiểm xác thực lại. Firestore Emulator và Auth test double kiểm retry và xóa đúng tài khoản tổng hợp. | Firebase Auth, Scheduler và xác thực lại trên Android. |
+| FR04–FR16 | Danh mục mặc định giữ `EXPERIMENTAL`. Xem kết quả JVM và AVD trong [TEST_RESULTS.md](docs/TEST_RESULTS.md). | Listener với nguồn đã xác minh, âm thanh tiếng Việt ngoại tuyến, TalkBack và thiết bị thật. |
+| FR17 | Node và Firestore kiểm trial, nhiều giao dịch mua, gói thay thế và thu hồi. | Review phát hiện nguy cơ snapshot quyền cũ ghi đè kết quả thu hồi trong cache. Còn Play sandbox, Pub/Sub và RTDN end-to-end. |
+| FR21, ADMIN, NFR-SEC | Node xác nhận RBAC, từ chối nội dung ngân hàng trong ticket và kiểm tra audit. Firestore Emulator chạy 2 ca Rules và xác nhận cập nhật ticket/audit đồng thời. | Đăng nhập Firebase dev, trình duyệt và luồng gửi ticket từ Android đến Admin Web. |
+| LANDING | `npm ci` từ bản sạch không lấy được Vitest 2.1.8. | Cài đúng lockfile, Vite build, Vitest và kiểm tra desktop/mobile. |
+
 ## Bằng chứng từ Pipeline #9
 
 | Yêu cầu | Bằng chứng | Nghiệm thu còn mở |
