@@ -1,9 +1,13 @@
 package vn.paymentalert.app.service
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -12,19 +16,46 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import vn.paymentalert.engine.speech.SpeechSink
 import java.util.concurrent.atomic.AtomicReference
+import java.util.Locale
+
+enum class TtsReadiness(val messageVi: String) {
+    INITIALIZING("Đang khởi tạo giọng đọc…"),
+    READY("Giọng tiếng Việt ngoại tuyến đã sẵn sàng."),
+    ENGINE_NOT_AVAILABLE("Hãy cài công cụ chuyển văn bản thành giọng nói trong Android."),
+    LANGUAGE_UNSUPPORTED("Công cụ hiện tại chưa hỗ trợ tiếng Việt."),
+    VOICE_DATA_MISSING("Hãy tải dữ liệu giọng đọc tiếng Việt trong cài đặt Android."),
+    OFFLINE_VOICE_UNAVAILABLE("Hãy chọn giọng tiếng Việt có thể phát ngoại tuyến."),
+    INITIALIZATION_FAILED("Không thể khởi tạo công cụ giọng đọc. Hãy kiểm tra cài đặt Android."),
+}
 
 data class TtsStatus(
-    val initialized: Boolean = false,
-    val vietnameseAvailable: Boolean = false,
-    val lastError: String? = null,
-)
+    val readiness: TtsReadiness = TtsReadiness.INITIALIZING,
+) {
+    val initialized get() = readiness in setOf(
+        TtsReadiness.READY, TtsReadiness.LANGUAGE_UNSUPPORTED, TtsReadiness.VOICE_DATA_MISSING,
+        TtsReadiness.OFFLINE_VOICE_UNAVAILABLE,
+    )
+    val vietnameseAvailable get() = readiness == TtsReadiness.READY
+    val lastError get() = readiness.messageVi.takeIf { readiness != TtsReadiness.READY }
+}
 
 internal fun isInstalledOfflineVietnameseVoice(language: String, requiresNetwork: Boolean, isInstalled: Boolean): Boolean =
     language == "vi" && !requiresNetwork && isInstalled
 
 class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+            }
+        }
+        .build()
     @Volatile private var tts: TextToSpeech? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var initialization = 0
     private var speechRate: Float = 1.0f
     private var speechPitch: Float = 1.0f
 
@@ -35,53 +66,66 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
     private val activeFocus = AtomicReference<ActiveFocus?>()
     private val playback = CallbackSpeechSink(::startPlayback, ::stopPlayback)
 
+    @Synchronized
     fun initialize() {
         if (tts != null) return
-        tts = TextToSpeech(context.applicationContext) { initCode ->
-            if (initCode != TextToSpeech.SUCCESS) {
-                _status.value = TtsStatus(
-                    initialized = false,
-                    vietnameseAvailable = false,
-                    lastError = "Không thể khởi tạo Text-to-Speech trên thiết bị.",
-                )
-                return@TextToSpeech
-            }
-            val instance = tts ?: return@TextToSpeech
-            val viOk = instance.voices.orEmpty()
-                .filter { it.isOfflineVietnamese() }
-                .sortedByDescending { it.locale.country == "VN" }
-                .any { voice -> instance.setVoice(voice) == TextToSpeech.SUCCESS }
-            instance.setSpeechRate(speechRate)
-            instance.setPitch(speechPitch)
-            instance.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            instance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) {
-                    finish(utteranceId, true)
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    finish(utteranceId, false)
-                }
-
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    finish(utteranceId, false)
-                }
-
-                override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId, false)
-            })
-            _status.value = TtsStatus(
-                initialized = true,
-                vietnameseAvailable = viOk,
-                lastError = if (viOk) null else "Hãy cài giọng đọc tiếng Việt ngoại tuyến trên thiết bị.",
-            )
+        val engines = context.packageManager.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
+        if (engines.isEmpty()) {
+            _status.value = TtsStatus(TtsReadiness.ENGINE_NOT_AVAILABLE)
+            return
         }
+        _status.value = TtsStatus()
+        val generation = ++initialization
+        tts = TextToSpeech(context.applicationContext) { initCode ->
+            handler.post { finishInitialization(generation, initCode) }
+        }
+        handler.postDelayed({ finishInitialization(generation, TextToSpeech.ERROR) }, 10_000L)
+    }
+
+    @Synchronized
+    private fun finishInitialization(generation: Int, initCode: Int) {
+        if (generation != initialization || _status.value.readiness != TtsReadiness.INITIALIZING) return
+        val instance = tts ?: return
+        if (initCode != TextToSpeech.SUCCESS) {
+            instance.shutdown()
+            tts = null
+            _status.value = TtsStatus(TtsReadiness.INITIALIZATION_FAILED)
+            return
+        }
+        val language = instance.isLanguageAvailable(Locale.forLanguageTag("vi-VN"))
+        val viOk = instance.voices.orEmpty()
+            .filter { it.isOfflineVietnamese() }
+            .sortedByDescending { it.locale.country == "VN" }
+            .any { voice -> instance.setVoice(voice) == TextToSpeech.SUCCESS }
+        instance.setSpeechRate(speechRate)
+        instance.setPitch(speechPitch)
+        instance.setAudioAttributes(audioAttributes)
+        instance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) {
+                finish(utteranceId, true)
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                finish(utteranceId, false)
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                finish(utteranceId, false)
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId, false)
+        })
+        _status.value = TtsStatus(vietnameseReadiness(viOk, language))
+    }
+
+    @Synchronized
+    fun reloadAfterSettings() {
+        stop()
+        tts?.shutdown()
+        tts = null
+        initialize()
     }
 
     fun updateVoiceSettings(rate: Float, pitch: Float) {
@@ -95,6 +139,7 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
 
     override fun stop() = playback.stop()
 
+    @Synchronized
     private fun startPlayback(utteranceId: String, text: String): Boolean {
         val instance = tts ?: run {
             initialize()
@@ -120,6 +165,7 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
         }
     }
 
+    @Synchronized
     private fun stopPlayback() {
         val instance = tts
         try {
@@ -143,21 +189,24 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
 
     private fun requestTransientAudioFocus(): AudioFocusRequest {
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                .build()
+            .setAudioAttributes(audioAttributes)
+            .build()
         audioManager.requestAudioFocus(req)
         return req
     }
 
     fun getMediaVolumePercent(): Int {
-        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val stream = audioAttributes.volumeControlStream
+        val current = audioManager.getStreamVolume(stream)
+        val max = audioManager.getStreamMaxVolume(stream).coerceAtLeast(1)
         return (current * 100) / max
     }
 
+}
+
+internal fun vietnameseReadiness(offlineVoiceSelected: Boolean, language: Int): TtsReadiness = when {
+    offlineVoiceSelected -> TtsReadiness.READY
+    language == TextToSpeech.LANG_MISSING_DATA -> TtsReadiness.VOICE_DATA_MISSING
+    language == TextToSpeech.LANG_NOT_SUPPORTED -> TtsReadiness.LANGUAGE_UNSUPPORTED
+    else -> TtsReadiness.OFFLINE_VOICE_UNAVAILABLE
 }

@@ -1,5 +1,15 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #12 · `aio/job-12`
+
+| Checkpoint | Tiến độ |
+|---|---|
+| Nhận diện, Welcome, Google, Notification Access, TTS | Source đã cập nhật. Google dev và OEM cần nghiệm thu. |
+| Diagnostics, Settings, Home và Pro | Source đã cập nhật. Xem bằng chứng kiểm thử và ảnh trong hồ sơ nghiệm thu. |
+| Play Billing | Giá và token ghép theo cùng base plan. Purchase, pending và restore cần môi trường Play thử. |
+| Phần còn mở | URL pháp lý chính thức và nghiệm thu đầy đủ TalkBack/themed icon trên thiết bị hỗ trợ. Mục Giờ hoạt động hiển thị thời gian của ca bán gần nhất trên thiết bị. |
+| Kiểm tra hồi quy, build và review | Hai review độc lập đã rà soát tĩnh. Kết quả build và nghiệm thu tại [báo cáo kiểm thử](docs/TEST_RESULTS.md). |
+
 ## Pipeline #11 · `aio/job-11`
 
 | Checkpoint | Kết quả thực tế |

@@ -4,7 +4,14 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
+import android.app.ActivityManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -15,6 +22,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -26,8 +34,10 @@ import vn.paymentalert.app.data.local.AppPreferences
 import vn.paymentalert.app.data.local.LocalQrImage
 import vn.paymentalert.app.data.local.MerchantSessionEntity
 import vn.paymentalert.app.data.remote.AccountDeletionStatus
+import vn.paymentalert.app.data.remote.AccountIdentity
 import vn.paymentalert.app.data.remote.ApiResult
-import vn.paymentalert.app.data.remote.NoGoogleCredentialException
+import vn.paymentalert.app.data.remote.googleSignInError
+import vn.paymentalert.app.data.local.SetupStep
 import vn.paymentalert.app.data.remote.SupportTopic
 import vn.paymentalert.app.service.NotificationAccessHelper
 import vn.paymentalert.app.service.PaymentNotificationListenerService
@@ -42,12 +52,20 @@ import vn.paymentalert.engine.model.BankDefinition
 import vn.paymentalert.engine.model.MerchantSessionStatus
 import vn.paymentalert.engine.model.OrderMatchResult
 import vn.paymentalert.engine.model.RecordedTransaction
+import vn.paymentalert.engine.model.ParserStatus
 import vn.paymentalert.engine.speech.AnnouncementFormatter
 import vn.paymentalert.engine.speech.SpeechItem
+import vn.paymentalert.engine.model.EntitlementState
 import java.util.UUID
 import java.security.MessageDigest
 
 data class MainUiState(
+    val preferencesLoaded: Boolean = false,
+    val onboardingAccount: Boolean = false,
+    val notificationConsentGranted: Boolean = false,
+    val accountName: String? = null,
+    val accountEmail: String? = null,
+    val setupStep: SetupStep? = null,
     val prefs: AppPreferences = AppPreferences(),
     val transactions: List<RecordedTransaction> = emptyList(),
     val stats: DashboardStatistics = StatisticsCalculator.calculate(emptyList(), System.currentTimeMillis()),
@@ -60,8 +78,16 @@ data class MainUiState(
     val billingMessage: String? = null,
     val entitlementActive: Boolean = false,
     val entitlementStatusLabel: String = "",
+    val entitlementState: EntitlementState = EntitlementState.ENTITLEMENT_UNKNOWN,
+    val entitlementDaysRemaining: Long? = null,
     val mediaVolumePercent: Int = 0,
+    val deviceDiagnostics: DeviceDiagnosticFacts = DeviceDiagnosticFacts(),
+    val backendReading: DiagnosticReading? = null,
 )
+
+internal val MainUiState.enabledVerifiedBankIds: Set<String>
+    get() = banks.filter { it.status == ParserStatus.VERIFIED && it.bankId in prefs.enabledBankIds }
+        .mapTo(mutableSetOf()) { it.bankId }
 
 internal data class QrImageState(
     val bitmap: Bitmap? = null,
@@ -72,7 +98,11 @@ internal data class QrImageState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PaymentAlertApplication
     private val _toastMessage = MutableStateFlow<String?>(null)
-    val signedIn = app.session.uid.map { it != null }
+    val signedIn = app.session.uid.map { it != null }.stateIn(
+        viewModelScope, SharingStarted.Eagerly, app.session.currentUid != null,
+    )
+    private val _signInBusy = MutableStateFlow(false)
+    val signInBusy = _signInBusy.asStateFlow()
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
     private val _deletionInProgress = MutableStateFlow(false)
     val deletionInProgress = _deletionInProgress.asStateFlow()
@@ -85,21 +115,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _accessGranted = MutableStateFlow(NotificationAccessHelper.isNotificationAccessGranted(app))
     private val _volumePercent = MutableStateFlow(app.ttsEngine.getMediaVolumePercent())
+    private val _deviceDiagnostics = MutableStateFlow(DeviceDiagnosticFacts())
+    private val _backendCheck = MutableStateFlow<Pair<AccountIdentity, DiagnosticReading>?>(null)
+    private var returningFromTtsSettings = false
 
     private val baseFlow = combine(
         combine(app.preferencesRepository.preferencesFlow, app.session.account, app.entitlementChanges) { prefs, account, _ ->
-            prefs.copy(entitlement = prefs.entitlementFor(account?.uid))
+            prefs.copy(entitlement = prefs.entitlementFor(account?.uid)) to account?.uid
         },
         app.repository.transactionsFlow,
         app.repository.latestSessionFlow,
         PaymentNotificationListenerService.isConnected,
         app.ttsEngine.status,
-    ) { prefs, txs, session, connected, tts ->
+    ) { (prefs, uid), txs, session, connected, tts ->
         val now = System.currentTimeMillis()
         val verifiedNow = app.verifiedNow(prefs.entitlement)
         val effective = verifiedNow?.let { EntitlementStateMachine.effectiveState(prefs.entitlement, it) }
-            ?: vn.paymentalert.engine.model.EntitlementState.ENTITLEMENT_UNKNOWN
+            ?: EntitlementState.ENTITLEMENT_UNKNOWN
+        val (accountName, accountEmail) = app.session.displayIdentity(uid)
         MainUiState(
+            preferencesLoaded = true,
+            onboardingAccount = uid != null,
+            notificationConsentGranted = prefs.notificationConsentFor(uid),
+            accountName = accountName,
+            accountEmail = accountEmail,
+            setupStep = uid?.let(prefs.setupByAccount::get),
             prefs = prefs,
             transactions = txs,
             stats = StatisticsCalculator.calculate(txs, now),
@@ -109,10 +149,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ttsStatus = tts,
             entitlementActive = verifiedNow?.let { EntitlementStateMachine.canProcessNotifications(prefs.entitlement, it) } == true,
             entitlementStatusLabel = EntitlementStateMachine.statusLabelVi(effective),
+            entitlementState = effective,
+            entitlementDaysRemaining = verifiedNow?.let { current ->
+                prefs.entitlement.validUntilUtcMs?.takeIf { it > current }?.let { expires ->
+                    (expires - current - 1) / 86_400_000 + 1
+                }
+            },
         )
     }
 
-    val uiState: StateFlow<MainUiState> = combine(
+    private val runtimeFlow = combine(
         baseFlow,
         _accessGranted,
         _volumePercent,
@@ -125,6 +171,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             billingProducts = products,
             billingMessage = billingMsg,
         )
+    }
+
+    val uiState: StateFlow<MainUiState> = combine(runtimeFlow, _deviceDiagnostics, app.session.account, _backendCheck) { state, facts, account, probe ->
+        state.copy(deviceDiagnostics = facts, backendReading = probe?.takeIf { it.first == account }?.second)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -132,8 +182,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     fun refreshDiagnostics() {
+        if (returningFromTtsSettings) {
+            returningFromTtsSettings = false
+            viewModelScope.launch {
+                app.speechQueue.cancel()
+                app.ttsEngine.reloadAfterSettings()
+            }
+        }
         _accessGranted.value = NotificationAccessHelper.isNotificationAccessGranted(app)
         _volumePercent.value = app.ttsEngine.getMediaVolumePercent()
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        val audio = app.getSystemService(AudioManager::class.java)
+        val am = app.getSystemService(ActivityManager::class.java)
+        val verifiedBanks = app.bankRegistry.allBanks().filter { it.status == ParserStatus.VERIFIED }
+        _deviceDiagnostics.value = DeviceDiagnosticFacts(
+            online = connectivity?.let { it.getNetworkCapabilities(it.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true },
+            bluetoothAudioAvailable = audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any {
+                isBluetoothOutput(it.type)
+            },
+            backgroundRestricted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) am?.isBackgroundRestricted else null,
+            installedVerifiedBankIds = verifiedBanks.filter { bank ->
+                bank.verifiedPackageNames.any { pkg ->
+                    val signature = NotificationAccessHelper.getSigningCertSha256(app, pkg)
+                    app.bankRegistry.findVerifiedBank(pkg, signature)?.bankId == bank.bankId
+                }
+            }.mapTo(mutableSetOf()) { it.bankId },
+            checkedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    fun shareDiagnosticSummary(summary: String) {
+        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, summary)
+        app.startActivity(Intent.createChooser(share, "Chia sẻ chẩn đoán").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun checkBackend() {
+        refreshDiagnostics()
+        if (BuildConfig.API_BASE_URL.isBlank()) return
+        val account = app.session.currentAccount ?: return
+        if (_backendCheck.value?.let { it.first == account && it.second.status == DiagnosticStatus.CHECKING } == true) return
+        _backendCheck.value = account to DiagnosticReading(DiagnosticStatus.CHECKING, "Đang đồng bộ quyền sử dụng…")
+        viewModelScope.launch {
+            val result = app.requestAccountEntitlement()
+            if (app.session.currentAccount == account) _backendCheck.value = account to backendReading(result)
+        }
+    }
+
+    fun openTtsSettings() {
+        try {
+            app.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            returningFromTtsSettings = true
+        } catch (_: android.content.ActivityNotFoundException) {
+            _toastMessage.value = "Hãy tìm mục Chuyển văn bản thành giọng nói trong Cài đặt Android."
+        } catch (_: SecurityException) {
+            _toastMessage.value = "Thiết bị hạn chế mở cài đặt giọng đọc từ ứng dụng."
+        }
+    }
+
+    fun openBluetoothSettings() {
+        try {
+            app.startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: android.content.ActivityNotFoundException) {
+            _toastMessage.value = "Thiết bị chưa có mục cài đặt Bluetooth."
+        } catch (_: SecurityException) {
+            _toastMessage.value = "Thiết bị hạn chế mở cài đặt Bluetooth từ ứng dụng."
+        }
     }
 
     fun clearMessage() {
@@ -141,19 +254,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun completeOnboarding(consentGranted: Boolean) {
+        val uid = app.session.currentUid ?: return
         viewModelScope.launch {
-            app.setNotificationConsent(consentGranted, completeOnboarding = true)
-            _toastMessage.value = if (consentGranted) {
-                "Đã lưu đồng ý quyền riêng tư. Hãy cấp quyền truy cập thông báo khi sẵn sàng."
-            } else {
-                "Bạn đã từ chối quyền nghe thông báo. Có thể bật lại trong Cài đặt."
+            app.setNotificationConsent(uid, consentGranted, startSetup = true)
+            if (!consentGranted) {
+                _toastMessage.value = "Bạn đã từ chối quyền nghe thông báo. Có thể bật lại trong Cài đặt."
             }
         }
     }
 
-    fun setNotificationConsent(granted: Boolean) {
+    fun advanceSetup(step: SetupStep) {
+        val uid = app.session.currentUid ?: return
         viewModelScope.launch {
-            app.setNotificationConsent(granted)
+            if (app.session.currentUid == uid) app.preferencesRepository.advanceSetup(uid, step)
+        }
+    }
+
+    fun setNotificationConsent(granted: Boolean) {
+        val uid = app.session.currentUid ?: return
+        viewModelScope.launch {
+            app.setNotificationConsent(uid, granted)
         }
     }
 
@@ -164,7 +284,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openNotificationAccessSettings() {
-        NotificationAccessHelper.openNotificationAccessSettings(app)
+        if (!NotificationAccessHelper.openNotificationAccessSettings(app)) {
+            _toastMessage.value = "Thiết bị không mở được cài đặt quyền thông báo. Hãy tìm mục này trong Cài đặt Android."
+        }
     }
 
     fun startMerchantSession() {
@@ -316,11 +438,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.billingManager.connectAndQueryProducts()
     }
 
-    fun purchaseSubscription(activity: Activity, productId: String) {
+    fun openPlaySubscriptions() {
+        val uri = "https://play.google.com/store/account/subscriptions".toUri()
+        try {
+            app.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: android.content.ActivityNotFoundException) {
+            _toastMessage.value = "Mở Google Play và vào mục Thanh toán và gói thuê bao để quản lý gói."
+        } catch (_: SecurityException) {
+            _toastMessage.value = "Thiết bị hạn chế mở trang quản lý gói Google Play."
+        }
+    }
+
+    fun purchaseSubscription(activity: Activity, product: SubscriptionProductUi) {
         val uid = app.session.currentUid ?: return
         val accountId = MessageDigest.getInstance("SHA-256")
             .digest(uid.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-        app.billingManager.launchSubscriptionPurchase(activity, productId, accountId)
+        app.billingManager.launchSubscriptionPurchase(activity, product, accountId)
     }
 
     fun restorePurchases() {
@@ -328,15 +461,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signIn(activity: Activity) {
+        if (!_signInBusy.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
                 app.session.signIn(activity, app::invalidateAccountEntitlement)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: NoGoogleCredentialException) {
-                _toastMessage.value = "Không tìm thấy tài khoản Google trên thiết bị."
-            } catch (_: Exception) {
-                _toastMessage.value = "Không thể đăng nhập Google. Kiểm tra cấu hình và thử lại."
+            } catch (failure: Exception) {
+                val connectivity = app.getSystemService(ConnectivityManager::class.java)
+                val error = googleSignInError(failure, offline = connectivity != null && connectivity.activeNetwork == null)
+                if (BuildConfig.DEBUG) android.util.Log.d("PaymentAlertAuth", error.name)
+                _toastMessage.value = error.messageVi
+            } finally {
+                _signInBusy.value = false
             }
         }
     }
@@ -410,8 +547,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun activateTrialOnServer() {
+        val account = app.session.currentAccount ?: return
         viewModelScope.launch {
-            when (val res = app.requestAccountEntitlement(app.entitlementApiClient::activateTrial)) {
+            val result = app.requestAccountEntitlement { token ->
+                val prefs = app.preferencesRepository.preferencesFlow.first()
+                if (app.session.currentAccount != account || !app.hasNotificationConsent(prefs)) {
+                    ApiResult.Error("CONSENT_REQUIRED", "Hãy xem và đồng ý quyền riêng tư trước khi kích hoạt dùng thử.")
+                } else {
+                    app.entitlementApiClient.activateTrial(token)
+                }
+            }
+            when (val res = result) {
                 is ApiResult.Success -> {
                     _toastMessage.value = EntitlementStateMachine.statusLabelVi(
                         app.verifiedNow(res.data)?.let { EntitlementStateMachine.effectiveState(res.data, it) }
@@ -434,3 +580,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+private fun isBluetoothOutput(type: Int): Boolean =
+    type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+        type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && type == AudioDeviceInfo.TYPE_BLE_BROADCAST)

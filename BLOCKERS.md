@@ -1,5 +1,17 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #12
+
+| Mã | Blocker | Phần bị chặn |
+|---|---|---|
+| P12-01 | Thiếu biến Firebase, Web OAuth, API URL và chứng thư release để đối chiếu | Google Sign-In thành công, phiên, trial thật và xác minh backend. |
+| P12-02 | Chưa có cấu hình Play Console và license tester được cấp quyền | Sản phẩm đủ điều kiện, test purchase, pending, restore và gia hạn. |
+| P12-03 | Chưa có điện thoại OEM thật cùng giọng Việt ngoại tuyến đã cài | Restricted Settings trên thiết bị báo lỗi, routing Bluetooth, chất lượng phát thật. |
+| P12-04 | Chưa có URL và nội dung pháp lý chính thức, mẫu ngân hàng được phép cùng chứng thư nguồn | Bản pháp lý công bố và nghiệm thu parser với thông báo thực. |
+| P12-05 | Ghi metadata Git dùng chung ngoài worktree bị từ chối, hệ thống phê duyệt trả `approval request failed` ở checkpoint trước | Chưa commit. Patch bàn giao chứa cả tệp mới. |
+
+Fingerprint và các bước đối chiếu nằm trong [hồ sơ nghiệm thu Pipeline 12](docs/PIPELINE_12_ACCEPTANCE.md).
+
 ## Pipeline #11
 
 | ID | Loại | Lỗi thực tế và cách tiếp tục |

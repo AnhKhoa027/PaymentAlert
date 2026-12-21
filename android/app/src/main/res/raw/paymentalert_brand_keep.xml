@@ -1,0 +1,2 @@
+<!-- Preserve the monochrome icon for notification channels that use PaymentAlert branding. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_stat_paymentalert" />
