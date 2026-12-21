@@ -131,6 +131,7 @@ test("POST /v1/trial/activate is idempotent and prevents reset after expiration"
   assert.equal(first.status, 201);
   const firstBody = first.body as { entitlement: { state: string; validUntilMs: number } };
   assert.equal(firstBody.entitlement.state, "TRIAL_ACTIVE");
+  assert.equal((firstBody.entitlement as { revision?: number }).revision, 1);
 
   // Repeat activation (e.g. double tap or app reinstall) keeps original expiry timestamp
   advanceMs(2 * 24 * 60 * 60 * 1000);
@@ -139,6 +140,7 @@ test("POST /v1/trial/activate is idempotent and prevents reset after expiration"
   const secondBody = second.body as { alreadyActivated: boolean; entitlement: { validUntilMs: number } };
   assert.equal(secondBody.alreadyActivated, true);
   assert.equal(secondBody.entitlement.validUntilMs, firstBody.entitlement.validUntilMs);
+  assert.equal((secondBody.entitlement as { revision?: number }).revision, 1);
 
   // After 7 days elapse, entitlement reports TRIAL_EXPIRED
   advanceMs(TRIAL_DURATION_MS);

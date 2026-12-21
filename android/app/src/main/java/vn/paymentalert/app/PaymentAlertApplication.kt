@@ -1,25 +1,47 @@
 package vn.paymentalert.app
 
 import android.app.Application
+import android.database.ContentObserver
+import android.database.sqlite.SQLiteException
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.room.Room
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import vn.paymentalert.app.data.PaymentAlertRepository
 import vn.paymentalert.app.data.local.PaymentAlertDatabase
 import vn.paymentalert.app.data.local.PreferencesRepository
+import vn.paymentalert.app.data.local.AppPreferences
 import vn.paymentalert.app.data.remote.ApiResult
+import vn.paymentalert.app.data.remote.AccountEntitlementCoordinator
+import vn.paymentalert.app.data.remote.AccountIdentity
 import vn.paymentalert.app.data.remote.EntitlementApiClient
 import vn.paymentalert.app.data.remote.FirebaseSession
 import vn.paymentalert.engine.model.EntitlementSnapshot
+import vn.paymentalert.engine.model.AnnouncementStatus
 import vn.paymentalert.app.service.AndroidVietnameseTtsEngine
 import vn.paymentalert.app.service.GooglePlayBillingManager
 import vn.paymentalert.app.service.NotificationAccessHelper
@@ -29,6 +51,7 @@ import vn.paymentalert.engine.parser.BankRegistry
 import vn.paymentalert.engine.parser.ExperimentalVietnameseBankParser
 import vn.paymentalert.engine.pipeline.NotificationProcessingPipeline
 import vn.paymentalert.engine.speech.SpeechQueueCoordinator
+import java.io.IOException
 
 class PaymentAlertApplication : Application() {
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -55,50 +78,80 @@ class PaymentAlertApplication : Application() {
     internal lateinit var session: FirebaseSession
         private set
 
-    private val entitlementLock = Mutex()
-    private var entitlementGeneration = 0L
+    private lateinit var accountEntitlement: AccountEntitlementCoordinator
+    private val _entitlementChanges = MutableStateFlow(0L)
+    internal val entitlementChanges = _entitlementChanges.asStateFlow()
+    private val speechSettings = Mutex()
+    @Volatile private var speechPreferences: AppPreferences? = null
+    @Volatile private var consentOverride: Boolean? = null
+    @Volatile private var pauseOverride: Boolean? = null
+    private val bootCount by lazy {
+        Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
+    }
 
-    internal suspend fun invalidateAccountEntitlement(uid: String) = entitlementLock.withLock {
-        entitlementGeneration++
-        preferencesRepository.clearEntitlementCache(uid)
+    internal fun verifiedNow(snapshot: EntitlementSnapshot): Long? =
+        accountEntitlement.verifiedNow(snapshot)
+
+    private fun stopForEntitlementLoss() {
+        speechQueue.cancel()
+        _entitlementChanges.update { it + 1 }
+    }
+
+    internal fun hasNotificationConsent(prefs: AppPreferences): Boolean =
+        consentOverride ?: prefs.notificationConsentGranted
+
+    private fun announcementsPaused(prefs: AppPreferences): Boolean = pauseOverride ?: prefs.announcementsPaused
+
+    internal suspend fun setNotificationConsent(granted: Boolean, completeOnboarding: Boolean = false) =
+        speechSettings.withLock {
+            if (!granted) {
+                consentOverride = false
+                speechQueue.cancel()
+            }
+            if (completeOnboarding) preferencesRepository.completeOnboardingWithConsent(granted)
+            else preferencesRepository.setNotificationConsent(granted)
+            consentOverride = granted
+        }
+
+    internal suspend fun setAnnouncementsPaused(paused: Boolean) = speechSettings.withLock {
+        if (paused) {
+            pauseOverride = true
+            speechQueue.cancel()
+        }
+        preferencesRepository.setAnnouncementsPaused(paused)
+        pauseOverride = paused
+    }
+
+    internal suspend fun invalidateAccountEntitlement(account: AccountIdentity) =
+        accountEntitlement.invalidate(account)
+
+    internal suspend fun signOut() {
+        withContext(NonCancellable) {
+            val account = session.currentAccount
+            if (account == null) session.signOutFirebase()
+            else accountEntitlement.invalidate(account, beforeClear = session::signOutFirebase)
+        }
+        session.clearCredentialState()
     }
 
     internal suspend fun requestAccountEntitlement(
-        request: suspend (String) -> ApiResult<EntitlementSnapshot>,
-    ): ApiResult<EntitlementSnapshot> {
-        val uid = session.currentUid ?: return ApiResult.Error("UNAUTHENTICATED", "Vui lòng đăng nhập Google.")
-        val generation = entitlementLock.withLock { entitlementGeneration }
+        mutation: (suspend (String) -> ApiResult<EntitlementSnapshot>)? = null,
+    ): ApiResult<EntitlementSnapshot> = accountEntitlement.refresh { account ->
         val token = try {
-            session.idTokenFor(uid)
+            session.idTokenFor(account.uid)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: FirebaseAuthInvalidUserException) {
-            invalidateAccountEntitlement(uid)
-            return ApiResult.Error("UNAUTHENTICATED", "Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.")
+            return@refresh ApiResult.Error("UNAUTHENTICATED", "Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.", 401)
         } catch (_: Exception) {
-            return ApiResult.Error("AUTH_UNAVAILABLE", "Không thể xác thực phiên đăng nhập. Vui lòng thử lại.")
+            return@refresh ApiResult.Error("AUTH_UNAVAILABLE", "Không thể xác thực phiên đăng nhập. Vui lòng thử lại.")
         }
-        val result = request(token)
-        return entitlementLock.withLock {
-            if (session.currentUid != uid || generation != entitlementGeneration) {
-                return@withLock ApiResult.Error("ACCOUNT_CHANGED", "Quyền sử dụng đã thay đổi. Vui lòng thử lại.")
-            }
-            when (result) {
-                is ApiResult.Success -> {
-                    val current = preferencesRepository.preferencesFlow.first().entitlementFor(uid)
-                    if (EntitlementStateMachine.shouldUpdateCache(current, result.data)) {
-                        preferencesRepository.updateEntitlementCache(uid, result.data)
-                    } else if (current != result.data) {
-                        return@withLock result.copy(data = current)
-                    }
-                }
-                is ApiResult.Error -> if (result.httpStatus == 401 || result.httpStatus == 403) {
-                    entitlementGeneration++
-                    preferencesRepository.clearEntitlementCache(uid)
-                } else Unit
-            }
-            result
+        if (session.currentAccount != account) {
+            return@refresh ApiResult.Error("ACCOUNT_CHANGED", "Quyền sử dụng đã thay đổi. Vui lòng thử lại.")
         }
+        val mutationResult = mutation?.invoke(token)
+        if (mutationResult is ApiResult.Error) return@refresh mutationResult
+        entitlementApiClient.fetchEntitlement(token)
     }
 
     override fun onCreate() {
@@ -114,6 +167,16 @@ class PaymentAlertApplication : Application() {
             sessionDao = database.merchantSessionDao(),
         )
         preferencesRepository = PreferencesRepository(this)
+        accountEntitlement = AccountEntitlementCoordinator(
+            currentAccount = { session.currentAccount },
+            read = { uid -> preferencesRepository.preferencesFlow.first().entitlementFor(uid) },
+            write = preferencesRepository::updateEntitlementCache,
+            clear = preferencesRepository::clearEntitlementCache,
+            elapsedMs = SystemClock::elapsedRealtime,
+            bootCount = { bootCount },
+            onAccessLost = ::stopForEntitlementLoss,
+            onVerificationChanged = { _entitlementChanges.update { it + 1 } },
+        )
         bankRegistry = BankRegistry()
         ttsEngine = AndroidVietnameseTtsEngine(this).also { it.initialize() }
         applicationScope.launch(Dispatchers.Main) {
@@ -122,25 +185,62 @@ class PaymentAlertApplication : Application() {
                 .distinctUntilChanged()
                 .collect { (rate, pitch) -> ttsEngine.updateVoiceSettings(rate, pitch) }
         }
+        val speechStatuses = Channel<Pair<String, AnnouncementStatus>>(Channel.UNLIMITED)
+        applicationScope.launch {
+            for ((id, status) in speechStatuses) {
+                try {
+                    repository.updateAnnouncementStatus(id, status)
+                } catch (_: IOException) {
+                    // Continue updating subsequent announcements after a transient storage error.
+                } catch (_: SQLiteException) {
+                    // A history write failure must not stop processing later announcements.
+                }
+            }
+        }
         speechQueue = SpeechQueueCoordinator(maxQueueSize = 20, canSpeak = { item ->
             if (item.isTest) {
                 true
             } else {
-                val prefs = preferencesRepository.preferencesFlow.first()
-                prefs.notificationConsentGranted && !prefs.announcementsPaused &&
+                val prefs = speechPreferences ?: return@SpeechQueueCoordinator false
+                hasNotificationConsent(prefs) && !announcementsPaused(prefs) &&
                     PaymentNotificationListenerService.isConnected.value &&
                     NotificationAccessHelper.isNotificationAccessGranted(this) &&
-                    EntitlementStateMachine.canProcessNotifications(
-                        prefs.entitlementFor(session.currentUid), System.currentTimeMillis(),
-                    )
+                    prefs.entitlementFor(session.currentUid).let { snapshot ->
+                        verifiedNow(snapshot)?.let { EntitlementStateMachine.canProcessNotifications(snapshot, it) } == true
+                    }
             }
         }) { id, isTest, status ->
-            if (!isTest) {
-                applicationScope.launch {
-                    repository.updateAnnouncementStatus(id, status)
+            if (!isTest) speechStatuses.trySend(id to status)
+        }
+        applicationScope.launch {
+            preferencesRepository.preferencesFlow.collect { speechPreferences = it }
+        }
+        applicationScope.launch {
+            combine(preferencesRepository.preferencesFlow, session.account, entitlementChanges) { prefs, account, _ ->
+                prefs.entitlementFor(account?.uid)
+            }.collectLatest { snapshot ->
+                val now = verifiedNow(snapshot) ?: return@collectLatest
+                if (EntitlementStateMachine.canProcessNotifications(snapshot, now)) {
+                    val leaseRemaining = snapshot.maxOfflineCacheTtlMs - (now - snapshot.lastSyncedAtUtcMs!!)
+                    val expiresIn = snapshot.validUntilUtcMs!! - now
+                    delay(minOf(leaseRemaining, expiresIn))
+                    if (verifiedNow(snapshot)?.let { EntitlementStateMachine.canProcessNotifications(snapshot, it) } != true) {
+                        stopForEntitlementLoss()
+                    }
                 }
             }
         }
+        contentResolver.registerContentObserver(
+            NotificationAccessHelper.accessSettingUri,
+            false,
+            object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    if (!NotificationAccessHelper.isNotificationAccessGranted(this@PaymentAlertApplication)) {
+                        speechQueue.cancel()
+                    }
+                }
+            },
+        )
         pipeline = NotificationProcessingPipeline(
             bankRegistry = bankRegistry,
             parserFactory = { bankId ->
@@ -151,6 +251,32 @@ class PaymentAlertApplication : Application() {
         entitlementApiClient = EntitlementApiClient(
             baseUrlProvider = { BuildConfig.API_BASE_URL },
             allowLocalHttpForDebug = BuildConfig.DEBUG,
+        )
+        val initialAccount = session.account.value
+        applicationScope.launch {
+            var previous = initialAccount
+            session.account.collect { account ->
+                val prior = previous
+                if (account != prior) {
+                    stopForEntitlementLoss()
+                    if (prior != null) accountEntitlement.discardPrevious(prior)
+                }
+                previous = account
+                if (account != null) launch { requestAccountEntitlement() }
+            }
+        }
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    applicationScope.launch { requestAccountEntitlement() }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        applicationScope.launch { requestAccountEntitlement() }
+                    }
+                }
+            },
         )
         billingManager = GooglePlayBillingManager(
             context = this,

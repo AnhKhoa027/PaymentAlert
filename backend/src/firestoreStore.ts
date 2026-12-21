@@ -71,6 +71,21 @@ export class FirestoreBackendStore implements BackendStore {
     return snap.exists ? (snap.data() as unknown as TrialRecord) : null;
   }
 
+  async readEntitlement(uid: string) {
+    return this.db.runTransaction(async tx => {
+      const [entitlement, trial, deletion] = await Promise.all([
+        tx.get(this.db.collection("entitlements").doc(uid)),
+        tx.get(this.db.collection("trials").doc(uid)),
+        tx.get(this.db.collection("deletionRequests").doc(uid)),
+      ]);
+      if (deletion.exists) throw new AccountDeletionRequestedError();
+      return {
+        entitlement: entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
+        hasTrial: trial.exists,
+      };
+    });
+  }
+
   async activateTrial(record: TrialRecord) {
     const trialRef = this.db.collection("trials").doc(record.uid);
     const entitlementRef = this.db.collection("entitlements").doc(record.uid);

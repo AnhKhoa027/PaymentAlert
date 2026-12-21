@@ -27,6 +27,7 @@ import vn.paymentalert.app.data.local.LocalQrImage
 import vn.paymentalert.app.data.local.MerchantSessionEntity
 import vn.paymentalert.app.data.remote.AccountDeletionStatus
 import vn.paymentalert.app.data.remote.ApiResult
+import vn.paymentalert.app.data.remote.NoGoogleCredentialException
 import vn.paymentalert.app.data.remote.SupportTopic
 import vn.paymentalert.app.service.NotificationAccessHelper
 import vn.paymentalert.app.service.PaymentNotificationListenerService
@@ -86,8 +87,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _volumePercent = MutableStateFlow(app.ttsEngine.getMediaVolumePercent())
 
     private val baseFlow = combine(
-        combine(app.preferencesRepository.preferencesFlow, app.session.uid) { prefs, uid ->
-            prefs.copy(entitlement = prefs.entitlementFor(uid))
+        combine(app.preferencesRepository.preferencesFlow, app.session.account, app.entitlementChanges) { prefs, account, _ ->
+            prefs.copy(entitlement = prefs.entitlementFor(account?.uid))
         },
         app.repository.transactionsFlow,
         app.repository.latestSessionFlow,
@@ -95,7 +96,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.ttsEngine.status,
     ) { prefs, txs, session, connected, tts ->
         val now = System.currentTimeMillis()
-        val effective = EntitlementStateMachine.effectiveState(prefs.entitlement, now)
+        val verifiedNow = app.verifiedNow(prefs.entitlement)
+        val effective = verifiedNow?.let { EntitlementStateMachine.effectiveState(prefs.entitlement, it) }
+            ?: vn.paymentalert.engine.model.EntitlementState.ENTITLEMENT_UNKNOWN
         MainUiState(
             prefs = prefs,
             transactions = txs,
@@ -104,7 +107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             banks = app.bankRegistry.allBanks(),
             listenerConnected = connected,
             ttsStatus = tts,
-            entitlementActive = EntitlementStateMachine.canProcessNotifications(prefs.entitlement, now),
+            entitlementActive = verifiedNow?.let { EntitlementStateMachine.canProcessNotifications(prefs.entitlement, it) } == true,
             entitlementStatusLabel = EntitlementStateMachine.statusLabelVi(effective),
         )
     }
@@ -139,7 +142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun completeOnboarding(consentGranted: Boolean) {
         viewModelScope.launch {
-            app.preferencesRepository.completeOnboardingWithConsent(consentGranted)
+            app.setNotificationConsent(consentGranted, completeOnboarding = true)
             _toastMessage.value = if (consentGranted) {
                 "Đã lưu đồng ý quyền riêng tư. Hãy cấp quyền truy cập thông báo khi sẵn sàng."
             } else {
@@ -150,7 +153,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setNotificationConsent(granted: Boolean) {
         viewModelScope.launch {
-            app.preferencesRepository.setNotificationConsent(granted)
+            app.setNotificationConsent(granted)
         }
     }
 
@@ -168,14 +171,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val sessionId = app.repository.startMerchantSession()
             app.preferencesRepository.setActiveSessionId(sessionId)
-            app.preferencesRepository.setAnnouncementsPaused(false)
+            app.setAnnouncementsPaused(false)
             _toastMessage.value = "Đã bắt đầu phiên bán hàng."
         }
     }
 
     fun togglePauseAnnouncements(paused: Boolean) {
         viewModelScope.launch {
-            app.preferencesRepository.setAnnouncementsPaused(paused)
+            app.setAnnouncementsPaused(paused)
             uiState.value.latestSession?.let { sess ->
                 if (sess.status != MerchantSessionStatus.ENDED.name) {
                     app.repository.updateMerchantSessionStatus(
@@ -210,20 +213,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val message = AnnouncementFormatter.formatSafeTest(sampleAmountVnd)
+        val generation = app.speechQueue.generation()
+        val account = app.session.currentAccount
         viewModelScope.launch {
             val enqueued = app.speechQueue.enqueue(
                 SpeechItem(
                     id = "test_${UUID.randomUUID()}",
                     text = message,
                     isTest = true,
-                ),
+                    stillCurrent = { app.session.currentAccount == account },
+                ), generation,
             )
             if (!enqueued) {
                 _toastMessage.value = "Hàng đợi đọc đang đầy, vui lòng thử lại sau."
                 return@launch
             }
             _toastMessage.value = "Đang đọc mẫu thử (không lưu vào lịch sử giao dịch)."
-            app.speechQueue.drain(app.ttsEngine)
+            app.applicationScope.launch { app.speechQueue.drain(app.ttsEngine) }
         }
     }
 
@@ -324,10 +330,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun signIn(activity: Activity) {
         viewModelScope.launch {
             try {
-                app.session.signIn(activity)
-                syncEntitlementFromServer()
+                app.session.signIn(activity, app::invalidateAccountEntitlement)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: NoGoogleCredentialException) {
+                _toastMessage.value = "Không tìm thấy tài khoản Google trên thiết bị."
             } catch (_: Exception) {
                 _toastMessage.value = "Không thể đăng nhập Google. Kiểm tra cấu hình và thử lại."
             }
@@ -337,7 +344,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun signOut() {
         viewModelScope.launch {
             try {
-                app.session.signOut()
+                app.signOut()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -347,15 +354,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestAccountDeletion(activity: Activity) {
-        val uid = app.session.currentUid ?: return
+        val account = app.session.currentAccount ?: return
+        val uid = account.uid
         if (!_deletionInProgress.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
                 app.session.reauthenticate(activity, uid)
                 val token = app.session.idTokenFor(uid, forceRefresh = true)
+                if (app.session.currentAccount != account) return@launch
                 val result = app.entitlementApiClient.requestAccountDeletion(token)
-                if (result is ApiResult.Success) app.invalidateAccountEntitlement(uid)
-                if (app.session.currentUid == uid) {
+                if (result is ApiResult.Success) app.invalidateAccountEntitlement(account)
+                if (app.session.currentAccount == account) {
                     _toastMessage.value = when (result) {
                         is ApiResult.Error -> result.messageVi
                         is ApiResult.Success -> when (result.data) {
@@ -405,7 +414,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = app.requestAccountEntitlement(app.entitlementApiClient::activateTrial)) {
                 is ApiResult.Success -> {
                     _toastMessage.value = EntitlementStateMachine.statusLabelVi(
-                        EntitlementStateMachine.effectiveState(res.data, System.currentTimeMillis()),
+                        app.verifiedNow(res.data)?.let { EntitlementStateMachine.effectiveState(res.data, it) }
+                            ?: vn.paymentalert.engine.model.EntitlementState.ENTITLEMENT_UNKNOWN,
                     )
                 }
                 is ApiResult.Error -> _toastMessage.value = res.messageVi
@@ -415,7 +425,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncEntitlementFromServer() {
         viewModelScope.launch {
-            when (val res = app.requestAccountEntitlement(app.entitlementApiClient::fetchEntitlement)) {
+            when (val res = app.requestAccountEntitlement()) {
                 is ApiResult.Success -> {
                     _toastMessage.value = "Đã đồng bộ trạng thái thuê bao."
                 }

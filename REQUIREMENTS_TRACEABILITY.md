@@ -1,5 +1,14 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #11 · `bc87987` và patch
+
+| Yêu cầu | Bằng chứng |
+|---|---|
+| FR17 · xác minh quyền và cache offline | `AccountEntitlementCoordinatorTest`, `EntitlementStateMachineTest`, `EntitlementApiClientTest` và Firestore Emulator. Bao phủ đảo thứ tự, thu hồi cùng revision, đổi tài khoản, logout chờ I/O, khởi tạo lại, TTL và nối lại mạng. |
+| FR02, FR08, FR20 · đồng ý và thông báo giọng đọc | `SpeechQueueCoordinatorTest`, `SpeechCancellationIntegrationTest` và wiring trong `PaymentAlertApplication`, `PaymentNotificationListenerService`. Nhấn đọc thử vẫn dùng nhãn riêng. |
+| An toàn mạng Debug/Release | Lint, manifest và `debug_network_security_config.xml`. HTTP Debug chỉ có `localhost`, `127.0.0.1`, `10.0.2.2` với `includeSubdomains="false"`. Release tắt cleartext. |
+| Kiểm chứng build và toàn vẹn | [Kết quả kiểm thử](docs/TEST_RESULTS.md), [blocker](BLOCKERS.md) và patch Pipeline #11. |
+
 ## Pipeline #10 · Bằng chứng trên `66f47d7`
 
 | Yêu cầu | Bằng chứng mới | Nghiệm thu còn mở |

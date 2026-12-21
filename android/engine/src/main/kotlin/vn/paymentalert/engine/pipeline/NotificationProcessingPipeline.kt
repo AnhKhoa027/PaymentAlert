@@ -24,6 +24,8 @@ data class PipelineContext(
     val listenerConnectedAtUtcMs: Long,
     val announcementTemplate: String = AnnouncementFormatter.DEFAULT_TEMPLATE,
     val allowExperimentalPackageOverride: Boolean = false,
+    val entitlementNowUtcMs: Long? = null,
+    val stillAuthorized: () -> Boolean = { true },
 )
 
 data class NotificationText(val title: String, val text: String, val bigText: String?)
@@ -61,7 +63,7 @@ class NotificationProcessingPipeline(
         }
 
         // 2. Server-verified entitlement gate with bounded offline TTL (fail-closed before reading content).
-        if (!EntitlementStateMachine.canProcessNotifications(context.entitlement, nowMs)) {
+        if (!EntitlementStateMachine.canProcessNotifications(context.entitlement, context.entitlementNowUtcMs ?: nowMs)) {
             return PipelineResult.Ignored("entitlement_inactive")
         }
 
@@ -87,6 +89,7 @@ class NotificationProcessingPipeline(
         // 5. Parse notification using bank-specific parser.
         val parser = parserFactory(bank.bankId)
             ?: return PipelineResult.Ignored("parser_unavailable")
+        if (!context.stillAuthorized()) return PipelineResult.Ignored("authorization_changed")
         val notification = readText?.invoke()?.let {
             payload.copy(title = it.title, text = it.text, bigText = it.bigText)
         } ?: payload
@@ -118,6 +121,7 @@ class NotificationProcessingPipeline(
         )
 
         // 8. Atomic deduplicated persistence.
+        if (!context.stillAuthorized()) return PipelineResult.Ignored("authorization_changed")
         val inserted = store.recordIfNew(record, dedupKey)
         if (!inserted) {
             return PipelineResult.Duplicate(dedupKey)

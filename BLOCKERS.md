@@ -1,5 +1,12 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #11
+
+| ID | Loại | Lỗi thực tế và cách tiếp tục |
+|---|---|---|
+| B07 | Môi trường npm | Cả hai web thiếu tarball Vitest 2.1.8 trong cache (`ENOTCACHED`). Lượt cài online không hoàn tất, và hệ thống từ chối yêu cầu cấp quyền với `approval request failed`. Trong từng thư mục `admin-web`, `landing-web`, chạy lần lượt `npm.cmd ci`, `npm.cmd run build`, `npm.cmd test` trên máy có quyền truy cập npm registry. |
+| P11-GIT | Quyền ghi Git | `git add -N` bị `Permission denied` khi tạo `D:/PaymentAlert/.git/worktrees/PaymentAlert-job11/index.lock`. Từ checkout sạch tại `bc87987` có quyền ghi Git, chạy `git apply --check <patch>`, rồi `git apply --index <patch>` và kiểm tra `git diff --cached --check`. |
+
 ## Pipeline #10
 
 | ID | Loại | Phần còn mở và cách tiếp tục |

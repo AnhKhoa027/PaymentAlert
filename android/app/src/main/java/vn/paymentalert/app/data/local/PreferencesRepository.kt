@@ -58,6 +58,10 @@ class PreferencesRepository(private val context: Context) {
         val ENTITLEMENT_VALID_UNTIL = longPreferencesKey("entitlement_valid_until")
         val ENTITLEMENT_LAST_SYNCED = longPreferencesKey("entitlement_last_synced")
         val ENTITLEMENT_MAX_TTL = longPreferencesKey("entitlement_max_ttl")
+        val ENTITLEMENT_REVISION = longPreferencesKey("entitlement_revision")
+        val ENTITLEMENT_REQUEST_ELAPSED = longPreferencesKey("entitlement_request_elapsed")
+        val ENTITLEMENT_BOOT_COUNT = longPreferencesKey("entitlement_boot_count")
+        val ENTITLEMENT_SESSION = stringPreferencesKey("entitlement_session")
         val QR_LABEL = stringPreferencesKey("qr_label")
         val QR_ACCOUNT_HINT = stringPreferencesKey("qr_account_hint")
     }
@@ -83,6 +87,11 @@ class PreferencesRepository(private val context: Context) {
                 lastSyncedAtUtcMs = prefs[Keys.ENTITLEMENT_LAST_SYNCED],
                 maxOfflineCacheTtlMs = prefs[Keys.ENTITLEMENT_MAX_TTL]
                     ?: EntitlementSnapshot.DEFAULT_MAX_OFFLINE_CACHE_TTL_MS,
+                revision = prefs[Keys.ENTITLEMENT_REVISION],
+                ownerUid = prefs[Keys.ENTITLEMENT_OWNER],
+                requestElapsedMs = prefs[Keys.ENTITLEMENT_REQUEST_ELAPSED],
+                bootCount = prefs[Keys.ENTITLEMENT_BOOT_COUNT]?.toInt(),
+                cacheSessionKey = prefs[Keys.ENTITLEMENT_SESSION],
             ),
             entitlementOwnerUid = prefs[Keys.ENTITLEMENT_OWNER],
             qrLabel = prefs[Keys.QR_LABEL].orEmpty(),
@@ -136,8 +145,9 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateEntitlementCache(uid: String, snapshot: EntitlementSnapshot) {
+    suspend fun updateEntitlementCache(uid: String, snapshot: EntitlementSnapshot, isCurrent: () -> Boolean) {
         context.appPreferencesDataStore.edit {
+            if (!isCurrent()) return@edit
             it[Keys.ENTITLEMENT_OWNER] = uid
             it[Keys.ENTITLEMENT_STATE] = snapshot.state.name
             if (snapshot.validUntilUtcMs != null) it[Keys.ENTITLEMENT_VALID_UNTIL] = snapshot.validUntilUtcMs!!
@@ -145,17 +155,23 @@ class PreferencesRepository(private val context: Context) {
             if (snapshot.lastSyncedAtUtcMs != null) it[Keys.ENTITLEMENT_LAST_SYNCED] = snapshot.lastSyncedAtUtcMs!!
             else it.remove(Keys.ENTITLEMENT_LAST_SYNCED)
             it[Keys.ENTITLEMENT_MAX_TTL] = snapshot.maxOfflineCacheTtlMs
+            snapshot.revision?.let { revision -> it[Keys.ENTITLEMENT_REVISION] = revision }
+                ?: it.remove(Keys.ENTITLEMENT_REVISION)
+            snapshot.requestElapsedMs?.let { elapsed -> it[Keys.ENTITLEMENT_REQUEST_ELAPSED] = elapsed }
+                ?: it.remove(Keys.ENTITLEMENT_REQUEST_ELAPSED)
+            snapshot.bootCount?.let { boot -> it[Keys.ENTITLEMENT_BOOT_COUNT] = boot.toLong() }
+                ?: it.remove(Keys.ENTITLEMENT_BOOT_COUNT)
+            snapshot.cacheSessionKey?.let { key -> it[Keys.ENTITLEMENT_SESSION] = key }
+                ?: it.remove(Keys.ENTITLEMENT_SESSION)
         }
     }
 
     suspend fun clearEntitlementCache(uid: String) {
         context.appPreferencesDataStore.edit {
             if (it[Keys.ENTITLEMENT_OWNER] != uid) return@edit
-            it.remove(Keys.ENTITLEMENT_OWNER)
-            it.remove(Keys.ENTITLEMENT_STATE)
-            it.remove(Keys.ENTITLEMENT_VALID_UNTIL)
-            it.remove(Keys.ENTITLEMENT_LAST_SYNCED)
-            it.remove(Keys.ENTITLEMENT_MAX_TTL)
+            // Discard offline access while retaining the last confirmed revision and denial.
+            it.remove(Keys.ENTITLEMENT_REQUEST_ELAPSED)
+            it.remove(Keys.ENTITLEMENT_BOOT_COUNT)
         }
     }
 

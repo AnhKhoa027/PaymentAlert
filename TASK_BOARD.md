@@ -1,5 +1,17 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #11 · `aio/job-11`
+
+| Checkpoint | Kết quả thực tế |
+|---|---|
+| 1. Entitlement cache | Revision theo UID, chặn theo phiên, kiểm tra hết hạn và cache khôi phục. Có test hồi quy Android và Firestore. |
+| 2. TTS cancellation | Chặn phát trước khi chờ I/O, dừng nền tảng, xóa queue, bỏ callback cũ. Có unit test và tích hợp với TTS test double. |
+| 3. Android Lint | Debug và Release 0 lỗi, 0 cảnh báo. Sửa ba thẻ domain Debug, thêm xử lý thiếu credential, bỏ hai nhánh SDK dư và đặt icon mặc định rõ ràng. |
+| 4. Môi trường build | Xác minh Gradle 8.13, JDK 21, SDK 36, lint-gradle 31.13.2 và core-lambda-stubs.jar. Backend cài sạch từ cache. |
+| 5. Hồi quy | 123/123 lượt test JVM, Backend và Firestore Emulator. APK Debug mở trên API 36. Hai web bị chặn ở cài sạch. |
+| 6. Review độc lập | Code Review và Security Review PASS qua đọc mã. Các phát hiện và test xác minh ở Security Review Alpha. |
+| 7. Nghiệm thu | `PARTIALLY_COMPLETE_BLOCKED`. Git từ chối ghi index. Lưu patch có cả tệp mới. |
+
 ## Pipeline #10 · `aio/job-10`
 
 | Việc | Checkpoint |

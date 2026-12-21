@@ -26,7 +26,7 @@ object EntitlementStateMachine {
             if (lastSynced - nowUtcMs > CLOCK_SKEW_TOLERANCE_MS) {
                 return EntitlementState.ENTITLEMENT_UNKNOWN
             }
-        } else if (nowUtcMs - lastSynced > snapshot.maxOfflineCacheTtlMs) {
+        } else if (nowUtcMs - lastSynced >= snapshot.maxOfflineCacheTtlMs) {
             return EntitlementState.ENTITLEMENT_UNKNOWN
         }
 
@@ -52,12 +52,27 @@ object EntitlementStateMachine {
     }
 
     fun shouldUpdateCache(current: EntitlementSnapshot, incoming: EntitlementSnapshot): Boolean {
+        val revision = incoming.revision?.takeIf { it >= 0 } ?: return false
         val receivedAt = incoming.lastSyncedAtUtcMs ?: return false
+        val cachedRevision = current.revision ?: return true
+        if (revision != cachedRevision) return revision > cachedRevision
         val cachedAt = current.lastSyncedAtUtcMs ?: return true
-        if (receivedAt != cachedAt) return receivedAt > cachedAt
 
-        // Conflicting snapshots with the same server clock value cannot restore access.
-        return !canProcessNotifications(incoming, receivedAt) && canProcessNotifications(current, cachedAt)
+        val cachedGrant = canProcessNotifications(current, cachedAt)
+        val incomingGrant = canProcessNotifications(incoming, receivedAt)
+        if (cachedGrant != incomingGrant) return !incomingGrant
+        return receivedAt > cachedAt && current.state == incoming.state &&
+            current.validUntilUtcMs == incoming.validUntilUtcMs &&
+            current.maxOfflineCacheTtlMs == incoming.maxOfflineCacheTtlMs
+    }
+
+    fun verifiedNow(snapshot: EntitlementSnapshot, elapsedMs: Long, bootCount: Int?): Long? {
+        val start = snapshot.requestElapsedMs ?: return null
+        val serverTime = snapshot.lastSyncedAtUtcMs ?: return null
+        if (snapshot.revision == null || bootCount == null || snapshot.bootCount != bootCount ||
+            start < 0 || elapsedMs < start || serverTime <= 0) return null
+        val elapsed = elapsedMs - start
+        return if (elapsed <= Long.MAX_VALUE - serverTime) serverTime + elapsed else null
     }
 
     fun statusLabelVi(state: EntitlementState): String = when (state) {

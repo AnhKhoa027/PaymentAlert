@@ -4,16 +4,14 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withTimeoutOrNull
 import vn.paymentalert.engine.speech.SpeechSink
+import java.util.concurrent.atomic.AtomicReference
 
 data class TtsStatus(
     val initialized: Boolean = false,
@@ -26,18 +24,16 @@ internal fun isInstalledOfflineVietnameseVoice(language: String, requiresNetwork
 
 class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private var tts: TextToSpeech? = null
+    @Volatile private var tts: TextToSpeech? = null
     private var speechRate: Float = 1.0f
     private var speechPitch: Float = 1.0f
 
     private val _status = MutableStateFlow(TtsStatus())
     val status: StateFlow<TtsStatus> = _status.asStateFlow()
 
-    @Volatile
-    private var activeDeferred: CompletableDeferred<Boolean>? = null
-
-    @Volatile
-    private var activeUtteranceId: String? = null
+    private data class ActiveFocus(val utteranceId: String, val request: AudioFocusRequest)
+    private val activeFocus = AtomicReference<ActiveFocus?>()
+    private val playback = CallbackSpeechSink(::startPlayback, ::stopPlayback)
 
     fun initialize() {
         if (tts != null) return
@@ -66,23 +62,19 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
             instance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
                 override fun onDone(utteranceId: String?) {
-                    if (utteranceId == activeUtteranceId) {
-                        activeDeferred?.complete(true)
-                    }
+                    finish(utteranceId, true)
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    if (utteranceId == activeUtteranceId) {
-                        activeDeferred?.complete(false)
-                    }
+                    finish(utteranceId, false)
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    if (utteranceId == activeUtteranceId) {
-                        activeDeferred?.complete(false)
-                    }
+                    finish(utteranceId, false)
                 }
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId, false)
             })
             _status.value = TtsStatus(
                 initialized = true,
@@ -99,34 +91,46 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
         tts?.setPitch(speechPitch)
     }
 
-    override suspend fun speak(utteranceId: String, text: String): Boolean {
+    override fun start(utteranceId: String, text: String) = playback.start(utteranceId, text)
+
+    override fun stop() = playback.stop()
+
+    private fun startPlayback(utteranceId: String, text: String): Boolean {
         val instance = tts ?: run {
             initialize()
             return false
         }
         if (!_status.value.vietnameseAvailable || instance.voice?.isOfflineVietnamese() != true) return false
 
-        val deferred = CompletableDeferred<Boolean>()
-        activeUtteranceId = utteranceId
-        activeDeferred = deferred
+        activeFocus.set(ActiveFocus(utteranceId, requestTransientAudioFocus()))
+        val started = instance.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS
+        if (!started) releaseFocus(utteranceId)
+        return started
+    }
 
-        val focusRequest = requestTransientAudioFocus()
-        var started = false
-        return try {
-            val result = instance.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-            started = result == TextToSpeech.SUCCESS
-            if (!started) {
-                false
-            } else {
-                withTimeoutOrNull(15_000L) { deferred.await() } ?: false
+    private fun finish(utteranceId: String?, success: Boolean) {
+        releaseFocus(utteranceId)
+        playback.finish(utteranceId, success)
+    }
+
+    private fun releaseFocus(utteranceId: String?) {
+        val current = activeFocus.get() ?: return
+        if (current.utteranceId == utteranceId && activeFocus.compareAndSet(current, null)) {
+            audioManager.abandonAudioFocusRequest(current.request)
+        }
+    }
+
+    private fun stopPlayback() {
+        val instance = tts
+        try {
+            if (instance?.stop() == TextToSpeech.ERROR) {
+                instance.shutdown()
+                tts = null
+                _status.value = TtsStatus()
+                initialize()
             }
         } finally {
-            if (activeUtteranceId == utteranceId) {
-                activeUtteranceId = null
-                activeDeferred = null
-                if (started && !deferred.isCompleted) instance.stop()
-            }
-            abandonAudioFocus(focusRequest)
+            activeFocus.getAndSet(null)?.let { audioManager.abandonAudioFocusRequest(it.request) }
         }
     }
 
@@ -137,9 +141,8 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
             TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features.orEmpty(),
         )
 
-    private fun requestTransientAudioFocus(): AudioFocusRequest? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    private fun requestTransientAudioFocus(): AudioFocusRequest {
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
@@ -147,17 +150,8 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
                         .build(),
                 )
                 .build()
-            audioManager.requestAudioFocus(req)
-            req
-        } else {
-            null
-        }
-    }
-
-    private fun abandonAudioFocus(request: AudioFocusRequest?) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && request != null) {
-            audioManager.abandonAudioFocusRequest(request)
-        }
+        audioManager.requestAudioFocus(req)
+        return req
     }
 
     fun getMediaVolumePercent(): Int {
@@ -166,10 +160,4 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
         return (current * 100) / max
     }
 
-    fun shutdown() {
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
-        _status.value = TtsStatus()
-    }
 }

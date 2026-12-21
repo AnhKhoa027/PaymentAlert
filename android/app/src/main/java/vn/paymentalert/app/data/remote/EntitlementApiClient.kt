@@ -4,6 +4,7 @@ import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.Strictness
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import vn.paymentalert.engine.model.EntitlementSnapshot
@@ -41,7 +42,16 @@ class EntitlementApiClient(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     suspend fun fetchEntitlement(idToken: String): ApiResult<EntitlementSnapshot> =
-        requestEntitlement(method = "GET", path = "/v1/entitlement", idToken = idToken, jsonBody = null)
+        request("GET", "/v1/entitlement", idToken, null) { status, body ->
+            if (status != 200) return@request null
+            val response = parseObject(body) ?: return@request null
+            if (response.has("entitlement")) return@request null
+            val uid = response.stringField("uid")?.takeIf { it.isNotBlank() && it.length <= 128 }
+                ?: return@request null
+            val revision = response.longField("revision")?.takeIf { it in 0..9_007_199_254_740_991L }
+                ?: return@request null
+            parseEntitlementJson(body)?.copy(ownerUid = uid, revision = revision)
+        }
 
     suspend fun activateTrial(idToken: String): ApiResult<EntitlementSnapshot> =
         requestEntitlement(method = "POST", path = "/v1/trial/activate", idToken = idToken, jsonBody = "{}")
@@ -153,6 +163,8 @@ class EntitlementApiClient(
                     httpStatus = code,
                 )
             ApiResult.Success(data)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             ApiResult.Error(
                 code = "NETWORK_ERROR",

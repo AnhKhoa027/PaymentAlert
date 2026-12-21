@@ -1,5 +1,23 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #11 · `bc87987` và patch
+
+| Thành phần | Kết quả |
+|---|---|
+| Android Full Build | `build lint --continue :engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:lintRelease` đạt trên mã cuối. Lượt `clean` trước đó dựng lại đầu ra và phát hiện fixture API thiếu TTL, đã sửa rồi chạy lại. |
+| Android JVM | Engine 38/38, App Debug 27/27, App Release 27/27. Hồi quy entitlement và TTS đạt, 0 lỗi và 0 ca bỏ qua. |
+| Android Lint | Debug và Release đều 0 lỗi, 0 cảnh báo. |
+| APK Debug | Tạo từ source hiện tại, kiểm chữ ký v2 hợp lệ, cài và mở `MainActivity` trên AVD API 36. Lượt mở lạnh vượt timeout của ADB nhưng ActivityTaskManager xác nhận đã hiển thị, lần gọi tiếp theo trả `Status: ok`. SHA-256 `079D7D1003C1C60CD77F5D65B14E331E39AD6D850179919E9CAEE63219D41DAC`. |
+| Backend | Node 22.13.0, npm 10.9.2. `npm ci --offline --no-audit --no-fund` cài sạch 208 gói. TypeScript build đạt. Node test 23/23. |
+| Firestore | Emulator 1.22.0 và Rules cục bộ. 8/8 test, gồm 2 test Rules và test revision qua thay thế rồi thu hồi giao dịch mua. |
+| Admin Web và Landing Web | Cài sạch bị chặn ở Vitest 2.1.8. Build và lệnh test đã thử, dừng trước khi TypeScript/Vitest chạy vì thiếu `tsc` và `vitest`. |
+
+Android dùng Gradle 8.13, Microsoft JDK 21.0.13.1 và SDK 36. Worktree dùng `ANDROID_HOME` trỏ SDK cục bộ, không có `local.properties`. SDK hệ thống từng trả `AccessDeniedException` ở `build-tools/35.0.0/core-lambda-stubs.jar`. SDK trong worktree có tệp này và cache chứa `lint-gradle:31.13.2`. Không đổi toolchain.
+
+Báo cáo Lint ban đầu của chủ dự án có ba lỗi `NetworkSecurityConfig`, từng lỗi do một domain ở dòng 5–7 thiếu `includeSubdomains`. Bốn cảnh báo gồm `CredentialManagerMisuse`, hai `ObsoleteSdkInt` và `MissingApplicationIcon`. Đã xử lý thiếu credential ở biên đăng nhập, dùng trực tiếp API audio focus do minSdk 26, và khai báo icon mặc định của nền tảng. Lượt tái hiện trên worktree trước khi sửa domain báo 3 lỗi, 3 cảnh báo do phần xử lý credential đã hiện diện.
+
+Tổng cộng 123/123 lượt test chạy thực tế, 0 lỗi, 0 skip. Các test web không khởi chạy do thiếu binary Vitest. Log Pipeline #11 nằm dưới `build/pipeline11/`. Báo cáo JVM ở `android/{app,engine}/build/test-results/`. Báo cáo Lint ở `android/app/build/reports/`.
+
 ## Pipeline #10 · `66f47d7d7cd44e2deeb9b0ea073cef7927dbe955`
 
 Mã nguồn được trích từ `git archive HEAD` vào `build/pipeline10/checkout` với đủ 130 tệp do Git theo dõi. Không dùng đầu ra build từ Pipeline #9. Gradle/npm cache và SDK là phụ thuộc môi trường. Backend dùng Node 22.13.0, npm 10.9.2. Android dùng Microsoft JDK 21.0.13.1, Gradle Wrapper 8.13 và SDK 36. `android/local.properties` được tạo riêng trong bản trích xuất để trỏ vào SDK và không chứa bí mật.
