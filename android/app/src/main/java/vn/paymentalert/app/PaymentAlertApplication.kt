@@ -83,7 +83,7 @@ class PaymentAlertApplication : Application() {
     internal val entitlementChanges = _entitlementChanges.asStateFlow()
     private val speechSettings = Mutex()
     @Volatile private var speechPreferences: AppPreferences? = null
-    @Volatile private var consentOverride: Boolean? = null
+    @Volatile private var revokedConsentUids: Set<String> = emptySet()
     @Volatile private var pauseOverride: Boolean? = null
     private val bootCount by lazy {
         Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
@@ -97,20 +97,22 @@ class PaymentAlertApplication : Application() {
         _entitlementChanges.update { it + 1 }
     }
 
-    internal fun hasNotificationConsent(prefs: AppPreferences): Boolean =
-        consentOverride ?: prefs.notificationConsentGranted
+    internal fun hasNotificationConsent(prefs: AppPreferences): Boolean {
+        val uid = session.currentUid ?: return false
+        return uid !in revokedConsentUids && prefs.notificationConsentFor(uid)
+    }
 
     private fun announcementsPaused(prefs: AppPreferences): Boolean = pauseOverride ?: prefs.announcementsPaused
 
-    internal suspend fun setNotificationConsent(granted: Boolean, completeOnboarding: Boolean = false) =
+    internal suspend fun setNotificationConsent(accountUid: String, granted: Boolean, startSetup: Boolean = false) =
         speechSettings.withLock {
+            if (session.currentUid != accountUid) return@withLock
             if (!granted) {
-                consentOverride = false
+                revokedConsentUids = revokedConsentUids + accountUid
                 speechQueue.cancel()
             }
-            if (completeOnboarding) preferencesRepository.completeOnboardingWithConsent(granted)
-            else preferencesRepository.setNotificationConsent(granted)
-            consentOverride = granted
+            preferencesRepository.setNotificationConsent(accountUid, granted, startSetup)
+            if (granted) revokedConsentUids = revokedConsentUids - accountUid
         }
 
     internal suspend fun setAnnouncementsPaused(paused: Boolean) = speechSettings.withLock {
@@ -283,7 +285,7 @@ class PaymentAlertApplication : Application() {
             onPurchaseTokenReadyForServerVerification = { purchaseToken, productId ->
                 applicationScope.launch {
                     val result = requestAccountEntitlement { token ->
-                        entitlementApiClient.verifyPurchase(token, purchaseToken, productId, packageName.removeSuffix(".debug"))
+                        entitlementApiClient.verifyPurchase(token, purchaseToken, productId, packageName)
                     }
                     if (result is ApiResult.Error) billingManager.showVerificationError(result.messageVi)
                 }

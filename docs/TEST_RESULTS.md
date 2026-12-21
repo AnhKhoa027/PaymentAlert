@@ -1,5 +1,23 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #12 · `aio/job-12` từ `3db1650`
+
+| Phạm vi | Kết quả |
+|---|---|
+| JVM | Engine 38/38, App Debug 42/42, App Release 42/42. Tổng 122/122 lượt test, 0 lỗi hoặc bỏ qua. |
+| Android build | Lượt sạch bắt được fixture Firebase phụ thuộc stub Android. Sau khi sửa fixture, `build lint --continue :app:lintRelease :app:assembleDebug :app:signingReport` đạt trên source bàn giao. Gradle 8.13, JDK 21 và SDK 36 chạy offline. Log `build/pipeline12/android-handoff-final.log`. |
+| Android Lint | Debug và Release 0 lỗi, mỗi variant có 1 cảnh báo `ObsoleteSdkInt`. Thư mục `mipmap-anydpi-v26` được giữ theo yêu cầu tích hợp launcher icon cùng ảnh fallback. |
+| Manifest | Đối chiếu bản merge Debug/Release. Có icon, round icon, `TTS_SERVICE`, service listener với `BIND_NOTIFICATION_LISTENER_SERVICE` và target 36. |
+| Emulator Android 16 | APK bàn giao cài sạch trong hồ sơ AVD riêng và mở `MainActivity` với `Status: ok`. Xác minh Welcome, thiếu cấu hình Google, Preview, Home, Settings, Giờ hoạt động khi chưa có ca, Hướng dẫn khắc phục và màn Pro. Cấp và thu hồi quyền qua UI Android, xác nhận service bind rồi ngắt và Chẩn đoán cập nhật. Giao diện tối và cỡ chữ 1,3× được kiểm ở checkpoint trước. |
+| Review | Hai vai trò độc lập đã rà soát tĩnh. Chi tiết các điểm xử lý nằm trong [hồ sơ nghiệm thu](PIPELINE_12_ACCEPTANCE.md). |
+| External | Firebase/OAuth dev, Play license tester, nghiệm thu giọng Việt ngoại tuyến và OEM thực chưa có điều kiện chạy. Xem [ma trận](REAL_DEVICE_TEST_MATRIX.md). |
+
+Lượt chạy JVM có test mới về quyết định route, consent theo UID, mã lỗi Google, chẩn đoán phụ thuộc vào quyền và kết quả kiểm tra backend. Test của engine xác nhận toàn bộ câu mẫu tiếng Việt. AVD đã báo lỗi khởi tạo ở một lượt. Lượt tiếp theo kết nối được Google TTS và xác nhận hỗ trợ tiếng Việt, nhưng AVD chưa có giọng tiếng Việt ngoại tuyến để phát mẫu. Backend, Admin Web và Landing Web dùng lại kết quả trước theo từng phạm vi vì mã nguồn và phụ thuộc của các thành phần đó không đổi.
+
+APK `build/pipeline12/PaymentAlert-debug.apk` lấy từ đầu ra Gradle. APK được ký lại bằng chứng thư debug của checkpoint để giữ tương thích nâng cấp. So sánh SHA-256 từng mục ZIP xác nhận mã, tài nguyên và manifest khớp, với khác biệt ở tệp chữ ký. `apksigner` xác minh v2 và v3. SHA-256 của tệp bàn giao là `DA4FB96E7D00A79B89141E6B39E655D0BFC77D300D1E54201FE3AC701F368017`. Lượt mở mạng để lấy dependency ở checkpoint trước bị hệ thống phê duyệt tự động từ chối với `approval request failed`. Build tiếp tục được bằng cache cục bộ.
+
+Git giữ HEAD `3db1650`. Ghi index kho Git dùng chung bị chặn và yêu cầu phê duyệt trả `approval request failed`. Patch bàn giao chứa cả tệp mới và đã được đối chiếu với bản trích xuất sạch của HEAD.
+
 ## Pipeline #11 · `bc87987` và patch
 
 | Thành phần | Kết quả |

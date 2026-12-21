@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -21,6 +22,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.HeadsetMic
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -32,11 +52,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -57,6 +79,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,10 +90,19 @@ import vn.paymentalert.app.data.remote.SupportTopic
 import vn.paymentalert.app.ui.CurrencyFormat
 import vn.paymentalert.app.ui.MainUiState
 import vn.paymentalert.app.ui.MainViewModel
+import vn.paymentalert.app.ui.DiagnosticStatus
+import vn.paymentalert.app.ui.bankAppInstalled
+import vn.paymentalert.app.ui.enabledVerifiedBankIds
+import vn.paymentalert.app.ui.listenerStatus
+import vn.paymentalert.app.service.TtsReadiness
 import vn.paymentalert.app.ui.theme.WarningAmber
 import vn.paymentalert.engine.model.OrderMatchResult
+import vn.paymentalert.engine.model.EntitlementState
 import vn.paymentalert.engine.model.ParserStatus
 import vn.paymentalert.engine.model.RecordedTransaction
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun OnboardingScreen(
@@ -84,7 +117,7 @@ fun OnboardingScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Spacer(Modifier.height(12.dp))
+        PaymentAlertLogo()
         Text(
             text = "PaymentAlert",
             style = MaterialTheme.typography.headlineLarge,
@@ -114,7 +147,7 @@ fun OnboardingScreen(
         Card(shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Dùng thử 7 ngày", fontWeight = FontWeight.SemiBold)
-                Text("Chỉ bắt đầu khi bạn chủ động kích hoạt trong mục Gói thuê bao sau khi đăng nhập tài khoản. Không tự động thu phí khi chưa xác nhận trên Google Play.")
+                Text("Chỉ bắt đầu khi bạn chủ động kích hoạt sau khi đăng nhập. Mọi giao dịch trả phí cần xác nhận trên Google Play.")
             }
         }
 
@@ -145,6 +178,7 @@ fun HomeScreen(
 ) {
     val masked = state.prefs.privacyModeEnabled
     val sessionActive = state.prefs.activeSessionId != null
+    val bankInstalled = bankAppInstalled(state.enabledVerifiedBankIds, state.deviceDiagnostics.installedVerifiedBankIds)
 
     LazyColumn(
         modifier = Modifier
@@ -154,7 +188,7 @@ fun HomeScreen(
     ) {
         item {
             Text(
-                text = "Trang chủ",
+                text = "PaymentAlert",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() },
@@ -164,35 +198,6 @@ fun HomeScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-
-        if (!state.entitlementActive) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "Đọc thông báo tự động đang tạm ngắt",
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Text(
-                            state.entitlementStatusLabel,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        Text(
-                            "Lịch sử giao dịch trên máy vẫn được giữ nguyên để xem, xuất CSV hoặc xóa.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                        TextButton(onClick = onNavigateSubscription) {
-                            Text("Xem gói thuê bao / dùng thử")
-                        }
-                    }
-                }
-            }
         }
 
         item {
@@ -226,12 +231,39 @@ fun HomeScreen(
 
         item {
             Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Trạng thái hệ thống", fontWeight = FontWeight.SemiBold)
+                    StatusRow("Quyền nghe thông báo", state.notificationAccessGranted, if (state.notificationAccessGranted) "Đã cấp" else "Chưa cấp")
+                    StatusRow("Đồng ý quyền riêng tư", state.notificationConsentGranted, if (state.notificationConsentGranted) "Đã đồng ý" else "Chưa đồng ý")
+                    StatusRow("Dịch vụ lắng nghe", state.listenerConnected, if (state.listenerConnected) "Đang kết nối" else "Chưa kết nối")
+                    StatusRow("Giọng đọc tiếng Việt", state.ttsStatus.vietnameseAvailable, if (state.ttsStatus.vietnameseAvailable) "Sẵn sàng" else (state.ttsStatus.lastError ?: "Chưa sẵn sàng"))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = onNavigateDiagnostics, modifier = Modifier.weight(1f)) {
+                            Text("Chẩn đoán")
+                        }
+                        OutlinedButton(onClick = onNavigateBanks, modifier = Modifier.weight(1f)) {
+                            Text("Ngân hàng (${state.prefs.enabledBankIds.size})")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            ProCard(state, onNavigateSubscription)
+        }
+
+        item {
+            Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Chế độ bán hàng", fontWeight = FontWeight.SemiBold)
                     Text(
                         when {
                             !sessionActive -> "Chưa bắt đầu phiên bán hàng."
                             state.prefs.announcementsPaused -> "Đang tạm dừng đọc loa (vẫn ghi khi đủ quyền)."
+                            !state.entitlementActive || !state.notificationAccessGranted || !state.listenerConnected ||
+                                !state.notificationConsentGranted || !state.ttsStatus.vietnameseAvailable || bankInstalled != true ->
+                                "Ca đang mở. Xem chẩn đoán để hoàn tất thiết lập đọc tự động."
                             else -> "Đang sẵn sàng đọc thông báo tiền đến."
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -257,26 +289,6 @@ fun HomeScreen(
                                 Icon(Icons.Default.Stop, contentDescription = null)
                                 Text(" Kết thúc")
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Trạng thái hệ thống", fontWeight = FontWeight.SemiBold)
-                    StatusRow("Quyền nghe thông báo", state.notificationAccessGranted, if (state.notificationAccessGranted) "Đã cấp" else "Chưa cấp")
-                    StatusRow("Đồng ý quyền riêng tư", state.prefs.notificationConsentGranted, if (state.prefs.notificationConsentGranted) "Đã đồng ý" else "Chưa đồng ý")
-                    StatusRow("Dịch vụ lắng nghe", state.listenerConnected, if (state.listenerConnected) "Đang kết nối" else "Chưa kết nối")
-                    StatusRow("Giọng đọc tiếng Việt", state.ttsStatus.vietnameseAvailable, if (state.ttsStatus.vietnameseAvailable) "Sẵn sàng" else (state.ttsStatus.lastError ?: "Chưa sẵn sàng"))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = onNavigateDiagnostics, modifier = Modifier.weight(1f)) {
-                            Text("Chẩn đoán")
-                        }
-                        OutlinedButton(onClick = onNavigateBanks, modifier = Modifier.weight(1f)) {
-                            Text("Ngân hàng (${state.prefs.enabledBankIds.size})")
                         }
                     }
                 }
@@ -598,49 +610,232 @@ fun OrderMatchScreen(viewModel: MainViewModel, masked: Boolean, onBack: () -> Un
 }
 
 @Composable
-fun DiagnosticsScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit) {
+fun DiagnosticsScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit, backLabel: String = "Quay lại") {
+    val signedIn = state.onboardingAccount
+    var helpVisible by rememberSaveable { mutableStateOf(false) }
+    val access = state.notificationAccessGranted
+    val facts = state.deviceDiagnostics
+    val bankInstalled = bankAppInstalled(state.enabledVerifiedBankIds, facts.installedVerifiedBankIds)
+    val networkStatus = when (facts.online) {
+        true -> DiagnosticStatus.READY
+        false -> DiagnosticStatus.WARNING
+        null -> DiagnosticStatus.UNKNOWN
+    }
+    val backendStatus = state.backendReading?.status ?: when {
+        vn.paymentalert.app.BuildConfig.API_BASE_URL.isBlank() -> DiagnosticStatus.NOT_CONFIGURED
+        !signedIn -> DiagnosticStatus.NOT_APPLICABLE
+        else -> DiagnosticStatus.UNKNOWN
+    }
+    val checks = diagnosticChecks(state, signedIn, networkStatus, backendStatus, bankInstalled)
+    val needsAttention = checks.filter { it.status.needsAttention || it.setupRequired }
+    val applicableCount = checks.count { it.status != DiagnosticStatus.NOT_APPLICABLE }
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Chẩn đoán hệ thống", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            IconButton(onClick = { viewModel.refreshDiagnostics() }) {
-                Icon(Icons.Default.Refresh, contentDescription = "Làm mới chẩn đoán")
+            Text("Chẩn đoán hệ thống", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            IconButton(onClick = viewModel::checkBackend) {
+                Icon(Icons.Default.Refresh, contentDescription = "Kiểm tra lại")
             }
         }
         Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatusRow("Quyền truy cập thông báo", state.notificationAccessGranted, if (state.notificationAccessGranted) "Đã bật" else "Chưa bật")
-                StatusRow("Kết nối NotificationListener", state.listenerConnected, if (state.listenerConnected) "Hoạt động" else "Chưa kết nối")
-                StatusRow("Khởi tạo TTS", state.ttsStatus.initialized, if (state.ttsStatus.initialized) "OK" else "Lỗi / đang chờ")
-                StatusRow("Giọng tiếng Việt (vi-VN)", state.ttsStatus.vietnameseAvailable, if (state.ttsStatus.vietnameseAvailable) "Sẵn sàng" else "Thiếu dữ liệu giọng")
-                StatusRow("Âm lượng phương tiện", state.mediaVolumePercent > 15, "${state.mediaVolumePercent}%")
-                StatusRow("Quyền thuê bao", state.entitlementActive, state.entitlementStatusLabel)
+                Text("${checks.count { it.status == DiagnosticStatus.READY }}/$applicableCount mục sẵn sàng", style = MaterialTheme.typography.titleMedium)
+                if (needsAttention.isNotEmpty()) {
+                    Text("${needsAttention.size} mục cần xử lý")
+                    TextButton(onClick = { helpVisible = true }) { Text("Hướng dẫn khắc phục") }
+                }
+                checks.forEach { DiagnosticRow(it.title, it.status, it.reason) }
             }
         }
-        Button(onClick = { viewModel.openNotificationAccessSettings() }, modifier = Modifier.fillMaxWidth()) {
+        if (!access) Text("Quyền này dùng để nhận diện thông báo ngân hàng. PaymentAlert không thu thập OTP, tin nhắn riêng tư hoặc thông báo không liên quan. Nếu Android báo chặn theo nguồn cài đặt, hãy dùng bản phân phối đáng tin cậy hoặc kênh kiểm thử được quản trị viên cấp quyền.")
+        Button(onClick = viewModel::openNotificationAccessSettings, modifier = Modifier.fillMaxWidth()) {
             Text("Mở cài đặt quyền truy cập thông báo")
         }
-        Button(onClick = { viewModel.triggerSafeTestAnnouncement(50_000L) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Đọc thử âm thanh an toàn")
+        OutlinedButton(onClick = viewModel::openTtsSettings, modifier = Modifier.fillMaxWidth()) {
+            Text("Mở cài đặt giọng đọc Android")
         }
-        Text("Lưu ý: Một số dòng máy có cơ chế tiết kiệm pin nền; hãy kiểm tra hướng dẫn tối ưu pin trên thiết bị cụ thể của bạn.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Quay lại") }
+        Text("Thông báo thử nghiệm. Một trăm năm mươi nghìn đồng.", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = { viewModel.triggerSafeTestAnnouncement() }, enabled = state.ttsStatus.vietnameseAvailable, modifier = Modifier.fillMaxWidth()) {
+            Text("Đọc thử 150.000 đồng")
+        }
+        facts.checkedAtMs?.let {
+            val checked = Instant.ofEpochMilli(it).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.ofPattern("HH:mm dd/MM"))
+            Text("Kiểm tra gần nhất lúc $checked", style = MaterialTheme.typography.bodySmall)
+        }
+        OutlinedButton(onClick = {
+            viewModel.shareDiagnosticSummary(
+                buildList {
+                    add("PaymentAlert ${vn.paymentalert.app.BuildConfig.VERSION_NAME}")
+                    add("Android API ${android.os.Build.VERSION.SDK_INT}")
+                    checks.forEach { add("${it.title} · ${it.status.label}") }
+                }.joinToString("\n"),
+            )
+        }, modifier = Modifier.fillMaxWidth()) { Text("Chia sẻ chẩn đoán") }
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text(backLabel) }
+    }
+    if (helpVisible) {
+        AlertDialog(
+            onDismissRequest = { helpVisible = false },
+            title = { Text("Hướng dẫn khắc phục") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    needsAttention.forEach { check ->
+                        Text(check.title, style = MaterialTheme.typography.titleSmall)
+                        Text(check.reason, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { helpVisible = false }) { Text("Đóng") } },
+        )
+    }
+}
+
+private fun configured(ready: Boolean) = if (ready) DiagnosticStatus.READY else DiagnosticStatus.NOT_CONFIGURED
+
+private data class DiagnosticCheck(
+    val title: String,
+    val status: DiagnosticStatus,
+    val reason: String,
+    val setupRequired: Boolean = false,
+)
+
+private fun diagnosticChecks(
+    state: MainUiState,
+    signedIn: Boolean,
+    networkStatus: DiagnosticStatus,
+    backendStatus: DiagnosticStatus,
+    bankInstalled: Boolean?,
+): List<DiagnosticCheck> {
+    val access = state.notificationAccessGranted
+    val tts = state.ttsStatus.readiness
+    val facts = state.deviceDiagnostics
+    val banksEnabled = state.enabledVerifiedBankIds.isNotEmpty()
+    return listOf(
+        DiagnosticCheck("Quyền truy cập thông báo", configured(access),
+            if (access) "Android đã cấp quyền." else "Mở Cài đặt quyền thông báo của Android.", !access),
+        DiagnosticCheck("Kết nối dịch vụ thông báo", listenerStatus(access, state.listenerConnected), when {
+            !access -> "Dịch vụ cần quyền truy cập thông báo."
+            state.listenerConnected -> "Dịch vụ đã kết nối."
+            else -> "Quyền đã cấp, đang chờ Android kết nối dịch vụ."
+        }),
+        DiagnosticCheck("Đồng ý đọc thông báo", configured(state.notificationConsentGranted),
+            if (state.notificationConsentGranted) "Đã đồng ý." else "Xem và lựa chọn trong Cài đặt PaymentAlert.",
+            signedIn && !state.notificationConsentGranted),
+        DiagnosticCheck("Công cụ giọng đọc", when (tts) {
+            TtsReadiness.INITIALIZING -> DiagnosticStatus.CHECKING
+            TtsReadiness.ENGINE_NOT_AVAILABLE -> DiagnosticStatus.NOT_CONFIGURED
+            TtsReadiness.INITIALIZATION_FAILED -> DiagnosticStatus.ERROR
+            else -> DiagnosticStatus.READY
+        }, if (state.ttsStatus.initialized) "Đã kết nối công cụ giọng đọc." else tts.messageVi,
+            tts == TtsReadiness.ENGINE_NOT_AVAILABLE),
+        DiagnosticCheck("Giọng tiếng Việt", when (tts) {
+            TtsReadiness.INITIALIZING -> DiagnosticStatus.CHECKING
+            TtsReadiness.LANGUAGE_UNSUPPORTED, TtsReadiness.VOICE_DATA_MISSING -> DiagnosticStatus.WARNING
+            TtsReadiness.READY, TtsReadiness.OFFLINE_VOICE_UNAVAILABLE -> DiagnosticStatus.READY
+            else -> DiagnosticStatus.NOT_APPLICABLE
+        }, if (tts == TtsReadiness.OFFLINE_VOICE_UNAVAILABLE) "Công cụ hỗ trợ tiếng Việt." else tts.messageVi),
+        DiagnosticCheck("Giọng tiếng Việt ngoại tuyến", when {
+            tts == TtsReadiness.INITIALIZING -> DiagnosticStatus.CHECKING
+            state.ttsStatus.vietnameseAvailable -> DiagnosticStatus.READY
+            tts == TtsReadiness.OFFLINE_VOICE_UNAVAILABLE -> DiagnosticStatus.WARNING
+            else -> DiagnosticStatus.NOT_APPLICABLE
+        }, tts.messageVi),
+        DiagnosticCheck("Âm lượng phương tiện", if (state.mediaVolumePercent > 0) DiagnosticStatus.READY else DiagnosticStatus.WARNING,
+            if (state.mediaVolumePercent > 0) "${state.mediaVolumePercent}%" else "Đang tắt tiếng. Hãy tăng âm lượng phương tiện."),
+        DiagnosticCheck("Âm thanh Bluetooth", when (facts.bluetoothAudioAvailable) {
+            true -> DiagnosticStatus.READY
+            false -> DiagnosticStatus.NOT_APPLICABLE
+            null -> DiagnosticStatus.UNKNOWN
+        }, when (facts.bluetoothAudioAvailable) {
+            true -> "Có thiết bị đầu ra Bluetooth. Nghe thử để kiểm tra loa đang phát."
+            false -> "Chưa có loa Bluetooth kết nối."
+            null -> "Chưa kiểm tra thiết bị đầu ra."
+        }),
+        DiagnosticCheck("Tài khoản Google", configured(signedIn),
+            if (signedIn) "Có phiên Google trên thiết bị." else "Đăng nhập để kiểm tra gói."),
+        DiagnosticCheck("Internet", networkStatus, when (facts.online) {
+            true -> "Android xác nhận có kết nối Internet."
+            false -> "Kết nối chưa được xác nhận. Bạn vẫn có thể xem lịch sử trên máy."
+            null -> "Chưa kiểm tra kết nối."
+        }),
+        DiagnosticCheck("Máy chủ thuê bao", backendStatus, state.backendReading?.reason ?: when {
+            backendStatus == DiagnosticStatus.NOT_CONFIGURED -> "Bản cài chưa có địa chỉ máy chủ."
+            !signedIn -> "Đăng nhập để kiểm tra quyền từ máy chủ."
+            else -> "Chọn Kiểm tra lại để xác minh kết nối máy chủ."
+        }),
+        DiagnosticCheck("Quyền thuê bao", if (signedIn && !state.entitlementActive) DiagnosticStatus.WARNING else configured(state.entitlementActive),
+            state.entitlementStatusLabel),
+        DiagnosticCheck("Ngân hàng hỗ trợ", configured(banksEnabled),
+            if (banksEnabled) "Đã bật cấu hình được xác minh." else "Chưa bật ngân hàng được xác minh.", !banksEnabled),
+        DiagnosticCheck("Ứng dụng ngân hàng", when (bankInstalled) {
+            true -> DiagnosticStatus.READY
+            false -> DiagnosticStatus.WARNING
+            null -> if (banksEnabled) DiagnosticStatus.UNKNOWN else DiagnosticStatus.NOT_APPLICABLE
+        }, when (bankInstalled) {
+            true -> "Đã tìm thấy ứng dụng ngân hàng đã bật và được xác minh."
+            false -> "Kiểm tra ứng dụng tương ứng với ngân hàng đã bật."
+            null -> if (banksEnabled) "Chưa kiểm tra ứng dụng ngân hàng." else "Cần bật ngân hàng được xác minh để kiểm tra."
+        }),
+        DiagnosticCheck("Hạn chế chạy nền", when (facts.backgroundRestricted) {
+            true -> DiagnosticStatus.WARNING
+            false -> DiagnosticStatus.READY
+            null -> DiagnosticStatus.UNKNOWN
+        }, when (facts.backgroundRestricted) {
+            true -> "Kiểm tra mục sử dụng pin của PaymentAlert trong Cài đặt Android."
+            false -> "Android không báo hạn chế chạy nền."
+            null -> "Chưa xác định hạn chế chạy nền."
+        }),
+    )
+}
+
+@Composable
+private fun DiagnosticRow(title: String, status: DiagnosticStatus, reason: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (status == DiagnosticStatus.CHECKING) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        } else {
+            val (icon, color) = when (status) {
+                DiagnosticStatus.READY -> Icons.Default.CheckCircle to MaterialTheme.colorScheme.primary
+                DiagnosticStatus.WARNING -> Icons.Default.Warning to WarningAmber
+                DiagnosticStatus.ERROR -> Icons.Default.Error to MaterialTheme.colorScheme.error
+                else -> Icons.Default.Info to MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Icon(icon, contentDescription = null, tint = color)
+        }
+        Column {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text("${status.label} · $reason", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
 @Composable
-fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit) {
+fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit, accountOnly: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? android.app.Activity
-    val signedIn by viewModel.signedIn.collectAsState(initial = false)
+    val signedIn by viewModel.signedIn.collectAsState()
+    val signInBusy by viewModel.signInBusy.collectAsState()
     val deletionInProgress by viewModel.deletionInProgress.collectAsState()
     val supportInProgress by viewModel.supportInProgress.collectAsState()
     var confirmDeletion by remember { mutableStateOf(false) }
+    var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var chooseSupportTopic by rememberSaveable { mutableStateOf(false) }
+    var terms by rememberSaveable { mutableStateOf(false) }
+    val manageSubscription = state.entitlementState in setOf(
+        EntitlementState.SUBSCRIPTION_ACTIVE, EntitlementState.SUBSCRIPTION_GRACE_PERIOD,
+        EntitlementState.SUBSCRIPTION_PENDING, EntitlementState.SUBSCRIPTION_ON_HOLD,
+        EntitlementState.SUBSCRIPTION_CANCELED,
+    )
+    androidx.compose.runtime.LaunchedEffect(accountOnly) { if (!accountOnly) viewModel.refreshBillingProducts() }
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Dùng thử & Thuê bao", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        if (signedIn) {
-            OutlinedButton(onClick = viewModel::signOut, enabled = !deletionInProgress && !supportInProgress) { Text("Đăng xuất") }
+        PaymentAlertLogo()
+        Text(if (accountOnly) "Tài khoản" else "PaymentAlert Pro", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        if (signedIn && accountOnly) {
+            SettingsIcon(Icons.Default.AccountCircle)
+            Text(state.accountName?.takeIf { it.isNotBlank() } ?: "Tài khoản Google")
+            state.accountEmail?.let { Text(it) }
+            Text(state.entitlementStatusLabel)
+            OutlinedButton(onClick = { confirmSignOut = true }, enabled = !deletionInProgress && !supportInProgress) { Text("Đăng xuất") }
             if (activity != null) {
                 OutlinedButton(onClick = { confirmDeletion = true }, enabled = !deletionInProgress) {
                     Text(if (deletionInProgress) "Đang gửi yêu cầu…" else "Yêu cầu xóa tài khoản")
@@ -649,55 +844,80 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
             OutlinedButton(onClick = { chooseSupportTopic = true }, enabled = !supportInProgress && !deletionInProgress) {
                 Text(if (supportInProgress) "Đang gửi hỗ trợ…" else "Gửi yêu cầu hỗ trợ")
             }
-        } else if (activity != null) {
-            Button(onClick = { viewModel.signIn(activity) }) { Text("Đăng nhập với Google") }
-        }
-        Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Trạng thái hiện tại", fontWeight = FontWeight.SemiBold)
-                Text(state.entitlementStatusLabel)
-                Text("Quyền sử dụng được xác minh bởi máy chủ và Google Play Billing (không lưu cứng giá trong ứng dụng).", style = MaterialTheme.typography.bodySmall)
+        } else if (!signedIn && activity != null) {
+            Button(onClick = { viewModel.signIn(activity) }, enabled = !signInBusy) {
+                Text(if (signInBusy) "Đang đăng nhập…" else "Tiếp tục với Google")
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = { viewModel.activateTrialOnServer() }, enabled = signedIn, modifier = Modifier.weight(1f)) {
-                Text("Kích hoạt trial 7 ngày")
+        if (!accountOnly) {
+            Text("Đọc thông báo tiền đến bằng giọng Việt ngoại tuyến từ các ngân hàng đã được xác minh.")
+            Text("Thanh toán an toàn qua Google Play.", fontWeight = FontWeight.SemiBold)
+            Text("Tại Việt Nam, Google Play hỗ trợ các ví như MoMo, ZaloPay và ShopeePay. Màn thanh toán chỉ hiển thị phương thức đủ điều kiện theo tài khoản, khu vực và loại giao dịch.")
+            Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Trạng thái hiện tại", fontWeight = FontWeight.SemiBold)
+                    Text(state.entitlementStatusLabel)
+                    Text("Gói tháng và gói năm tự gia hạn. Xem giá và điều kiện cụ thể khi xác nhận trên Google Play.", style = MaterialTheme.typography.bodySmall)
+                }
             }
-            OutlinedButton(onClick = { viewModel.syncEntitlementFromServer() }, enabled = signedIn, modifier = Modifier.weight(1f)) {
-                Text("Đồng bộ quyền")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { viewModel.activateTrialOnServer() }, enabled = signedIn && !state.entitlementActive && state.notificationConsentGranted && !manageSubscription, modifier = Modifier.weight(1f)) {
+                    Text("Kích hoạt trial 7 ngày")
+                }
+                OutlinedButton(onClick = { viewModel.syncEntitlementFromServer() }, enabled = signedIn, modifier = Modifier.weight(1f)) {
+                    Text("Đồng bộ quyền")
+                }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = { viewModel.refreshBillingProducts() }, modifier = Modifier.weight(1f)) {
-                Text("Tải giá gói Play")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(onClick = { viewModel.refreshBillingProducts() }, modifier = Modifier.weight(1f)) {
+                    Text("Tải giá gói Play")
+                }
+                OutlinedButton(onClick = { viewModel.restorePurchases() }, enabled = signedIn, modifier = Modifier.weight(1f)) {
+                    Text("Khôi phục gói")
+                }
             }
-            OutlinedButton(onClick = { viewModel.restorePurchases() }, enabled = signedIn, modifier = Modifier.weight(1f)) {
-                Text("Khôi phục gói")
+            state.billingMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall)
             }
-        }
-        state.billingMessage?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall)
-        }
-        state.billingProducts.forEach { product ->
-            Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(product.title, fontWeight = FontWeight.SemiBold)
-                        Text("${product.formattedPrice} / ${product.billingPeriod}")
-                    }
-                    if (activity != null) {
-                        Button(onClick = { viewModel.purchaseSubscription(activity, product.productId) }, enabled = signedIn) {
-                            Text("Đăng ký")
+            if (manageSubscription) {
+                OutlinedButton(onClick = viewModel::openPlaySubscriptions, modifier = Modifier.fillMaxWidth()) {
+                    Text("Quản lý gói trên Google Play")
+                }
+            }
+            if (!manageSubscription) state.billingProducts.forEach { product ->
+                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(product.title, fontWeight = FontWeight.SemiBold)
+                            Text("${product.formattedPrice} / ${if (product.billingPeriod == "P1Y") "năm" else "tháng"}")
+                        }
+                        if (activity != null) {
+                            Button(onClick = { viewModel.purchaseSubscription(activity, product) }, enabled = signedIn) {
+                                Text("Đăng ký")
+                            }
                         }
                     }
                 }
             }
+            TextButton(onClick = { terms = true }) { Text("Điều khoản sử dụng") }
         }
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Quay lại") }
+    }
+    if (terms) LegalDialog(LegalTopic.TERMS) { terms = false }
+    if (confirmSignOut && signedIn) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Đăng xuất tài khoản?") },
+            text = { Text("Tính năng đọc tự động sẽ tạm dừng. Lịch sử giao dịch vẫn lưu trên thiết bị.") },
+            confirmButton = {
+                TextButton(onClick = { confirmSignOut = false; viewModel.signOut() }) { Text("Đăng xuất") }
+            },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Hủy") } },
+        )
     }
     if (confirmDeletion && signedIn && activity != null) {
         AlertDialog(
@@ -746,9 +966,18 @@ fun SettingsScreen(
     onNavigateDiagnostics: () -> Unit,
     onNavigateSubscription: () -> Unit,
     onNavigateQr: () -> Unit,
+    onNavigateAccount: () -> Unit,
+    onNavigateHome: () -> Unit,
+    onNavigateOrderMatch: () -> Unit,
+    onNavigateTransactions: () -> Unit,
 ) {
+    val signedIn by viewModel.signedIn.collectAsState()
     var rate by remember(state.prefs.speechRate) { mutableFloatStateOf(state.prefs.speechRate) }
     var template by remember(state.prefs.announcementTemplate) { mutableStateOf(state.prefs.announcementTemplate) }
+    var legal by rememberSaveable { mutableStateOf<LegalTopic?>(null) }
+    var confirmClearHistory by rememberSaveable { mutableStateOf(false) }
+    var showHours by rememberSaveable { mutableStateOf(false) }
+    var showAbout by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -756,12 +985,25 @@ fun SettingsScreen(
     ) {
         Text("Cài đặt", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 
-        SettingSwitch("Chế độ riêng tư (ẩn số tiền)", state.prefs.privacyModeEnabled, viewModel::setPrivacyMode)
-        SettingSwitch("Giao diện tối", state.prefs.darkThemeEnabled, viewModel::setDarkTheme)
-        SettingSwitch("Đồng ý đọc thông báo ngân hàng", state.prefs.notificationConsentGranted, viewModel::setNotificationConsent)
+        Text("Tài khoản", style = MaterialTheme.typography.titleMedium)
+        SettingsItem(Icons.Default.AccountCircle, if (signedIn) "Quản lý tài khoản" else "Đăng nhập với Google",
+            state.accountName ?: state.accountEmail, onNavigateAccount)
+        ProCard(state, onNavigateSubscription)
+
+        Text("Bán hàng", style = MaterialTheme.typography.titleMedium)
+        SettingsItem(Icons.Default.AccountBalance, "Quản lý ngân hàng", onClick = onNavigateBanks)
+        SettingsItem(Icons.Default.QrCode, "Mã QR nhận tiền", onClick = onNavigateQr)
+        SettingsItem(Icons.AutoMirrored.Filled.ReceiptLong, "Đối soát đơn hàng", onClick = onNavigateOrderMatch)
+        SettingsItem(Icons.Default.Schedule, "Giờ hoạt động", "Thời gian ca bán gần nhất", onClick = { showHours = true })
+        SettingsItem(Icons.Default.Storefront, "Chế độ bán hàng", if (state.prefs.activeSessionId != null) "Đang có ca mở" else "Chưa có ca mở", onNavigateHome)
 
         HorizontalDivider()
-        Text("Giọng đọc tiếng Việt", fontWeight = FontWeight.SemiBold)
+        Text("Âm thanh và thông báo", style = MaterialTheme.typography.titleMedium)
+        SettingsItem(Icons.Default.Notifications, "Quyền truy cập thông báo",
+            if (state.notificationAccessGranted) "Đã cấp" else "Chưa cấp", viewModel::openNotificationAccessSettings)
+        SettingsItem(Icons.AutoMirrored.Filled.VolumeUp, "Giọng đọc tiếng Việt", state.ttsStatus.readiness.messageVi, viewModel::openTtsSettings)
+        SettingsItem(Icons.Default.Bluetooth, "Loa Bluetooth", onClick = viewModel::openBluetoothSettings)
+        SettingsItem(Icons.Default.PlayArrow, "Đọc thử", onClick = { viewModel.triggerSafeTestAnnouncement() })
         Text("Tốc độ đọc: ${"%.1f".format(rate)}x", style = MaterialTheme.typography.bodySmall)
         Slider(value = rate, onValueChange = { rate = it }, valueRange = 0.6f..1.8f)
         OutlinedTextField(
@@ -775,32 +1017,135 @@ fun SettingsScreen(
         }
 
         HorizontalDivider()
-        OutlinedButton(onClick = onNavigateBanks, modifier = Modifier.fillMaxWidth()) { Text("Quản lý ngân hàng") }
-        OutlinedButton(onClick = onNavigateSubscription, modifier = Modifier.fillMaxWidth()) { Text("Quản lý thuê bao & dùng thử") }
-        OutlinedButton(onClick = onNavigateQr, modifier = Modifier.fillMaxWidth()) { Text("Mã QR nhận tiền") }
-        OutlinedButton(onClick = onNavigateDiagnostics, modifier = Modifier.fillMaxWidth()) { Text("Trung tâm chẩn đoán") }
-        OutlinedButton(onClick = { viewModel.shareCsvExport() }, modifier = Modifier.fillMaxWidth()) { Text("Xuất dữ liệu lịch sử (CSV)") }
+        Text("Giao diện", style = MaterialTheme.typography.titleMedium)
+        SettingSwitch(Icons.Default.DarkMode, "Giao diện tối", state.prefs.darkThemeEnabled, viewModel::setDarkTheme)
+        ListItem(headlineContent = { Text("Ngôn ngữ") }, supportingContent = { Text("Tiếng Việt") },
+            leadingContent = { SettingsIcon(Icons.Default.Language) })
 
-        Text(
-            "PaymentAlert v0.1.0 • Local-first • Không yêu cầu thông tin đăng nhập ngân hàng.",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 8.dp),
+        Text("Hệ thống và dữ liệu", style = MaterialTheme.typography.titleMedium)
+        SettingSwitch(Icons.Default.Security, "Ẩn số tiền", state.prefs.privacyModeEnabled, viewModel::setPrivacyMode)
+        if (signedIn) {
+            SettingSwitch(Icons.Default.Security, "Đồng ý đọc thông báo ngân hàng", state.notificationConsentGranted, viewModel::setNotificationConsent)
+        } else {
+            SettingsItem(Icons.Default.Security, "Quyền riêng tư", "Đăng nhập để lưu lựa chọn đọc thông báo.", onNavigateAccount)
+        }
+        SettingsItem(Icons.Default.HealthAndSafety, "Chẩn đoán hệ thống", onClick = onNavigateDiagnostics)
+        SettingsItem(Icons.Default.Download, "Xuất dữ liệu lịch sử (CSV)", onClick = viewModel::shareCsvExport)
+        SettingsItem(Icons.Default.Info, "Quản lý lịch sử", onClick = onNavigateTransactions)
+        SettingsItem(Icons.Default.Delete, "Xóa dữ liệu giao dịch", onClick = { confirmClearHistory = true })
+
+        Text("Hỗ trợ", style = MaterialTheme.typography.titleMedium)
+        SettingsItem(Icons.AutoMirrored.Filled.HelpOutline, "Hướng dẫn thiết lập", onClick = onNavigateDiagnostics)
+        SettingsItem(Icons.Default.HeadsetMic, "Liên hệ hỗ trợ", onClick = onNavigateAccount)
+        LegalTopic.entries.forEach { topic ->
+            SettingsItem(Icons.Default.Info, topic.title, onClick = { legal = topic })
+        }
+        SettingsItem(Icons.Default.Info, "Thông tin ứng dụng", "PaymentAlert ${vn.paymentalert.app.BuildConfig.VERSION_NAME}") {
+            showAbout = true
+        }
+    }
+    legal?.let { LegalDialog(it) { legal = null } }
+    if (showHours) {
+        AlertDialog(
+            onDismissRequest = { showHours = false },
+            title = { Text("Giờ hoạt động") },
+            text = {
+                val session = state.latestSession
+                if (session == null) {
+                    Text("Chưa có ca bán trên thiết bị này.")
+                } else {
+                    val formatter = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy").withZone(ZoneId.of("Asia/Ho_Chi_Minh"))
+                    val start = formatter.format(Instant.ofEpochMilli(session.startedAtUtcMs))
+                    val end = session.endedAtUtcMs?.let { formatter.format(Instant.ofEpochMilli(it)) }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Bắt đầu lúc $start")
+                        Text(end?.let { "Kết thúc lúc $it" } ?: "Chưa kết thúc ca")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showHours = false; onNavigateHome() }) { Text("Đến ca bán") } },
+            dismissButton = { TextButton(onClick = { showHours = false }) { Text("Đóng") } },
+        )
+    }
+    if (showAbout) {
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            title = { Text("Thông tin ứng dụng") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PaymentAlertLogo()
+                    Text("PaymentAlert ${vn.paymentalert.app.BuildConfig.VERSION_NAME}")
+                    Text("Đọc thông báo tiền đến bằng tiếng Việt. Lịch sử giao dịch được lưu trên thiết bị.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Đóng") } },
+        )
+    }
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Xóa toàn bộ lịch sử giao dịch?") },
+            text = { Text("Thao tác sẽ xóa lịch sử PaymentAlert trên thiết bị này.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClearHistory = false; viewModel.clearAllHistory() }) {
+                    Text("Xóa lịch sử", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("Hủy") } },
         )
     }
 }
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
+private fun SettingsItem(icon: ImageVector, title: String, supporting: String? = null, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = supporting?.let { { Text(it) } },
+        leadingContent = { SettingsIcon(icon) },
+        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+        modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
+    )
+}
+
+@Composable
+private fun SettingsIcon(icon: ImageVector) {
+    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer,
+        modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(12.dp)).padding(8.dp))
+}
+
+@Composable
+private fun SettingSwitch(icon: ImageVector, label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    ListItem(
+        headlineContent = { Text(label) },
+        leadingContent = { SettingsIcon(icon) },
+        trailingContent = { Switch(checked, onCheckedChange = null) },
         modifier = Modifier.fillMaxWidth().toggleable(
             value = checked,
             role = Role.Switch,
             onValueChange = onCheckedChange,
         ),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, modifier = Modifier.weight(1f))
-        Switch(checked, onCheckedChange = null)
+    )
+}
+
+@Composable
+private fun ProCard(state: MainUiState, onNavigateSubscription: () -> Unit) {
+    val trial = state.entitlementActive && state.entitlementState == EntitlementState.TRIAL_ACTIVE
+    val expiry = state.prefs.entitlement.validUntilUtcMs?.takeIf { state.entitlementActive }?.let {
+        Instant.ofEpochMilli(it).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+    }
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.WorkspacePremium, contentDescription = null)
+                Text(if (trial) "Đang dùng thử miễn phí" else "PaymentAlert Pro", fontWeight = FontWeight.SemiBold)
+            }
+            Text(state.entitlementStatusLabel)
+            if (trial) state.entitlementDaysRemaining?.let { Text("Còn $it ngày") }
+            expiry?.let { Text("Có hiệu lực đến $it") }
+            if (!state.entitlementActive) Text("Đọc tự động đang tạm ngừng. Lịch sử trên thiết bị vẫn có thể xem, xuất hoặc xóa.")
+            TextButton(onClick = onNavigateSubscription) {
+                Text(if (state.entitlementActive && !trial) "Quản lý gói" else "Xem gói sử dụng")
+            }
+        }
     }
 }

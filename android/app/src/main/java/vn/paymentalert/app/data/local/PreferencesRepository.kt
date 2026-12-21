@@ -18,7 +18,8 @@ private val Context.appPreferencesDataStore by preferencesDataStore(name = "paym
 
 data class AppPreferences(
     val onboardingCompleted: Boolean = false,
-    val notificationConsentGranted: Boolean = false,
+    val setupByAccount: Map<String, SetupStep> = emptyMap(),
+    val notificationConsentUids: Set<String> = emptySet(),
     val enabledBankIds: Set<String> = emptySet(),
     val speechRate: Float = 1.0f,
     val speechPitch: Float = 1.0f,
@@ -36,6 +37,8 @@ data class AppPreferences(
     val qrLabel: String = "",
     val qrAccountHint: String = "",
 ) {
+    fun notificationConsentFor(uid: String?): Boolean = uid != null && uid in notificationConsentUids
+
     fun entitlementFor(uid: String?): EntitlementSnapshot =
         if (uid != null && uid == entitlementOwnerUid) entitlement
         else EntitlementSnapshot(EntitlementState.ENTITLEMENT_UNKNOWN, null, null)
@@ -43,8 +46,11 @@ data class AppPreferences(
 
 class PreferencesRepository(private val context: Context) {
     private object Keys {
+        const val SETUP_PREFIX = "setup_step_"
+        fun setupStep(uid: String) = stringPreferencesKey("$SETUP_PREFIX$uid")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
-        val NOTIFICATION_CONSENT = booleanPreferencesKey("notification_consent_granted")
+        val LEGACY_NOTIFICATION_CONSENT = booleanPreferencesKey("notification_consent_granted")
+        val NOTIFICATION_CONSENT_UIDS = stringSetPreferencesKey("notification_consent_uids")
         val ENABLED_BANKS = stringSetPreferencesKey("enabled_bank_ids")
         val SPEECH_RATE = floatPreferencesKey("speech_rate")
         val SPEECH_PITCH = floatPreferencesKey("speech_pitch")
@@ -72,7 +78,11 @@ class PreferencesRepository(private val context: Context) {
             .getOrDefault(EntitlementState.ENTITLEMENT_UNKNOWN)
         AppPreferences(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
-            notificationConsentGranted = prefs[Keys.NOTIFICATION_CONSENT] ?: false,
+            setupByAccount = prefs.asMap().mapNotNull { (key, value) ->
+                if (!key.name.startsWith(Keys.SETUP_PREFIX) || value !is String) return@mapNotNull null
+                SetupStep.entries.firstOrNull { it.name == value }?.let { key.name.removePrefix(Keys.SETUP_PREFIX) to it }
+            }.toMap(),
+            notificationConsentUids = prefs[Keys.NOTIFICATION_CONSENT_UIDS].orEmpty(),
             enabledBankIds = prefs[Keys.ENABLED_BANKS] ?: emptySet(),
             speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.0f).coerceIn(0.6f, 1.8f),
             speechPitch = (prefs[Keys.SPEECH_PITCH] ?: 1.0f).coerceIn(0.7f, 1.5f),
@@ -99,15 +109,23 @@ class PreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun completeOnboardingWithConsent(consentGranted: Boolean) {
-        context.appPreferencesDataStore.edit {
-            it[Keys.ONBOARDING_COMPLETED] = true
-            it[Keys.NOTIFICATION_CONSENT] = consentGranted
+    suspend fun advanceSetup(uid: String, expected: SetupStep) {
+        context.appPreferencesDataStore.edit { prefs ->
+            val key = Keys.setupStep(uid)
+            if (prefs[key] == expected.name) prefs[key] = expected.next().name
         }
     }
 
-    suspend fun setNotificationConsent(granted: Boolean) {
-        context.appPreferencesDataStore.edit { it[Keys.NOTIFICATION_CONSENT] = granted }
+    suspend fun setNotificationConsent(uid: String, granted: Boolean, startSetup: Boolean) {
+        context.appPreferencesDataStore.edit { prefs ->
+            val grantedUids = prefs[Keys.NOTIFICATION_CONSENT_UIDS].orEmpty()
+            prefs[Keys.NOTIFICATION_CONSENT_UIDS] = if (granted) grantedUids + uid else grantedUids - uid
+            prefs.remove(Keys.LEGACY_NOTIFICATION_CONSENT)
+            if (startSetup) {
+                prefs[Keys.ONBOARDING_COMPLETED] = true
+                prefs[Keys.setupStep(uid)] = if (granted) SetupStep.TRIAL.name else SetupStep.COMPLETE.name
+            }
+        }
     }
 
     suspend fun toggleBank(bankId: String, enabled: Boolean) {

@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #12
+
+| Task | Thay đổi và bằng chứng |
+|---|---|
+| 01 | Manifest, adaptive/round/monochrome, splash, logo Compose. Ảnh baseline và bản sửa được theo dõi ở ma trận nghiệm thu. |
+| 02–03 | `EntryScreenTest`, `GoogleSignInErrorTest`, tiến độ Setup theo tài khoản, OAuth checklist theo package và chứng thư. |
+| 04–06 | Trạng thái quyền theo Android, trạng thái kết nối phụ thuộc quyền, TTS timeout và offline voice, luồng âm lượng khớp luồng phát, tổng hợp và hướng dẫn khắc phục. `DiagnosticStatusTest` kiểm mục cần xử lý và sự khớp giữa ứng dụng ngân hàng đã cài và ngân hàng đã bật. |
+| 07–10 | SettingsItem theo nhóm, Giờ hoạt động từ ca bán trên thiết bị, tài khoản, trạng thái Home/Pro, gói tháng/năm từ ProductDetails và thông tin phương thức thanh toán do Google Play quyết định. |
+| 11–14 | [Báo cáo kiểm thử](docs/TEST_RESULTS.md), [ma trận thiết bị](docs/REAL_DEVICE_TEST_MATRIX.md) và [hồ sơ nghiệm thu](docs/PIPELINE_12_ACCEPTANCE.md). |
+
 ## Pipeline #11 · `bc87987` và patch
 
 | Yêu cầu | Bằng chứng |
