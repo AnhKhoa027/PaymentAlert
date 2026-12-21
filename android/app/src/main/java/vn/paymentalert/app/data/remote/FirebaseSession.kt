@@ -6,6 +6,7 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
@@ -15,23 +16,40 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import vn.paymentalert.app.BuildConfig
 
 internal class FirebaseSession(context: Context) {
     private val credentials = CredentialManager.create(context)
     private val auth = initializeAuth(context)
-    private val _uid = MutableStateFlow(auth?.currentUser?.uid)
-    val uid = _uid.asStateFlow()
-    val currentUid: String? get() = auth?.currentUser?.uid
+    private var generation = 0L
+    private val _account = MutableStateFlow(auth?.currentUser?.uid?.let { AccountIdentity(it, generation) })
+    val account = _account.asStateFlow()
+    val uid = account.map { it?.uid }
+    val currentAccount: AccountIdentity? get() = updateAccount()
+    val currentUid: String? get() = currentAccount?.uid
 
     init {
-        auth?.addAuthStateListener { _uid.value = it.currentUser?.uid }
+        auth?.addAuthStateListener { updateAccount() }
     }
 
-    suspend fun signIn(activity: Activity) {
+    @Synchronized
+    private fun updateAccount(forceNew: Boolean = false): AccountIdentity? {
+        val firebaseUid = auth?.currentUser?.uid
+        if (forceNew || firebaseUid != _account.value?.uid) {
+            generation++
+            _account.value = firebaseUid?.let { AccountIdentity(it, generation) }
+        }
+        return _account.value
+    }
+
+    suspend fun signIn(activity: Activity, beforeSwitch: suspend (AccountIdentity) -> Unit) {
         val firebaseAuth = checkNotNull(auth)
-        firebaseAuth.signInWithCredential(googleCredential(activity)).await()
+        val credential = googleCredential(activity)
+        currentAccount?.let { beforeSwitch(it) }
+        firebaseAuth.signInWithCredential(credential).await()
+        updateAccount(forceNew = true)
     }
 
     suspend fun reauthenticate(activity: Activity, uid: String) {
@@ -46,15 +64,23 @@ internal class FirebaseSession(context: Context) {
         check(BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank())
         val option = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
-        val credential = credentials.getCredential(activity, request).credential
+        val credential = try {
+            credentials.getCredential(activity, request).credential
+        } catch (missing: NoCredentialException) {
+            throw NoGoogleCredentialException(missing)
+        }
         check(credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL)
         val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
         return GoogleAuthProvider.getCredential(token, null)
     }
 
-    suspend fun signOut() {
+    fun signOutFirebase() {
         auth?.signOut()
+        updateAccount(forceNew = true)
+    }
+
+    suspend fun clearCredentialState() {
         credentials.clearCredentialState(ClearCredentialStateRequest())
     }
 
@@ -80,3 +106,5 @@ internal class FirebaseSession(context: Context) {
         }
     }
 }
+
+internal class NoGoogleCredentialException(cause: NoCredentialException) : IllegalStateException(cause)

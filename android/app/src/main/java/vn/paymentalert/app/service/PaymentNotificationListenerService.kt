@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import vn.paymentalert.app.PaymentAlertApplication
+import vn.paymentalert.engine.entitlement.EntitlementStateMachine
 import vn.paymentalert.engine.model.NotificationPayload
 import vn.paymentalert.engine.model.PipelineResult
 import vn.paymentalert.engine.pipeline.PipelineContext
@@ -41,6 +42,7 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         super.onListenerDisconnected()
         connectedAtUtcMs = Long.MAX_VALUE
         _isConnected.value = false
+        (application as? PaymentAlertApplication)?.speechQueue?.cancel()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -49,10 +51,12 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         if (pkg == packageName) return
 
         val app = application as? PaymentAlertApplication ?: return
+        val account = app.session.currentAccount ?: return
+        val speechGeneration = app.speechQueue.generation()
         serviceScope.launch {
             val prefs = app.preferencesRepository.preferencesFlow.first()
             // Fail closed BEFORE extracting or inspecting notification extras.
-            if (!_isConnected.value || !prefs.notificationConsentGranted ||
+            if (app.session.currentAccount != account || !_isConnected.value || !app.hasNotificationConsent(prefs) ||
                 !NotificationAccessHelper.isNotificationAccessGranted(this@PaymentNotificationListenerService)) return@launch
 
             val certSha256 = NotificationAccessHelper.getSigningCertSha256(this@PaymentNotificationListenerService, pkg)
@@ -69,15 +73,26 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                 isGroupSummary = isSummary,
             )
 
+            val entitlement = prefs.entitlementFor(account.uid)
+            val entitlementNow = app.verifiedNow(entitlement) ?: return@launch
             val context = PipelineContext(
-                consentGranted = prefs.notificationConsentGranted,
-                entitlement = prefs.entitlementFor(app.session.currentUid),
+                consentGranted = app.hasNotificationConsent(prefs),
+                entitlement = entitlement,
+                entitlementNowUtcMs = entitlementNow,
                 enabledBankIds = prefs.enabledBankIds,
                 activeSessionId = prefs.activeSessionId,
                 announcementsPaused = prefs.announcementsPaused,
                 listenerConnectedAtUtcMs = connectedAtUtcMs,
                 announcementTemplate = prefs.announcementTemplate,
                 allowExperimentalPackageOverride = false,
+                stillAuthorized = {
+                    app.session.currentAccount == account && _isConnected.value &&
+                        app.hasNotificationConsent(prefs) &&
+                        NotificationAccessHelper.isNotificationAccessGranted(this@PaymentNotificationListenerService) &&
+                        app.verifiedNow(entitlement)?.let {
+                            EntitlementStateMachine.canProcessNotifications(entitlement, it)
+                        } == true
+                },
             )
 
             val result = app.pipeline.process(payload, context) {
@@ -91,15 +106,16 @@ class PaymentNotificationListenerService : NotificationListenerService() {
             when (result) {
                 is PipelineResult.Accepted -> {
                     val textToSpeak = result.announcementText
-                    if (!textToSpeak.isNullOrBlank()) {
+                    if (!textToSpeak.isNullOrBlank() && app.session.currentAccount == account) {
                         app.speechQueue.enqueue(
                             SpeechItem(
                                 id = result.transaction.id,
                                 text = textToSpeak,
                                 isTest = false,
-                            ),
+                                stillCurrent = { app.session.currentAccount == account },
+                            ), speechGeneration,
                         )
-                        app.speechQueue.drain(app.ttsEngine)
+                        app.applicationScope.launch { app.speechQueue.drain(app.ttsEngine) }
                     }
                 }
                 is PipelineResult.Duplicate, is PipelineResult.Ignored -> Unit
@@ -109,6 +125,7 @@ class PaymentNotificationListenerService : NotificationListenerService() {
 
     override fun onDestroy() {
         _isConnected.value = false
+        (application as? PaymentAlertApplication)?.speechQueue?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }

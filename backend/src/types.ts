@@ -60,6 +60,7 @@ export interface TrialRecord {
 
 export interface EntitlementRecord {
   uid: string;
+  revision?: number;
   state: EntitlementState;
   validUntilMs: number | null;
   autoRenewing: boolean;
@@ -158,6 +159,7 @@ export interface PurchaseVerifier {
 }
 
 export interface BackendStore {
+  readEntitlement(uid: string): Promise<{ entitlement: EntitlementRecord | null; hasTrial: boolean }>;
   getTrial(uid: string): Promise<TrialRecord | null>;
   activateTrial(record: TrialRecord): Promise<{
     trial: TrialRecord;

@@ -9,10 +9,13 @@ import android.provider.Settings
 import java.security.MessageDigest
 
 object NotificationAccessHelper {
+    private const val ENABLED_NOTIFICATION_LISTENERS = "enabled_notification_listeners"
+    val accessSettingUri get() = Settings.Secure.getUriFor(ENABLED_NOTIFICATION_LISTENERS)
+
     fun isNotificationAccessGranted(context: Context): Boolean {
         val enabledListeners = Settings.Secure.getString(
             context.contentResolver,
-            "enabled_notification_listeners",
+            ENABLED_NOTIFICATION_LISTENERS,
         ) ?: return false
         val expectedComponent = ComponentName(context, PaymentNotificationListenerService::class.java)
             .flattenToString()

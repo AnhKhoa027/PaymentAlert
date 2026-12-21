@@ -56,6 +56,10 @@ export class InMemoryBackendStore implements BackendStore {
   }
 
   async getTrial(uid: string) { return this.trials.get(uid) ?? null; }
+  async readEntitlement(uid: string) {
+    if (this.deletions.has(uid)) throw new AccountDeletionRequestedError();
+    return { entitlement: this.entitlements.get(uid) ?? null, hasTrial: this.trials.has(uid) };
+  }
   async activateTrial(record: TrialRecord) {
     if (this.deletions.has(record.uid)) throw new AccountDeletionRequestedError();
     const result = planTrialActivation(record, this.trials.get(record.uid) ?? null, this.entitlements.get(record.uid) ?? null);

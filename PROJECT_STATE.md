@@ -1,5 +1,11 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #11 · `aio/job-11`
+
+- Mốc bàn giao `bc87987d94b9ca6550fc51f1f2613c5d5a794bd5`. Tiếp tục từ worktree có bản sửa đang thực hiện và log Pipeline #11.
+- Backend cập nhật revision thuê bao trong giao dịch Firestore. Android chặn phản hồi khác phiên và giữ quyền offline theo giờ máy chủ, đồng hồ đơn điệu và cùng lần khởi động thiết bị. TTS dừng lượt đang đọc, xóa hàng đợi và bỏ callback cũ khi điều kiện sử dụng bị thu hồi.
+- Trạng thái `PARTIALLY_COMPLETE_BLOCKED`. Xem [kết quả kiểm thử](docs/TEST_RESULTS.md), [nghiệm thu](docs/ALPHA_ACCEPTANCE.md) và [blocker](BLOCKERS.md).
+
 ## Pipeline #10 · `aio/job-10`
 
 - Mốc nghiệm thu `66f47d7d7cd44e2deeb9b0ea073cef7927dbe955`. Cây Git trùng `origin/aio/job-9` và đã chứa mã tác vụ xóa tài khoản cùng các tệp build. Không có thay đổi mã sản phẩm trong Pipeline #10.

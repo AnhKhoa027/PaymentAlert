@@ -1,5 +1,19 @@
 # Rà soát bảo mật PaymentAlert Alpha
 
+## Pipeline #11 · review độc lập
+
+| Mức | Vị trí và nguyên nhân | Tái hiện và xác minh bản sửa |
+|---|---|---|
+| High | `AccountEntitlementCoordinator.kt`, logout hoặc thu hồi chờ mutex giữ qua I/O | Giữ ghi cache bằng test double rồi logout hoặc gửi snapshot thu hồi. Hàng đợi bị hủy trước khi ghi tiếp, kể cả khi coroutine gọi bị hủy. |
+| High | `AccountEntitlementCoordinator.kt`, timestamp và revision trùng có thể giữ snapshot cấp quyền cũ | Dùng cùng revision và timestamp cho cấp quyền rồi thu hồi. So khớp mọi trường xác lập quyền và loại snapshot cũ. Kiểm tra thêm cache thuê bao trả phí chỉ lưu trường xác lập quyền. |
+| High | `AccountEntitlementCoordinator.kt`, thứ tự bắt đầu request có thể che từ chối xác thực | Trả thành công cho request thứ hai rồi trả 401 cho request đầu trong cùng phiên. Fencing theo phiên và từ chối dứt khoát có test hồi quy. |
+| High | `AccountEntitlementCoordinator.kt`, `PaymentAlertApplication.kt`, cache tài khoản cũ có thể khôi phục sau chuỗi A → B → A | Đổi UID, dọn lease của phiên trước rồi tạo lại coordinator. Test xác nhận cache cũ mất mốc offline. |
+| High | `PaymentAlertApplication.kt`, DataStore có thể phát lease trước khi mở chặn và làm lỡ đặt lịch hết hạn | Giữ write sau khi cache phát. Coordinator phát tín hiệu xác minh lại sau khi mở chặn, áp dụng cho timer và UI. |
+| High | `AccountEntitlementCoordinator.kt`, lỗi đọc DataStore sau khi nhận thu hồi có thể bỏ chặn quyền cũ | Test tiêm lỗi đọc, trả phản hồi cấp quyền cũ, rồi khôi phục ghi. Giữ chặn và revision thu hồi trong bộ nhớ, thử xóa lease bền vững và trả lỗi lưu trữ rõ ràng. |
+| Medium | `PaymentAlertApplication.kt`, lỗi ghi trạng thái phát có thể làm dừng worker | Bắt lỗi I/O và SQLite ở từng cập nhật để tiếp tục nhận trạng thái. Code Reviewer xác minh bằng đọc mã. |
+
+Code Reviewer và Security Reviewer đều xác nhận PASS qua đọc mã, không còn finding Critical hoặc High đã xác nhận trong phạm vi rà soát. Xem [kết quả kiểm thử](TEST_RESULTS.md).
+
 Hai lượt độc lập kiểm tra mã nguồn và diff từ `5f21cf2`. Một lượt tập trung Android và web, một lượt tập trung ranh giới bảo mật. Kết quả dưới đây dựa trên mã, test tổng hợp và Firestore Emulator.
 
 | Phát hiện | Xử lý và bằng chứng |

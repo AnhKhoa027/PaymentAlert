@@ -4,6 +4,12 @@ export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEFAULT_OFFLINE_CACHE_MAX_AGE_SEC = 24 * 60 * 60;
 export const REAUTH_MAX_AGE_SECONDS = 15 * 60;
 
+function nextRevision(current: EntitlementRecord | null): number {
+  const revision = (current?.revision ?? 0) + 1;
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new Error("Invalid entitlement revision");
+  return revision;
+}
+
 export function planTrialActivation(
   requested: TrialRecord,
   existing: TrialRecord | null,
@@ -19,6 +25,7 @@ export function planTrialActivation(
   const granted = trial.expiresAtMs > now && !hasPaidAccess && (!existing || !current);
   const entitlement: EntitlementRecord = granted ? {
     uid: trial.uid,
+    revision: nextRevision(current),
     state: "TRIAL_ACTIVE",
     validUntilMs: trial.expiresAtMs,
     autoRenewing: false,
@@ -39,6 +46,7 @@ export function resolveEffectiveEntitlement(
   if (!record) {
     return {
       uid: "",
+      revision: 0,
       state: hasExistingTrial ? "TRIAL_EXPIRED" : "TRIAL_ELIGIBLE",
       validUntilMs: null,
       autoRenewing: false,
@@ -63,6 +71,7 @@ export function resolveEffectiveEntitlement(
 
   return {
     ...record,
+    revision: record.revision ?? 0,
     state: effectiveState,
   };
 }
@@ -129,6 +138,7 @@ export function planPurchaseEvent(
       ? current.autoRenewing : false);
   const entitlement: EntitlementRecord = {
     uid: purchase.uid,
+    revision: nextRevision(current),
     state: selected.state,
     validUntilMs: selected.validUntilMs,
     autoRenewing: selectedAutoRenewing,
