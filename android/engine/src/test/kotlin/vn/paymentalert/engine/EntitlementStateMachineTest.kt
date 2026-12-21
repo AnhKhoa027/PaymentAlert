@@ -14,13 +14,31 @@ class EntitlementStateMachineTest {
 
     @Test
     fun staleOrTiedGrantCannotReplaceDeniedSnapshot() {
-        val allowed = EntitlementSnapshot(EntitlementState.SUBSCRIPTION_ACTIVE, now + oneHour, now)
-        val denied = EntitlementSnapshot(EntitlementState.SUBSCRIPTION_REVOKED, null, now)
+        val allowed = EntitlementSnapshot(EntitlementState.SUBSCRIPTION_ACTIVE, now + oneHour, now, revision = 4)
+        val denied = EntitlementSnapshot(EntitlementState.SUBSCRIPTION_REVOKED, null, now, revision = 5)
         val machine = EntitlementStateMachine
         assertFalse(machine.shouldUpdateCache(denied, allowed.copy(lastSyncedAtUtcMs = now - 1)))
         assertFalse(machine.shouldUpdateCache(denied, allowed))
         assertTrue(machine.shouldUpdateCache(allowed, denied))
-        assertTrue(machine.shouldUpdateCache(denied, allowed.copy(lastSyncedAtUtcMs = now + 1)))
+        assertFalse(machine.shouldUpdateCache(denied, allowed.copy(lastSyncedAtUtcMs = now + 1)))
+        assertFalse(machine.shouldUpdateCache(denied, allowed.copy(revision = 5, lastSyncedAtUtcMs = now + 1)))
+        assertTrue(machine.shouldUpdateCache(denied, allowed.copy(revision = 6)))
+        assertTrue(machine.shouldUpdateCache(allowed, denied.copy(revision = 4)))
+    }
+
+    @Test
+    fun restoredCacheUsesSameBootMonotonicTimeAndExpiresAtDeadline() {
+        val snapshot = EntitlementSnapshot(
+            EntitlementState.TRIAL_ACTIVE, now + oneHour, now,
+            maxOfflineCacheTtlMs = 2000, revision = 1, requestElapsedMs = 500, bootCount = 3,
+        )
+        val machine = EntitlementStateMachine
+        assertEquals(now + 1000, machine.verifiedNow(snapshot.copy(), 1500, 3))
+        assertEquals(null, machine.verifiedNow(snapshot, 1500, 4))
+        assertEquals(null, machine.verifiedNow(snapshot, 499, 3))
+        assertEquals(null, machine.verifiedNow(snapshot.copy(revision = null), 1500, 3))
+        assertFalse(machine.canProcessNotifications(snapshot, machine.verifiedNow(snapshot, 2500, 3)!!))
+        assertTrue(machine.shouldUpdateCache(snapshot, snapshot.copy(lastSyncedAtUtcMs = now + 5000)))
     }
 
     @Test

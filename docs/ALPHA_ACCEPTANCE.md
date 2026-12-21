@@ -1,5 +1,12 @@
 # Checklist nghiệm thu PaymentAlert Alpha
 
+## Kết luận Pipeline #11
+
+- `PARTIALLY_COMPLETE_BLOCKED`. Hai web chưa cài sạch và Git từ chối ghi index.
+- Android build, Lint, APK Debug trên API 36 và các test JVM đã đạt. Backend build và Firestore Rules đã đạt. Hai reviewer độc lập PASS qua đọc mã.
+- Phạm vi xác minh và hiện vật tại [kết quả kiểm thử](TEST_RESULTS.md). Kết luận review tại [rà soát bảo mật](SECURITY_REVIEW_ALPHA.md).
+- Firebase OAuth và Google Play Billing thực tế chưa được nghiệm thu. Các ngân hàng giữ `EXPERIMENTAL`.
+
 Dùng bản APK ghi trong [kết quả kiểm thử](TEST_RESULTS.md), dự án Firebase dev hoặc demo riêng và dữ liệu tổng hợp có nhãn. Các ô trống là tiêu chí nghiệm thu còn mở hoặc cần lặp lại ở môi trường đích.
 
 ## Kết luận Pipeline #10

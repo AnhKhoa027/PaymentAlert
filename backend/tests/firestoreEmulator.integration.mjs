@@ -188,15 +188,21 @@ test("a superseded Play purchase cannot restore access after the replacement is 
     productId: "paymentalert_annual", validUntilMs: 5000, lastEventTimeMs: 2000, updatedAtMs: 2000 };
   try {
     await store.applyPurchaseEvent(old, true);
+    const initial = (await store.readEntitlement(uid)).entitlement;
+    assert.equal(initial.revision, 1);
     assert.equal((await store.applyPurchaseEvent({ ...replacement, uid: otherUid }, true)).outcome, "conflict");
     await store.applyPurchaseEvent({ ...replacement, state: "SUBSCRIPTION_PENDING", acknowledged: false }, false);
     assert.equal((await store.getEntitlement(uid)).productId, old.productId);
     await store.applyPurchaseEvent({ ...replacement, lastEventTimeMs: 2100 }, true);
-    assert.equal((await store.getEntitlement(uid)).productId, replacement.productId);
+    const replaced = (await store.readEntitlement(uid)).entitlement;
+    assert.equal(replaced.productId, replacement.productId);
+    assert.ok(replaced.revision > initial.revision);
     await store.applyPurchaseEvent({ ...replacement, state: "SUBSCRIPTION_REVOKED", validUntilMs: null,
       lastEventTimeMs: 3000, updatedAtMs: 3000 }, false);
     assert.equal((await store.applyPurchaseEvent({ ...old, lastEventTimeMs: 4000, updatedAtMs: 4000 }, true)).outcome, "stale");
-    assert.equal((await store.getEntitlement(uid)).state, "SUBSCRIPTION_REVOKED");
+    const revoked = (await store.readEntitlement(uid)).entitlement;
+    assert.equal(revoked.state, "SUBSCRIPTION_REVOKED");
+    assert.equal(revoked.revision, replaced.revision + 1);
     assert.equal(await store.getEntitlement(otherUid), null);
   } finally {
     await Promise.all([...[uid, otherUid].map(id => firestore.doc("entitlements/" + id).delete()),

@@ -93,12 +93,9 @@ export function createApiRouter(deps: RouterDependencies) {
       const authErr = requireAuth(req);
       if (authErr) return authErr;
       const uid = req.auth!.uid;
-      const [ent, trial] = await Promise.all([
-        deps.store.getEntitlement(uid),
-        deps.store.getTrial(uid),
-      ]);
+      const { entitlement, hasTrial } = await deps.store.readEntitlement(uid);
       const t = nowMs();
-      const effective = resolveEffectiveEntitlement(ent, t, trial !== null);
+      const effective = resolveEffectiveEntitlement(entitlement, t, hasTrial);
       return {
         status: 200,
         body: {

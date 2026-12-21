@@ -104,6 +104,36 @@ class EntitlementApiClientTest {
     }
 
     @Test
+    fun entitlementGetRequiresAValidUidAndRevision() = runTest {
+        val lease = """"state":"TRIAL_ACTIVE","validUntilMs":5000,"serverTimeMs":1000,"offlineCacheMaxAgeSec":60"""
+        var body = """{"uid":"synthetic-account","revision":0,$lease}"""
+        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
+            assertEquals("https://api.example.test/v1/entitlement", target.toString())
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getInputStream() = body.byteInputStream()
+                override fun getResponseCode() = 200
+            }
+        }
+        val result = client.fetchEntitlement("synthetic-token") as ApiResult.Success
+        assertEquals("synthetic-account", result.data.ownerUid)
+        assertEquals(0L, result.data.revision)
+
+        val invalidBodies = listOf(
+            """{"uid":"synthetic-account",$lease}""",
+            """{"uid":" ","revision":1,$lease}""",
+            """{"uid":"synthetic-account","revision":9007199254740992,$lease}""",
+            """{"uid":"synthetic-account","revision":1.2,$lease}""",
+        )
+        for (invalid in invalidBodies) {
+            body = invalid
+            assertEquals("INVALID_RESPONSE", (client.fetchEntitlement("synthetic-token") as ApiResult.Error).code)
+        }
+    }
+
+    @Test
     fun rejectsMalformedOrUnknownEntitlementState() {
         assertNull(EntitlementApiClient.parseEntitlementJson("""{"state":"SUPER_ADMIN_FREE","serverTimeMs":1000}"""))
         assertNull(EntitlementApiClient.parseEntitlementJson("""{"state":"TRIAL_ACTIVE"}"""))

@@ -1,6 +1,9 @@
 package vn.paymentalert.engine
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,16 +24,18 @@ class SpeechQueueCoordinatorTest {
         coordinator.enqueue(SpeechItem("second", "Thử lần hai.", isTest = true))
         try {
             coordinator.drain(object : SpeechSink {
-                override suspend fun speak(utteranceId: String, text: String): Boolean {
+                override fun start(utteranceId: String, text: String): CompletableDeferred<Boolean> {
                     throw CancellationException("Synthetic cancellation")
                 }
+                override fun stop() = Unit
             })
             throw AssertionError("Speech cancellation must propagate")
         } catch (_: CancellationException) {
             assertTrue(("first" to AnnouncementStatus.SKIPPED) in statuses)
         }
         coordinator.drain(object : SpeechSink {
-            override suspend fun speak(utteranceId: String, text: String) = utteranceId == "second_1"
+            override fun start(utteranceId: String, text: String) = CompletableDeferred(text.contains("lần hai"))
+            override fun stop() = Unit
         })
         assertTrue(("second" to AnnouncementStatus.COMPLETED) in statuses)
     }
@@ -46,13 +51,14 @@ class SpeechQueueCoordinatorTest {
         queue.enqueue(SpeechItem("payment", "Nhận tiền", isTest = false, repeatCount = 2))
         queue.enqueue(SpeechItem("test", "Đọc thử", isTest = true))
         queue.drain(object : SpeechSink {
-            override suspend fun speak(utteranceId: String, text: String): Boolean {
-                utterances.add(utteranceId)
+            override fun start(utteranceId: String, text: String): CompletableDeferred<Boolean> {
+                utterances.add(text)
                 authorized = false
-                return true
+                return CompletableDeferred(true)
             }
+            override fun stop() = Unit
         })
-        assertEquals(listOf("payment_1", "test_1"), utterances)
+        assertEquals(listOf("Nhận tiền", "${AnnouncementFormatter.SAFE_TEST_PREFIX} Đọc thử"), utterances)
         assertTrue(AnnouncementStatus.SKIPPED in statuses)
     }
 
@@ -69,10 +75,11 @@ class SpeechQueueCoordinatorTest {
         assertFalse(coordinator.enqueue(SpeechItem("3", "Tràn hàng đợi", isTest = false)))
 
         coordinator.drain(object : SpeechSink {
-            override suspend fun speak(utteranceId: String, text: String): Boolean {
+            override fun start(utteranceId: String, text: String): CompletableDeferred<Boolean> {
                 spoken.add(text)
-                return true
+                return CompletableDeferred(true)
             }
+            override fun stop() = Unit
         })
 
         assertEquals(2, spoken.size)
@@ -80,5 +87,36 @@ class SpeechQueueCoordinatorTest {
         assertEquals("Thông báo nhận mười nghìn đồng.", spoken[1])
         assertTrue(statuses.contains("3" to AnnouncementStatus.SKIPPED))
         assertTrue(statuses.contains("1" to AnnouncementStatus.COMPLETED))
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun revocationStopsPlaybackDropsBothKindsAndFencesOlderProducers() = runTest {
+        val statuses = mutableListOf<Pair<String, AnnouncementStatus>>()
+        val queue = SpeechQueueCoordinator { id, _, status -> statuses.add(id to status) }
+        val started = mutableListOf<String>()
+        val playback = CompletableDeferred<Boolean>()
+        var stops = 0
+        val sink = object : SpeechSink {
+            override fun start(utteranceId: String, text: String) = playback.also { started.add(text) }
+            override fun stop() {
+                stops++
+                playback.complete(false)
+            }
+        }
+        val oldGeneration = queue.generation()
+        queue.enqueue(SpeechItem("first", "Payment", false, repeatCount = 3))
+        queue.enqueue(SpeechItem("second", "Queued payment", false))
+        queue.enqueue(SpeechItem("test", "Queued test", true))
+        launch { queue.drain(sink) }
+        runCurrent()
+        queue.cancel()
+        assertEquals(1, stops)
+        assertFalse(queue.enqueue(SpeechItem("stale", "Old producer", false), oldGeneration))
+        runCurrent()
+        assertEquals(listOf("Payment"), started)
+        for (id in listOf("first", "second", "test", "stale")) {
+            assertTrue((id to AnnouncementStatus.SKIPPED) in statuses)
+        }
     }
 }
