@@ -20,6 +20,7 @@ data class SubscriptionProductUi(
     val title: String,
     val formattedPrice: String,
     val billingPeriod: String,
+    val basePlanId: String,
 )
 
 /**
@@ -31,7 +32,7 @@ data class SubscriptionProductUi(
  */
 class GooglePlayBillingManager(
     context: Context,
-    private val productIds: List<String> = listOf("paymentalert_monthly", "paymentalert_annual"),
+    private val productPeriods: Map<String, String> = mapOf("paymentalert_monthly" to "P1M", "paymentalert_annual" to "P1Y"),
     private val onPurchaseTokenReadyForServerVerification: (purchaseToken: String, productId: String) -> Unit = { _, _ -> },
 ) {
     private val _products = MutableStateFlow<List<SubscriptionProductUi>>(emptyList())
@@ -40,7 +41,10 @@ class GooglePlayBillingManager(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
-    private val productDetailsById = mutableMapOf<String, ProductDetails>()
+    private data class PlayOffer(val details: ProductDetails, val token: String, val ui: SubscriptionProductUi)
+    @Volatile private var offersById = emptyMap<String, PlayOffer>()
+    private val connectionLock = Any()
+    private val connectedActions = mutableListOf<() -> Unit>()
 
     private val billingClient: BillingClient = BillingClient.newBuilder(context.applicationContext)
         .setListener { billingResult, purchases ->
@@ -57,7 +61,8 @@ class GooglePlayBillingManager(
 
     fun connectAndQueryProducts() {
         ensureConnected {
-            val productList = productIds.map { id ->
+            _statusMessage.value = "Đang tải giá từ Google Play…"
+            val productList = productPeriods.keys.map { id ->
                 QueryProductDetailsParams.Product.newBuilder()
                     .setProductId(id)
                     .setProductType(BillingClient.ProductType.SUBS)
@@ -68,34 +73,46 @@ class GooglePlayBillingManager(
                 .build()
             billingClient.queryProductDetailsAsync(params) { queryResult, detailsResult ->
                 if (queryResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                    productDetailsById.clear()
                     val details: List<ProductDetails> = detailsResult.productDetailsList
-                    _products.value = details.mapNotNull { pd ->
-                        val offer = pd.subscriptionOfferDetails?.firstOrNull()
-                        val phase = offer?.pricingPhases?.pricingPhaseList?.lastOrNull()
-                            ?: return@mapNotNull null
-                        productDetailsById[pd.productId] = pd
-                        SubscriptionProductUi(
+                    val offers = details.mapNotNull { pd ->
+                        val period = productPeriods[pd.productId] ?: return@mapNotNull null
+                        val offer = pd.subscriptionOfferDetails.orEmpty()
+                            .filter { candidate ->
+                                val phase = candidate.pricingPhases.pricingPhaseList.singleOrNull()
+                                candidate.offerId == null && candidate.offerToken.isNotBlank() &&
+                                    phase?.billingPeriod == period &&
+                                    phase.recurrenceMode == ProductDetails.RecurrenceMode.INFINITE_RECURRING
+                            }
+                            .minByOrNull { it.basePlanId } ?: return@mapNotNull null
+                        val phase = offer.pricingPhases.pricingPhaseList.single()
+                        val ui = SubscriptionProductUi(
                             productId = pd.productId,
                             title = pd.name,
                             formattedPrice = phase.formattedPrice,
                             billingPeriod = phase.billingPeriod,
+                            basePlanId = offer.basePlanId,
                         )
+                        PlayOffer(pd, offer.offerToken, ui)
                     }
+                    offersById = offers.associateBy { it.ui.productId }
+                    _products.value = offers.map { it.ui }
                     if (_products.value.isEmpty()) {
-                        _statusMessage.value = "Chưa có sản phẩm thuê bao nào được kích hoạt trên Google Play Console."
+                        _statusMessage.value = "Google Play chưa trả về gói tháng hoặc năm khả dụng cho tài khoản này."
+                    } else {
+                        _statusMessage.value = null
                     }
                 } else {
+                    offersById = emptyMap()
+                    _products.value = emptyList()
                     _statusMessage.value = "Không tải được danh sách gói thuê bao (mã ${queryResult.responseCode})."
                 }
             }
         }
     }
 
-    fun launchSubscriptionPurchase(activity: Activity, productId: String, accountId: String): Boolean {
-        val details = productDetailsById[productId]
-        val offerToken = details?.subscriptionOfferDetails?.firstOrNull()?.offerToken
-        if (details == null || offerToken.isNullOrBlank()) {
+    fun launchSubscriptionPurchase(activity: Activity, product: SubscriptionProductUi, accountId: String): Boolean {
+        val offer = offersById[product.productId]
+        if (offer == null || offer.ui != product) {
             _statusMessage.value = "Chưa tải được thông tin gói từ Google Play. Vui lòng thử tải lại giá gói."
             return false
         }
@@ -104,8 +121,8 @@ class GooglePlayBillingManager(
             .setProductDetailsParamsList(
                 listOf(
                     BillingFlowParams.ProductDetailsParams.newBuilder()
-                        .setProductDetails(details)
-                        .setOfferToken(offerToken)
+                        .setProductDetails(offer.details)
+                        .setOfferToken(offer.token)
                         .build(),
                 ),
             )
@@ -161,20 +178,32 @@ class GooglePlayBillingManager(
     }
 
     private fun ensureConnected(onReady: () -> Unit) {
-        if (billingClient.isReady) {
+        val shouldConnect = synchronized(connectionLock) {
+            if (billingClient.isReady) null else {
+                connectedActions.add(onReady)
+                connectedActions.size == 1
+            }
+        }
+        if (shouldConnect == null) {
             onReady()
             return
         }
+        if (!shouldConnect) return
+        _statusMessage.value = "Đang kết nối Google Play…"
         billingClient.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(result: BillingResult) {
+                val actions = synchronized(connectionLock) {
+                    connectedActions.toList().also { connectedActions.clear() }
+                }
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                    onReady()
+                    actions.forEach { it() }
                 } else {
                     _statusMessage.value = "Chưa kết nối được Google Play Billing (cần cài từ Play Console / tài khoản thử nghiệm)."
                 }
             }
 
             override fun onBillingServiceDisconnected() {
+                synchronized(connectionLock) { connectedActions.clear() }
                 _statusMessage.value = "Kết nối Google Play Billing tạm ngắt."
             }
         })

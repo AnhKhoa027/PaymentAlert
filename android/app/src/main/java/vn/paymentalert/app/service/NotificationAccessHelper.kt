@@ -1,6 +1,8 @@
 package vn.paymentalert.app.service
 
 import android.content.ComponentName
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,25 +15,34 @@ object NotificationAccessHelper {
     val accessSettingUri get() = Settings.Secure.getUriFor(ENABLED_NOTIFICATION_LISTENERS)
 
     fun isNotificationAccessGranted(context: Context): Boolean {
+        val component = ComponentName(context, PaymentNotificationListenerService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            return try {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.isNotificationListenerAccessGranted(component) == true
+            } catch (_: SecurityException) {
+                false
+            }
+        }
         val enabledListeners = Settings.Secure.getString(
             context.contentResolver,
             ENABLED_NOTIFICATION_LISTENERS,
         ) ?: return false
-        val expectedComponent = ComponentName(context, PaymentNotificationListenerService::class.java)
-            .flattenToString()
-        val expectedShort = ComponentName(context, PaymentNotificationListenerService::class.java)
-            .flattenToShortString()
-        return enabledListeners.split(':').any { entry ->
-            entry.equals(expectedComponent, ignoreCase = true) ||
-                entry.equals(expectedShort, ignoreCase = true)
-        }
+        return enabledListeners.split(':').any { ComponentName.unflattenFromString(it) == component }
     }
 
-    fun openNotificationAccessSettings(context: Context) {
+    fun openNotificationAccessSettings(context: Context): Boolean {
         val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     /**

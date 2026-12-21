@@ -1,7 +1,6 @@
 package vn.paymentalert.engine
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.paymentalert.engine.speech.AnnouncementFormatter
 import vn.paymentalert.engine.speech.VietnameseNumberConverter
@@ -22,8 +21,7 @@ class VietnameseNumberConverterTest {
     @Test
     fun safeTestAnnouncementAlwaysUsesPrefix() {
         val text = AnnouncementFormatter.formatSafeTest(150_000)
-        assertTrue(text.startsWith("Thông báo thử nghiệm."))
-        assertTrue(text.contains("một trăm năm mươi nghìn đồng"))
+        assertEquals("Thông báo thử nghiệm. Một trăm năm mươi nghìn đồng.", text)
     }
 
     @Test

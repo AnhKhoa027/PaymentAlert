@@ -27,7 +27,7 @@ object AnnouncementFormatter {
      * so they can never be mistaken for real bank transaction announcements.
      */
     fun formatSafeTest(amountVnd: Long): String {
-        val body = formatIncoming(amountVnd = amountVnd)
-        return "$SAFE_TEST_PREFIX $body"
+        val body = VietnameseNumberConverter.amountToVietnameseWords(amountVnd).replaceFirstChar { it.uppercaseChar() }
+        return "$SAFE_TEST_PREFIX $body."
     }
 }

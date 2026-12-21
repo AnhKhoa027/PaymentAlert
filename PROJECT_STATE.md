@@ -1,5 +1,11 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #12 · `aio/job-12`
+
+- Trạng thái nghiệm thu `PARTIALLY_COMPLETE_BLOCKED`.
+- Android có bộ nhận diện PaymentAlert, Welcome với Google Sign-In, thiết lập tiếp tục theo tài khoản, chẩn đoán quyền và TTS, Cài đặt theo nhóm, thẻ Pro và giá theo gói Google Play. Trang chủ dùng cùng tiêu chí xác minh ứng dụng ngân hàng như Chẩn đoán.
+- Nghiệm thu Google OAuth, license tester Google Play và thiết bị thật phụ thuộc môi trường được cấp phép. Xem [hướng dẫn nghiệm thu](docs/PIPELINE_12_ACCEPTANCE.md) và [báo cáo kiểm thử](docs/TEST_RESULTS.md).
+
 ## Pipeline #11 · `aio/job-11`
 
 - Mốc bàn giao `bc87987d94b9ca6550fc51f1f2613c5d5a794bd5`. Tiếp tục từ worktree có bản sửa đang thực hiện và log Pipeline #11.
