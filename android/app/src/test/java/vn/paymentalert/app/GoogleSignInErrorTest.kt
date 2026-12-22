@@ -30,4 +30,8 @@ class GoogleSignInErrorTest {
         assertEquals(GoogleSignInError.CONFIGURATION, firebaseGoogleSignInError("ERROR_OPERATION_NOT_ALLOWED"))
         assertEquals(GoogleSignInError.AUTHENTICATION, firebaseGoogleSignInError("ERROR_UNKNOWN"))
     }
+
+    @Test fun missingCredentialWhileOfflineReportsNetworkFailure() {
+        assertEquals(GoogleSignInError.NETWORK, googleSignInError(NoCredentialException(), offline = true))
+    }
 }

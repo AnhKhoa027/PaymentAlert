@@ -160,7 +160,7 @@ internal enum class GoogleSignInError(val messageVi: String?) {
 internal fun googleSignInError(error: Exception, offline: Boolean = false): GoogleSignInError = when (error) {
     is GetCredentialCancellationException -> GoogleSignInError.CANCELLED
     is GoogleSignInConfigurationException -> GoogleSignInError.CONFIGURATION
-    is NoCredentialException -> GoogleSignInError.NO_ACCOUNT
+    is NoCredentialException -> if (offline) GoogleSignInError.NETWORK else GoogleSignInError.NO_ACCOUNT
     is GetCredentialProviderConfigurationException, is GetCredentialUnsupportedException,
     is GooglePlayServicesUnavailableException -> GoogleSignInError.PROVIDER
     is GetCredentialUnknownException -> if (offline) GoogleSignInError.NETWORK else GoogleSignInError.AUTHENTICATION
