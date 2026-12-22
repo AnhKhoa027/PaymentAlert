@@ -10,14 +10,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -33,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vn.paymentalert.app.ui.MainViewModel
@@ -52,11 +55,11 @@ import vn.paymentalert.app.ui.screens.SubscriptionScreen
 import vn.paymentalert.app.ui.screens.TransactionsScreen
 import vn.paymentalert.app.ui.theme.PaymentAlertTheme
 
-private enum class AppRoute {
-    HOME,
-    TRANSACTIONS,
-    STATISTICS,
-    SETTINGS,
+private enum class AppRoute(val tabLabel: String? = null, val tabIcon: ImageVector? = null) {
+    HOME("Trang chủ", Icons.Outlined.Home),
+    TRANSACTIONS("Lịch sử", Icons.AutoMirrored.Outlined.ReceiptLong),
+    STATISTICS("Thống kê", Icons.Outlined.BarChart),
+    SETTINGS("Cài đặt", Icons.Outlined.Settings),
     BANKS,
     DIAGNOSTICS,
     ORDER_MATCH,
@@ -94,7 +97,7 @@ class MainActivity : ComponentActivity() {
             }
 
             PaymentAlertTheme(darkTheme = state.prefs.darkThemeEnabled) {
-                Surface(Modifier.fillMaxSize()) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     PaymentAlertEntry(state, signInBusy, preview, { preview = true }, snackbarHostState)
                 }
             }
@@ -151,7 +154,7 @@ private fun PaymentAlertShell(
 ) {
     var route by rememberSaveable { mutableStateOf(AppRoute.HOME) }
     var previousRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
-    val showBottomBar = route in setOf(AppRoute.HOME, AppRoute.TRANSACTIONS, AppRoute.STATISTICS, AppRoute.SETTINGS)
+    val showBottomBar = route.tabLabel != null
     val navigateToDetails: (AppRoute) -> Unit = { destination ->
         previousRoute = route
         route = destination
@@ -162,34 +165,7 @@ private fun PaymentAlertShell(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = route == AppRoute.HOME,
-                        onClick = { route = AppRoute.HOME },
-                        icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                        label = { Text("Trang chủ") },
-                    )
-                    NavigationBarItem(
-                        selected = route == AppRoute.TRANSACTIONS,
-                        onClick = { route = AppRoute.TRANSACTIONS },
-                        icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null) },
-                        label = { Text("Giao dịch") },
-                    )
-                    NavigationBarItem(
-                        selected = route == AppRoute.STATISTICS,
-                        onClick = { route = AppRoute.STATISTICS },
-                        icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
-                        label = { Text("Thống kê") },
-                    )
-                    NavigationBarItem(
-                        selected = route == AppRoute.SETTINGS,
-                        onClick = { route = AppRoute.SETTINGS },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        label = { Text("Cài đặt") },
-                    )
-                }
-            }
+            if (showBottomBar) PaymentAlertBottomNavigation(route) { route = it }
         },
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
@@ -197,10 +173,12 @@ private fun PaymentAlertShell(
                 AppRoute.HOME -> HomeScreen(
                     state = state,
                     viewModel = viewModel,
-                    onNavigateDiagnostics = { navigateToDetails(AppRoute.DIAGNOSTICS) },
-                    onNavigateBanks = { navigateToDetails(AppRoute.BANKS) },
-                    onNavigateOrderMatch = { navigateToDetails(AppRoute.ORDER_MATCH) },
-                    onNavigateSubscription = { navigateToDetails(AppRoute.SUBSCRIPTION) },
+                    onSetup = { navigateToDetails(if (state.onboardingAccount) AppRoute.DIAGNOSTICS else AppRoute.ACCOUNT) },
+                    onOrderMatch = { navigateToDetails(AppRoute.ORDER_MATCH) },
+                    onSubscription = { navigateToDetails(AppRoute.SUBSCRIPTION) },
+                    onQr = { navigateToDetails(AppRoute.QR) },
+                    onHistory = { route = AppRoute.TRANSACTIONS },
+                    onAccount = { navigateToDetails(AppRoute.ACCOUNT) },
                 )
                 AppRoute.TRANSACTIONS -> TransactionsScreen(state = state, viewModel = viewModel)
                 AppRoute.STATISTICS -> StatisticsScreen(state = state)
@@ -213,7 +191,6 @@ private fun PaymentAlertShell(
                     onNavigateQr = { navigateToDetails(AppRoute.QR) },
                     onNavigateAccount = { navigateToDetails(AppRoute.ACCOUNT) },
                     onNavigateHome = { route = AppRoute.HOME },
-                    onNavigateOrderMatch = { navigateToDetails(AppRoute.ORDER_MATCH) },
                     onNavigateTransactions = { route = AppRoute.TRANSACTIONS },
                 )
                 AppRoute.BANKS -> BanksScreen(state = state, viewModel = viewModel, onBack = goBack)
@@ -225,6 +202,23 @@ private fun PaymentAlertShell(
                 AppRoute.ACCOUNT -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack, accountOnly = true)
                 AppRoute.QR -> QrScreen(state.prefs, viewModel, goBack)
             }
+        }
+    }
+}
+
+@Composable
+private fun PaymentAlertBottomNavigation(current: AppRoute, onSelect: (AppRoute) -> Unit) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+        AppRoute.entries.forEach { tab ->
+            val label = tab.tabLabel ?: return@forEach
+            val icon = checkNotNull(tab.tabIcon)
+            NavigationBarItem(
+                selected = current == tab,
+                onClick = { onSelect(tab) },
+                icon = { Icon(icon, contentDescription = null) },
+                label = { Text(label, maxLines = 2) },
+                colors = NavigationBarItemDefaults.colors(selectedTextColor = MaterialTheme.colorScheme.primary),
+            )
         }
     }
 }

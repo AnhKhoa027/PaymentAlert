@@ -43,6 +43,7 @@ internal fun GuidedSetupScreen(step: SetupStep, state: MainUiState, viewModel: M
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PaymentAlertLogo()
+        Text("Bước ${step.ordinal + 2} / ${SetupStep.entries.size}", style = MaterialTheme.typography.bodySmall)
         Text(title, style = MaterialTheme.typography.headlineSmall)
         Text(description)
         when (step) {
@@ -60,7 +61,7 @@ internal fun GuidedSetupScreen(step: SetupStep, state: MainUiState, viewModel: M
             }
             SetupStep.BANKS -> {
                 val banks = state.banks.filter { it.status == ParserStatus.VERIFIED }
-                if (banks.isEmpty()) Text("Chưa có ngân hàng được xác minh.")
+                if (banks.isEmpty()) Text("Chưa có ngân hàng được hỗ trợ.")
                 banks.forEach { bank ->
                     OutlinedButton(onClick = { viewModel.toggleBank(bank.bankId, bank.bankId !in state.prefs.enabledBankIds) }) {
                         Text(if (bank.bankId in state.prefs.enabledBankIds) "Bỏ chọn ${bank.displayName}" else "Chọn ${bank.displayName}")

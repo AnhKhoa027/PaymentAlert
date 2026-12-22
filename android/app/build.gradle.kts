@@ -1,10 +1,21 @@
 import java.net.URI
+import com.google.gms.googleservices.GoogleServicesPlugin
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.google.services)
+}
+
+googleServices {
+    // A local UI/test APK can be built without access to the Firebase project.
+    missingGoogleServicesStrategy = if (providers.gradleProperty("paymentalertRequireGoogleServices").orNull == "true") {
+        GoogleServicesPlugin.MissingGoogleServicesStrategy.ERROR
+    } else {
+        GoogleServicesPlugin.MissingGoogleServicesStrategy.WARN
+    }
 }
 
 composeCompiler {

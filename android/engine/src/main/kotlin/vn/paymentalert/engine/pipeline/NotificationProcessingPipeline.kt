@@ -89,6 +89,9 @@ class NotificationProcessingPipeline(
         // 5. Parse notification using bank-specific parser.
         val parser = parserFactory(bank.bankId)
             ?: return PipelineResult.Ignored("parser_unavailable")
+        if (parser.bankId != bank.bankId || parser.parserVersion != bank.parserVersion) {
+            return PipelineResult.Ignored("parser_identity_mismatch")
+        }
         if (!context.stillAuthorized()) return PipelineResult.Ignored("authorization_changed")
         val notification = readText?.invoke()?.let {
             payload.copy(title = it.title, text = it.text, bigText = it.bigText)

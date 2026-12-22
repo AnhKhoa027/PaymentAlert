@@ -48,7 +48,7 @@ import vn.paymentalert.app.service.NotificationAccessHelper
 import vn.paymentalert.app.service.PaymentNotificationListenerService
 import vn.paymentalert.engine.entitlement.EntitlementStateMachine
 import vn.paymentalert.engine.parser.BankRegistry
-import vn.paymentalert.engine.parser.ExperimentalVietnameseBankParser
+import vn.paymentalert.engine.parser.BankNotificationParser
 import vn.paymentalert.engine.pipeline.NotificationProcessingPipeline
 import vn.paymentalert.engine.speech.SpeechQueueCoordinator
 import java.io.IOException
@@ -245,9 +245,7 @@ class PaymentAlertApplication : Application() {
         )
         pipeline = NotificationProcessingPipeline(
             bankRegistry = bankRegistry,
-            parserFactory = { bankId ->
-                bankRegistry.findById(bankId)?.let { ExperimentalVietnameseBankParser(it) }
-            },
+            parserFactory = verifiedBankParsers::get,
             store = repository,
         )
         entitlementApiClient = EntitlementApiClient(
@@ -293,3 +291,6 @@ class PaymentAlertApplication : Application() {
         )
     }
 }
+
+// Register only bank-specific parsers that have passed the authorized evidence workflow.
+private val verifiedBankParsers = emptyMap<String, BankNotificationParser>()

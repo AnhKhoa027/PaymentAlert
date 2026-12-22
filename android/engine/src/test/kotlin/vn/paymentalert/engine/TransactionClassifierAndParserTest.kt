@@ -20,11 +20,12 @@ class TransactionClassifierAndParserTest {
     private val parser = ExperimentalVietnameseBankParser(bank)
 
     @Test
-    fun defaultBanksAreAllExperimentalWithNoFabricatedIdentity() {
+    fun defaultBanksHaveNoVerifiedSourceUntilEvidenceIsAvailable() {
         val banks = BankRegistry.defaultBanks()
-        assertEquals(5, banks.size)
+        assertEquals(5, banks.count { it.status == ParserStatus.EXPERIMENTAL })
+        assertEquals(7, banks.count { it.status == ParserStatus.DISABLED })
+        assertEquals(12, banks.map { it.bankId }.distinct().size)
         banks.forEach { b ->
-            assertEquals(ParserStatus.EXPERIMENTAL, b.status)
             assertTrue(b.verifiedPackageNames.isEmpty())
             assertTrue(b.verifiedSigningCertSha256.isEmpty())
         }
