@@ -1,6 +1,7 @@
 package vn.paymentalert.app.data.remote
 
 import android.app.Activity
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -31,6 +32,10 @@ import vn.paymentalert.app.BuildConfig
 
 internal class FirebaseSession(context: Context) {
     private val credentials = CredentialManager.create(context)
+    private val resourceOptions = FirebaseOptions.fromResource(context)
+    private val serverClientId = googleServerClientId(
+        webClientResource(context), BuildConfig.GOOGLE_WEB_CLIENT_ID, resourceOptions != null,
+    )
     private val auth = initializeAuth(context)
     private var generation = 0L
     private val _account = MutableStateFlow(auth?.currentUser?.uid?.let { AccountIdentity(it, generation) })
@@ -75,13 +80,11 @@ internal class FirebaseSession(context: Context) {
     }
 
     private suspend fun googleCredential(activity: Activity): AuthCredential {
-        if (!BuildConfig.GOOGLE_WEB_CLIENT_ID.matches(Regex("[0-9]+-[a-zA-Z0-9_-]+\\.apps\\.googleusercontent\\.com"))) {
-            throw GoogleSignInConfigurationException()
-        }
+        val clientId = serverClientId ?: throw GoogleSignInConfigurationException()
         if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(activity) != ConnectionResult.SUCCESS) {
             throw GooglePlayServicesUnavailableException()
         }
-        val option = GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).build()
+        val option = GetSignInWithGoogleOption.Builder(clientId).build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
         val credential = credentials.getCredential(activity, request).credential
         check(credential is CustomCredential &&
@@ -108,18 +111,37 @@ internal class FirebaseSession(context: Context) {
     }
 
     private fun initializeAuth(context: Context): FirebaseAuth? {
-        if (listOf(BuildConfig.FIREBASE_APP_ID, BuildConfig.FIREBASE_API_KEY, BuildConfig.FIREBASE_PROJECT_ID)
-                .any(String::isBlank)) return null
-        val options = FirebaseOptions.Builder()
-            .setApplicationId(BuildConfig.FIREBASE_APP_ID)
-            .setApiKey(BuildConfig.FIREBASE_API_KEY)
-            .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
-            .build()
+        val options = resourceOptions ?: legacyFirebaseOptions() ?: return null
+        if (options.apiKey.isNullOrBlank() || options.projectId.isNullOrBlank()) return null
         val app = FirebaseApp.initializeApp(context, options, "paymentalert")
         return FirebaseAuth.getInstance(app).apply {
             if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_ENABLED) useEmulator("10.0.2.2", 9099)
         }
     }
+
+    private fun legacyFirebaseOptions(): FirebaseOptions? {
+        if (listOf(BuildConfig.FIREBASE_APP_ID, BuildConfig.FIREBASE_API_KEY, BuildConfig.FIREBASE_PROJECT_ID)
+                .any(String::isBlank)) return null
+        return FirebaseOptions.Builder()
+            .setApplicationId(BuildConfig.FIREBASE_APP_ID)
+            .setApiKey(BuildConfig.FIREBASE_API_KEY)
+            .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
+            .build()
+    }
+}
+
+// The plugin only generates this string for variants with an OAuth web client.
+@SuppressLint("DiscouragedApi")
+private fun webClientResource(context: Context): String? {
+    val id = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    return if (id == 0) null else context.getString(id)
+}
+
+private val googleClientIdPattern = Regex("[0-9]+-[a-zA-Z0-9_-]+\\.apps\\.googleusercontent\\.com")
+
+internal fun googleServerClientId(resourceId: String?, environmentId: String, hasFirebaseResources: Boolean): String? {
+    val clientId = if (hasFirebaseResources) resourceId else environmentId
+    return clientId?.takeIf(googleClientIdPattern::matches)
 }
 
 internal class GoogleSignInConfigurationException : IllegalStateException()

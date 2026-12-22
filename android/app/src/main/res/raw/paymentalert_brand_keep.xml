@@ -1,2 +1,3 @@
-<!-- Preserve the monochrome icon for notification channels that use PaymentAlert branding. -->
-<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_stat_paymentalert" />
+<!-- Keep the standalone notification and legacy round assets alongside the adaptive launcher. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_paymentalert,@drawable/ic_launcher_round_legacy" />

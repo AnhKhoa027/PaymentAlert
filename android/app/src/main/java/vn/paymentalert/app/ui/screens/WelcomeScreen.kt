@@ -3,16 +3,19 @@ package vn.paymentalert.app.ui.screens
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,10 +25,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import vn.paymentalert.app.R
 
@@ -34,29 +39,38 @@ internal fun PaymentAlertLogo() {
     Image(
         painter = painterResource(R.drawable.ic_brand_foreground),
         contentDescription = null,
-        modifier = Modifier.size(88.dp)
-            .background(colorResource(R.color.brand_emerald), RoundedCornerShape(20.dp)),
+        modifier = Modifier.size(88.dp).background(colorResource(R.color.brand_emerald), RoundedCornerShape(22.dp)),
     )
 }
 
 @Composable
 internal fun WelcomeScreen(modifier: Modifier, signInBusy: Boolean, onSignIn: () -> Unit, onPreview: () -> Unit) {
     var legal by rememberSaveable { mutableStateOf<LegalTopic?>(null) }
-    Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        PaymentAlertLogo()
-        Text("PaymentAlert", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
-        Text("Nghe tiền đến – An tâm bán hàng.", style = MaterialTheme.typography.titleLarge)
-        Text("Nghe thông báo chuyển khoản bằng tiếng Việt để theo dõi tiền đến khi bán hàng.")
-        Text("Dùng thử 7 ngày khi tài khoản đủ điều kiện và bạn chủ động kích hoạt.")
-        Button(onClick = onSignIn, enabled = !signInBusy, modifier = Modifier.fillMaxWidth()) {
-            Text(if (signInBusy) "Đang đăng nhập…" else "Tiếp tục với Google")
-        }
-        TextButton(onClick = onPreview, enabled = !signInBusy) { Text("Xem trước ứng dụng") }
-        LegalTopic.entries.forEach { topic ->
-            TextButton(onClick = { legal = topic }) { Text(topic.title) }
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val availableHeight = maxHeight
+        Column(
+            Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                .heightIn(min = availableHeight).padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            PaymentAlertLogo()
+            Text("PaymentAlert", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
+            Text("Nghe tiền đến, an tâm bán hàng.", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text("Nghe thông báo chuyển khoản bằng tiếng Việt khi đang bán hàng.", textAlign = TextAlign.Center)
+            PrimaryButton(if (signInBusy) "Đang đăng nhập…" else "Tiếp tục với Google", onSignIn, !signInBusy)
+            Text("Dùng thử miễn phí 7 ngày khi đủ điều kiện.", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { legal = LegalTopic.TERMS }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text("Điều khoản", textAlign = TextAlign.Center)
+                }
+                TextButton(onClick = { legal = LegalTopic.PRIVACY }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    Text("Quyền riêng tư", textAlign = TextAlign.Center)
+                }
+            }
+            TextButton(onClick = onPreview, enabled = !signInBusy, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Xem trước ứng dụng", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
     legal?.let { LegalDialog(it) { legal = null } }

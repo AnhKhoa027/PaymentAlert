@@ -149,6 +149,22 @@ class NotificationProcessingPipelineTest {
     }
 
     @Test
+    fun rejectsParserFromDifferentBankOrVersionBeforeReadingContents() = runTest {
+        val store = FakeStore()
+        listOf(syntheticBank.copy(bankId = "another_bank"), syntheticBank.copy(parserVersion = "different")).forEach { mismatched ->
+            val pipeline = NotificationProcessingPipeline(
+                bankRegistry = BankRegistry(listOf(syntheticBank)),
+                parserFactory = { ExperimentalVietnameseBankParser(mismatched) },
+                store = store,
+                nowProvider = { now },
+            )
+            val result = pipeline.process(validPayload(), baseContext()) { error("Notification content was read") }
+            assertEquals(PipelineResult.Ignored("parser_identity_mismatch"), result)
+        }
+        assertTrue(store.records.isEmpty())
+    }
+
+    @Test
     fun pausedMerchantModeStillRecordsButSkipsAnnouncementText() = runTest {
         val store = FakeStore()
         val pipeline = NotificationProcessingPipeline(
