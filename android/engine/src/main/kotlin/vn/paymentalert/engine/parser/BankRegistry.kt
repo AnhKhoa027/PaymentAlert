@@ -86,6 +86,22 @@ class BankRegistry(
                 status = ParserStatus.EXPERIMENTAL,
                 troubleshootingHintVi = "Chờ xác minh mẫu thông báo ẩn danh và chữ ký ứng dụng VietinBank chính thức.",
             ),
+            plannedBank("agribank", "Agribank", "Agribank"),
+            plannedBank("acb", "ACB", "ACB"),
+            plannedBank("tpbank", "TPBank", "TPB"),
+            plannedBank("vpbank", "VPBank", "VPB"),
+            plannedBank("sacombank", "Sacombank", "STB"),
+            plannedBank("vib", "VIB", "VIB"),
+            plannedBank("hdbank", "HDBank", "HDB"),
+        )
+
+        private fun plannedBank(id: String, name: String, shortName: String) = BankDefinition(
+            bankId = id,
+            displayName = name,
+            shortName = shortName,
+            parserVersion = "",
+            status = ParserStatus.DISABLED,
+            troubleshootingHintVi = "Chưa triển khai nhận diện thông báo.",
         )
     }
 }

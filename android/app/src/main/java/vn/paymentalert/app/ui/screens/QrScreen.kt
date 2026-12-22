@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,7 +44,7 @@ internal fun QrScreen(prefs: AppPreferences, viewModel: MainViewModel, onBack: (
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Mã QR nhận tiền", style = MaterialTheme.typography.headlineSmall)
+        PaymentAlertTopBar("Mã QR nhận tiền", onBack)
         val bitmap = image.bitmap
         if (bitmap != null) {
             if (prefs.qrLabel.isNotBlank()) Text(prefs.qrLabel)
@@ -56,15 +55,15 @@ internal fun QrScreen(prefs: AppPreferences, viewModel: MainViewModel, onBack: (
                 modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
             )
         } else if (!image.busy && image.error == null) {
-            Text("Chưa lưu ảnh QR. Chọn ảnh mã QR nhận tiền của bạn để hiển thị trên thiết bị này.")
+            EmptyState("Chưa lưu ảnh mã QR.")
         }
         if (image.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         image.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            onClick = { chooseImage.launch(arrayOf("image/*")) },
+        PrimaryButton(
+            if (bitmap == null) "Chọn ảnh QR" else "Đổi ảnh QR",
+            { chooseImage.launch(arrayOf("image/*")) },
             enabled = !image.busy,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (bitmap == null) "Chọn ảnh QR" else "Đổi ảnh QR") }
+        )
         if (bitmap != null || image.error != null) {
             OutlinedButton(
                 onClick = viewModel::removeQrImage,
@@ -91,6 +90,5 @@ internal fun QrScreen(prefs: AppPreferences, viewModel: MainViewModel, onBack: (
             enabled = label != prefs.qrLabel || accountHint != prefs.qrAccountHint,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Lưu thông tin QR") }
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Quay lại") }
     }
 }

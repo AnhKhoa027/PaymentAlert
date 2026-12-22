@@ -1,9 +1,5 @@
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="oval">
-            <size android:width="108dp" android:height="108dp" />
-            <solid android:color="@color/brand_emerald" />
-        </shape>
-    </item>
-    <item android:drawable="@drawable/ic_brand_foreground" />
-</layer-list>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/brand_emerald" />
+    <foreground android:drawable="@drawable/ic_brand_foreground" />
+    <monochrome android:drawable="@drawable/ic_brand_foreground" />
+</adaptive-icon>
