@@ -25,12 +25,22 @@ import {
   isVersionLabel,
 } from "./validation.js";
 
+export interface RouterCapabilities {
+  privilegedWrites?: boolean;
+  accountDeletionQueue?: boolean;
+}
+
 export interface RouterDependencies {
   store: BackendStore;
   purchaseVerifier: PurchaseVerifier;
   expectedPackageName: string;
   allowedProductIds: ReadonlySet<string>;
   nowProvider?: () => number;
+  capabilities?: RouterCapabilities;
+}
+
+function capabilityUnavailable(requestId: string, message: string): ApiResponse {
+  return errorResponse(503, "CAPABILITY_UNAVAILABLE", message, requestId, false);
 }
 
 const VALID_PARSER_STATUSES: ReadonlySet<ParserStatus> = new Set([
@@ -72,6 +82,8 @@ function requireRole(req: ApiRequest, allowed: readonly AdminRole[]): ApiRespons
 
 export function createApiRouter(deps: RouterDependencies) {
   const nowMs = deps.nowProvider ?? (() => Date.now());
+  const allowPrivilegedWrites = deps.capabilities?.privilegedWrites ?? true;
+  const allowDeletionQueue = deps.capabilities?.accountDeletionQueue ?? true;
 
   return async function handle(req: ApiRequest): Promise<ApiResponse> {
     const method = req.method.toUpperCase();
@@ -110,6 +122,12 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "POST" && path === "/v1/trial/activate") {
       const authErr = requireAuth(req);
       if (authErr) return authErr;
+      if (!allowPrivilegedWrites) {
+        return capabilityUnavailable(
+          req.requestId,
+          "Môi trường máy chủ hiện tại chưa được cấp quyền kích hoạt dùng thử.",
+        );
+      }
       const uid = req.auth!.uid;
       const t = nowMs();
 
@@ -129,6 +147,12 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "POST" && path === "/v1/purchases/verify") {
       const authErr = requireAuth(req);
       if (authErr) return authErr;
+      if (!allowPrivilegedWrites) {
+        return capabilityUnavailable(
+          req.requestId,
+          "Môi trường máy chủ hiện tại chưa được cấp quyền xác minh thuê bao.",
+        );
+      }
       const uid = req.auth!.uid;
       const body = (req.body ?? {}) as Record<string, unknown>;
       const purchaseToken = body.purchaseToken;
@@ -195,6 +219,12 @@ export function createApiRouter(deps: RouterDependencies) {
 
     // Google Play RTDN event handler (idempotent + out-of-order safe)
     if (method === "POST" && path === "/v1/rtdn") {
+      if (!allowPrivilegedWrites) {
+        return capabilityUnavailable(
+          req.requestId,
+          "Môi trường máy chủ hiện tại chưa được cấp quyền xử lý sự kiện RTDN.",
+        );
+      }
       const body = (req.body ?? {}) as Record<string, unknown>;
       const purchaseToken = body.purchaseToken;
       const packageName = body.packageName;
@@ -307,6 +337,12 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "POST" && path === "/v1/account/deletion-requests") {
       const authErr = requireAuth(req);
       if (authErr) return authErr;
+      if (!allowDeletionQueue) {
+        return capabilityUnavailable(
+          req.requestId,
+          "Môi trường máy chủ hiện tại chưa kích hoạt bộ xử lý xóa tài khoản.",
+        );
+      }
       const requestedAtMs = nowMs();
       const nowSec = Math.floor(requestedAtMs / 1000);
       const authTimeSeconds = req.auth!.authTimeSeconds;
@@ -349,6 +385,12 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "PATCH" && ticketMatch) {
       const roleErr = requireRole(req, ["super_admin", "support_admin"]);
       if (roleErr) return roleErr;
+      if (!allowPrivilegedWrites) {
+        return capabilityUnavailable(
+          req.requestId,
+          "Môi trường máy chủ hiện tại chưa được cấp quyền ghi nhật ký quản trị.",
+        );
+      }
       const body = (req.body ?? {}) as Record<string, unknown>;
       const status = body.status;
       if (status !== "OPEN" && status !== "IN_REVIEW" && status !== "CLOSED") {
@@ -387,6 +429,12 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "PATCH" && bankMatch) {
       const roleErr = requireRole(req, ["super_admin", "product_admin"]);
       if (roleErr) return roleErr;
+      if (!allowPrivilegedWrites) {
+        return capabilityUnavailable(
+          req.requestId,
+          "Môi trường máy chủ hiện tại chưa được cấp quyền ghi nhật ký quản trị.",
+        );
+      }
       const bankId = bankMatch[1]!;
       const body = (req.body ?? {}) as Record<string, unknown>;
       const reason = body.reason;

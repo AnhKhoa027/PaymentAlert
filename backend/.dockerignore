@@ -1,0 +1,9 @@
+node_modules
+dist
+tests
+.env
+.env.*
+*.log
+*.json.bak
+service-account*.json
+firebase-adminsdk*.json
