@@ -6,18 +6,26 @@ import com.google.gson.JsonParseException
 import com.google.gson.Strictness
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import vn.paymentalert.engine.model.EntitlementSnapshot
 import vn.paymentalert.engine.model.EntitlementState
 import java.io.BufferedReader
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
 import java.util.UUID
 
 sealed interface ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>
-    data class Error(val code: String, val messageVi: String, val httpStatus: Int? = null) : ApiResult<Nothing>
+    data class Error(
+        val code: String,
+        val messageVi: String,
+        val httpStatus: Int? = null,
+        val retryable: Boolean = false,
+    ) : ApiResult<Nothing>
 }
 
 enum class AccountDeletionStatus { PENDING, PROCESSING, COMPLETED }
@@ -39,6 +47,10 @@ enum class SupportTopic(val category: String, val label: String) {
 class EntitlementApiClient(
     private val baseUrlProvider: () -> String,
     private val allowLocalHttpForDebug: Boolean = false,
+    private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+    private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+    private val maxGetAttempts: Int = DEFAULT_MAX_GET_ATTEMPTS,
+    private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     suspend fun fetchEntitlement(idToken: String): ApiResult<EntitlementSnapshot> =
@@ -130,14 +142,52 @@ class EntitlementApiClient(
             )
         }
 
+        val attempts = if (method == "GET") maxGetAttempts.coerceIn(1, 3) else 1
+        var lastError: ApiResult.Error? = null
+        for (attempt in 1..attempts) {
+            val result = executeOnce(method, fullUrl, idToken, jsonBody, parseResponse)
+            if (result is ApiResult.Success) return@withContext result
+            val err = result as ApiResult.Error
+            lastError = err
+            if (attempt < attempts && shouldRetry(method, err)) {
+                if (retryDelayMs > 0L) delay(retryDelayMs * attempt)
+                continue
+            }
+            return@withContext err
+        }
+        lastError ?: ApiResult.Error(
+            code = "NETWORK_ERROR",
+            messageVi = "Không thể kết nối máy chủ xác minh. Ứng dụng giữ nguyên trạng thái cache an toàn trong thời hạn cho phép.",
+            retryable = true,
+        )
+    }
+
+    private fun shouldRetry(method: String, error: ApiResult.Error): Boolean {
+        if (method != "GET") return false
+        if (error.httpStatus == 401 || error.httpStatus == 403 || error.httpStatus == 429) return false
+        if (error.code == "CAPABILITY_UNAVAILABLE") return false
+        return error.retryable && (
+            error.code == "NETWORK_TIMEOUT" ||
+                error.code == "NETWORK_ERROR" ||
+                error.httpStatus in TRANSIENT_HTTP_STATUSES
+            )
+    }
+
+    private fun <T> executeOnce(
+        method: String,
+        fullUrl: String,
+        idToken: String,
+        jsonBody: String?,
+        parseResponse: (Int, String) -> T?,
+    ): ApiResult<T> {
         var conn: HttpURLConnection? = null
-        try {
+        return try {
             conn = openConnection(URI(fullUrl).toURL())
             conn.apply {
                 requestMethod = method
                 instanceFollowRedirects = false
-                connectTimeout = 10_000
-                readTimeout = 10_000
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
                 setRequestProperty("Authorization", "Bearer $idToken")
                 setRequestProperty("Accept", "application/json")
                 if (jsonBody != null) {
@@ -151,24 +201,50 @@ class EntitlementApiClient(
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
             if (code !in 200..299) {
                 val error = parseObject(body)
-                val errCode = error?.stringField("code") ?: "HTTP_$code"
-                val errMsg = error?.stringField("message")
-                    ?: "Không thể xác minh quyền thuê bao (mã $code)."
-                return@withContext ApiResult.Error(errCode, errMsg, code)
+                val serverCode = error?.stringField("code")
+                val serverRetryable = error?.booleanField("retryable")
+                val errCode = serverCode ?: when (code) {
+                    429 -> "RATE_LIMITED"
+                    in TRANSIENT_HTTP_STATUSES -> "BACKEND_UNAVAILABLE"
+                    else -> "HTTP_$code"
+                }
+                val defaultMsg = when (errCode) {
+                    "RATE_LIMITED" -> "Quá nhiều yêu cầu đến máy chủ xác minh. Vui lòng thử lại sau."
+                    "BACKEND_UNAVAILABLE" -> "Máy chủ xác minh đang tạm bận hoặc đang khởi động lại. Vui lòng thử lại sau."
+                    "CAPABILITY_UNAVAILABLE" -> "Máy chủ hiện chưa hỗ trợ thao tác này."
+                    else -> "Không thể xác minh quyền thuê bao (mã $code)."
+                }
+                val errMsg = error?.stringField("message") ?: defaultMsg
+                val retryable = serverRetryable ?: (code in TRANSIENT_HTTP_STATUSES && serverCode != "CAPABILITY_UNAVAILABLE")
+                return ApiResult.Error(errCode, errMsg, code, retryable)
             }
             val data = parseResponse(code, body)
-                ?: return@withContext ApiResult.Error(
+                ?: return ApiResult.Error(
                     code = "INVALID_RESPONSE",
                     messageVi = "Phản hồi từ máy chủ xác minh không hợp lệ.",
                     httpStatus = code,
+                    retryable = false,
                 )
             ApiResult.Success(data)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: SocketTimeoutException) {
+            ApiResult.Error(
+                code = "NETWORK_TIMEOUT",
+                messageVi = "Máy chủ xác minh phản hồi chậm (có thể đang khởi động lại). Ứng dụng giữ nguyên trạng thái cache an toàn trong thời hạn cho phép.",
+                retryable = true,
+            )
+        } catch (_: IOException) {
+            ApiResult.Error(
+                code = "NETWORK_ERROR",
+                messageVi = "Không thể kết nối máy chủ xác minh. Ứng dụng giữ nguyên trạng thái cache an toàn trong thời hạn cho phép.",
+                retryable = true,
+            )
         } catch (_: Exception) {
             ApiResult.Error(
                 code = "NETWORK_ERROR",
                 messageVi = "Không thể kết nối máy chủ xác minh. Ứng dụng giữ nguyên trạng thái cache an toàn trong thời hạn cho phép.",
+                retryable = false,
             )
         } finally {
             conn?.disconnect()
@@ -178,6 +254,11 @@ class EntitlementApiClient(
     companion object {
         private val jsonDecoder = GsonBuilder().setStrictness(Strictness.STRICT).create()
         private const val MAX_CACHE_SECONDS = 7L * 24L * 3600L
+        private const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
+        private const val DEFAULT_READ_TIMEOUT_MS = 20_000
+        private const val DEFAULT_MAX_GET_ATTEMPTS = 2
+        private const val DEFAULT_RETRY_DELAY_MS = 400L
+        private val TRANSIENT_HTTP_STATUSES = setOf(502, 503, 504)
 
         fun isAllowedEndpoint(url: String, allowLocalHttpForDebug: Boolean): Boolean {
             return try {
@@ -230,5 +311,8 @@ class EntitlementApiClient(
 
         private fun JsonObject.longField(field: String): Long? =
             get(field)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull()
+
+        private fun JsonObject.booleanField(field: String): Boolean? =
+            get(field)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
     }
 }

@@ -241,3 +241,94 @@ test("Cloud Functions HTTP entry point reads public config from the Firestore Em
     await Promise.all([configRef.delete(), deleteApp(defaultApp)]);
   }
 });
+
+test("standalone HTTP server reads Firestore Emulator data across restart and blocks privileged writes", async () => {
+  const { createStandaloneServer } = await import("../dist/src/standalone.js");
+  const { createFirebaseAuthVerifier, loadRuntimeConfig } = await import("../dist/src/runtimeConfig.js");
+  const uid = "synthetic-" + randomUUID();
+  const otherUid = "synthetic-" + randomUUID();
+  const store = new FirestoreBackendStore(firestore);
+  const config = loadRuntimeConfig({
+    PAYMENTALERT_ENV: "local",
+    FIREBASE_PROJECT_ID: project,
+    PORT: "0",
+    FIRESTORE_EMULATOR_HOST: host,
+    PAYMENTALERT_PLAY_PRODUCT_IDS: "paymentalert_monthly",
+  });
+  const authVerifier = createFirebaseAuthVerifier({
+    async verifyIdToken(token, checkRevoked) {
+      assert.equal(checkRevoked, true);
+      if (token === "user-a") return { uid, auth_time: 1_700_000_000 };
+      if (token === "user-b") return { uid: otherUid, auth_time: 1_700_000_000 };
+      if (token === "admin") return { uid: "admin-" + uid, role: "super_admin", auth_time: 1_700_000_000 };
+      if (token === "revoked-user-a") {
+        throw Object.assign(new Error("revoked"), { code: "auth/id-token-revoked" });
+      }
+      throw Object.assign(new Error("invalid token"), { code: "auth/invalid-id-token" });
+    },
+  });
+  let ticketId;
+  const server1 = createStandaloneServer({ config, store, authVerifier });
+  const { port: port1 } = await server1.listen();
+  try {
+    await store.activateTrial({ uid, activatedAtMs: Date.now() - 1000, expiresAtMs: Date.now() + 60_000, source: "user_explicit_activation" });
+    const entA = await (await fetch(`http://127.0.0.1:${port1}/v1/entitlement`, { headers: { authorization: "Bearer user-a" } })).json();
+    const entB = await (await fetch(`http://127.0.0.1:${port1}/v1/entitlement`, { headers: { authorization: "Bearer user-b" } })).json();
+    assert.equal(entA.uid, uid);
+    assert.equal(entA.state, "TRIAL_ACTIVE");
+    assert.equal(entB.uid, otherUid);
+    assert.equal(entB.state, "TRIAL_ELIGIBLE");
+
+    const revokedRes = await fetch(`http://127.0.0.1:${port1}/v1/entitlement`, {
+      headers: { authorization: "Bearer revoked-user-a" },
+    });
+    assert.equal(revokedRes.status, 401);
+    assert.equal((await revokedRes.json()).code, "INVALID_TOKEN");
+
+    // Privileged writes fail closed before touching Firestore
+    const trialAttempt = await fetch(`http://127.0.0.1:${port1}/v1/trial/activate`, {
+      method: "POST",
+      headers: { authorization: "Bearer user-b" },
+    });
+    assert.equal(trialAttempt.status, 503);
+    assert.equal((await trialAttempt.json()).code, "CAPABILITY_UNAVAILABLE");
+    assert.equal(await store.getTrial(otherUid), null);
+
+    const deletionAttempt = await fetch(`http://127.0.0.1:${port1}/v1/account/deletion-requests`, {
+      method: "POST",
+      headers: { authorization: "Bearer user-a" },
+    });
+    assert.equal(deletionAttempt.status, 503);
+    assert.equal(await store.getDeletionRequest(uid), null);
+
+    // Non-privileged support ticket persists across restart
+    const supRes = await fetch(`http://127.0.0.1:${port1}/v1/support`, {
+      method: "POST",
+      headers: { authorization: "Bearer user-a", "content-type": "application/json" },
+      body: JSON.stringify({ category: "setup", message: "Cần hướng dẫn cài đặt", appVersion: "0.1.0" }),
+    });
+    assert.equal(supRes.status, 201);
+    ticketId = (await supRes.json()).ticketId;
+  } finally {
+    await server1.shutdown("emulator_restart");
+  }
+
+  // Restarted instance reads persisted ticket from Firestore Emulator
+  const server2 = createStandaloneServer({ config, store, authVerifier });
+  const { port: port2 } = await server2.listen();
+  try {
+    const health = await fetch(`http://127.0.0.1:${port2}/health`);
+    assert.equal(health.status, 200);
+    const list = await (await fetch(`http://127.0.0.1:${port2}/v1/admin/support`, {
+      headers: { authorization: "Bearer admin" },
+    })).json();
+    assert.ok(list.items.some(item => item.ticketId === ticketId));
+  } finally {
+    await server2.shutdown("test_done");
+    await Promise.all([
+      firestore.doc(`trials/${uid}`).delete(),
+      firestore.doc(`entitlements/${uid}`).delete(),
+      ...(ticketId ? [firestore.doc(`support/${ticketId}`).delete()] : []),
+    ]);
+  }
+});

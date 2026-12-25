@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createApiRouter, type RouterDependencies } from "./handlers.js";
+import { AuthServiceUnavailableError } from "./runtimeConfig.js";
 import type { ApiResponse, AuthContext } from "./types.js";
 import { AccountDeletionRequestedError } from "./types.js";
 import { errorResponse } from "./validation.js";
@@ -26,11 +27,22 @@ export interface RtdnPushVerifier {
   verifyPushRequest(headers: Record<string, string | undefined>): Promise<boolean>;
 }
 
+export interface HttpRequestLogEvent {
+  requestId: string;
+  method: string;
+  path: string;
+  status: number;
+  durationMs: number;
+  code?: string;
+  errorName?: string;
+}
+
 export interface HttpHandlerDependencies extends RouterDependencies {
   authVerifier: AuthTokenVerifier;
   rtdnVerifier: RtdnPushVerifier;
   allowedWebOrigins?: ReadonlySet<string>;
   maxBodyBytes?: number;
+  onRequestComplete?: (event: HttpRequestLogEvent) => void;
 }
 
 const DEFAULT_MAX_BODY_BYTES = 64 * 1024;
@@ -63,10 +75,28 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
   const maxBodyBytes = deps.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 
   return async function httpHandler(req: HttpIncomingRequest, res: HttpOutgoingResponse): Promise<void> {
+    const startedAt = Date.now();
     const requestId = `req_${randomUUID()}`;
     const headers = flattenHeaders(req.headers);
     const path = (req.url || "/").split("?")[0] ?? "/";
     const method = (req.method || "GET").toUpperCase();
+
+    const finish = (apiRes: ApiResponse, errorName?: string) => {
+      sendJson(res, apiRes);
+      if (deps.onRequestComplete) {
+        const body = apiRes.body as { code?: unknown } | undefined;
+        const code = typeof body?.code === "string" ? body.code : undefined;
+        deps.onRequestComplete({
+          requestId,
+          method,
+          path,
+          status: apiRes.status,
+          durationMs: Date.now() - startedAt,
+          code,
+          errorName,
+        });
+      }
+    };
 
     try {
       const origin = headers["origin"];
@@ -79,13 +109,13 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
         res.setHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
         if (!allowedOrigin || !WEB_METHODS.has(requestedMethod) ||
             !requestedHeaders.every(header => WEB_HEADERS.has(header))) {
-          sendJson(res, errorResponse(403, "CORS_FORBIDDEN", "Yêu cầu từ trình duyệt không được phép.", requestId));
+          finish(errorResponse(403, "CORS_FORBIDDEN", "Yêu cầu từ trình duyệt không được phép.", requestId));
           return;
         }
         res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
         res.setHeader("Access-Control-Allow-Methods", "GET, PATCH");
         res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-        sendJson(res, { status: 204, body: {} });
+        finish({ status: 204, body: {} });
         return;
       }
       if (allowedOrigin) res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
@@ -95,21 +125,21 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
       if (parsedBody === undefined && req.rawBody !== undefined) {
         const rawBytes = Buffer.isBuffer(req.rawBody) ? req.rawBody : Buffer.from(req.rawBody, "utf8");
         if (rawBytes.byteLength > maxBodyBytes) {
-          sendJson(res, errorResponse(413, "PAYLOAD_TOO_LARGE", "Dữ liệu gửi lên vượt giới hạn cho phép.", requestId));
+          finish(errorResponse(413, "PAYLOAD_TOO_LARGE", "Dữ liệu gửi lên vượt giới hạn cho phép.", requestId));
           return;
         }
         if (rawBytes.byteLength > 0) {
           try {
             parsedBody = JSON.parse(rawBytes.toString("utf8"));
           } catch {
-            sendJson(res, errorResponse(400, "INVALID_JSON", "Định dạng JSON không hợp lệ.", requestId));
+            finish(errorResponse(400, "INVALID_JSON", "Định dạng JSON không hợp lệ.", requestId));
             return;
           }
         }
       } else if (parsedBody !== undefined) {
         const approxSize = Buffer.byteLength(JSON.stringify(parsedBody), "utf8");
         if (approxSize > maxBodyBytes) {
-          sendJson(res, errorResponse(413, "PAYLOAD_TOO_LARGE", "Dữ liệu gửi lên vượt giới hạn cho phép.", requestId));
+          finish(errorResponse(413, "PAYLOAD_TOO_LARGE", "Dữ liệu gửi lên vượt giới hạn cho phép.", requestId));
           return;
         }
       }
@@ -118,7 +148,7 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
       if (method === "POST" && path === "/v1/rtdn") {
         const rtdnOk = await deps.rtdnVerifier.verifyPushRequest(headers);
         if (!rtdnOk) {
-          sendJson(res, errorResponse(401, "INVALID_RTDN_AUTH", "Xác thực sự kiện RTDN thất bại.", requestId));
+          finish(errorResponse(401, "INVALID_RTDN_AUTH", "Xác thực sự kiện RTDN thất bại.", requestId));
           return;
         }
       }
@@ -128,17 +158,17 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
       const authHeader = headers["authorization"];
       if (authHeader) {
         if (!authHeader.startsWith("Bearer ")) {
-          sendJson(res, errorResponse(401, "INVALID_AUTH_HEADER", "Tiêu đề xác thực không hợp lệ.", requestId));
+          finish(errorResponse(401, "INVALID_AUTH_HEADER", "Tiêu đề xác thực không hợp lệ.", requestId));
           return;
         }
         const token = authHeader.slice("Bearer ".length).trim();
         if (!token) {
-          sendJson(res, errorResponse(401, "INVALID_AUTH_HEADER", "Thiếu mã xác thực.", requestId));
+          finish(errorResponse(401, "INVALID_AUTH_HEADER", "Thiếu mã xác thực.", requestId));
           return;
         }
         auth = await deps.authVerifier.verifyBearerToken(token);
         if (!auth) {
-          sendJson(res, errorResponse(401, "INVALID_TOKEN", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn.", requestId));
+          finish(errorResponse(401, "INVALID_TOKEN", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn.", requestId));
           return;
         }
       }
@@ -151,14 +181,28 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
         auth,
         requestId,
       });
-      sendJson(res, apiRes);
+      finish(apiRes);
     } catch (error) {
       if (error instanceof AccountDeletionRequestedError) {
-        sendJson(res, errorResponse(403, "ACCOUNT_DELETION_REQUESTED", "Tài khoản đã được yêu cầu xóa.", requestId));
+        finish(errorResponse(403, "ACCOUNT_DELETION_REQUESTED", "Tài khoản đã được yêu cầu xóa.", requestId));
+        return;
+      }
+      if (error instanceof AuthServiceUnavailableError) {
+        finish(
+          errorResponse(
+            503,
+            "AUTH_SERVICE_UNAVAILABLE",
+            "Dịch vụ xác thực tạm thời không khả dụng. Vui lòng thử lại sau.",
+            requestId,
+            true,
+          ),
+          error.name,
+        );
         return;
       }
       // Never leak stack traces or internal exception messages to clients.
-      sendJson(res, errorResponse(500, "INTERNAL_ERROR", "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.", requestId, true));
+      const errorName = error instanceof Error ? error.name : "UnknownError";
+      finish(errorResponse(500, "INTERNAL_ERROR", "Đã xảy ra lỗi hệ thống. Vui lòng thử lại sau.", requestId, true), errorName);
     }
   };
 }

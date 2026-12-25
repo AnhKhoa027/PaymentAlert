@@ -1,0 +1,578 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AuthErrorCode, FirebaseAuthError } from "firebase-admin/auth";
+import {
+  CLOUD_FUNCTIONS_TRIGGERS,
+  InMemoryBackendStore,
+  createApiRouter,
+  createFirebaseAuthVerifier,
+  createHttpHandler,
+  createInMemoryRtdnEventDouble,
+  createManualSchedulerDouble,
+  createPlayRtdnEventAdapter,
+  createSafeLogger,
+  createStandaloneServer,
+  loadRuntimeConfig,
+  type AuthContext,
+  type HttpOutgoingResponse,
+  type PurchaseVerifier,
+} from "../src/index.js";
+
+function testConfig(overrides: Partial<NodeJS.ProcessEnv> = {}) {
+  return loadRuntimeConfig({
+    PAYMENTALERT_ENV: "local",
+    FIREBASE_PROJECT_ID: "demo-paymentalert-standalone",
+    PORT: "0",
+    PAYMENTALERT_ADMIN_WEB_ORIGINS: "http://localhost:5173",
+    PAYMENTALERT_PLAY_PRODUCT_IDS: "paymentalert_monthly,paymentalert_annual",
+    PAYMENTALERT_RATE_LIMIT_MAX: "50",
+    PAYMENTALERT_RATE_LIMIT_WINDOW_MS: "60000",
+    PAYMENTALERT_MAX_BODY_BYTES: "4096",
+    ...overrides,
+  });
+}
+
+function makeAuthVerifier(users: Record<string, AuthContext>) {
+  return {
+    async verifyBearerToken(token: string) {
+      return users[token] ?? null;
+    },
+  };
+}
+
+const quietLogger = createSafeLogger({ env: "emulator", sink: () => {} });
+
+test("standalone returns a retryable service error when Firebase Auth is unavailable", async () => {
+  const authVerifier = createFirebaseAuthVerifier({
+    async verifyIdToken() {
+      throw Object.assign(new Error("Firebase Auth connection unavailable"), { code: "app/network-error" });
+    },
+  });
+  const handle = createStandaloneServer({
+    config: testConfig(),
+    store: new InMemoryBackendStore(Date.now()),
+    authVerifier,
+    logger: quietLogger,
+  });
+  const { port } = await handle.listen();
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/entitlement`, {
+      headers: { authorization: "Bearer synthetic-token" },
+    });
+    const body = await response.json() as { code: string; retryable: boolean };
+
+    assert.equal(response.status, 503, `Received ${body.code} instead of a transient service error`);
+    assert.equal(body.retryable, true);
+  } finally {
+    await handle.shutdown("test_done");
+  }
+});
+
+test("standalone reports missing Firebase IAM permissions as a server error rather than rejecting the user session", async () => {
+  const errors = new Map<string, Error>([
+    ["iam", new FirebaseAuthError({
+      code: AuthErrorCode.INSUFFICIENT_PERMISSION,
+      message: "Firebase service account cannot look up the user",
+    })],
+    ["credentials", new FirebaseAuthError({
+      code: AuthErrorCode.INVALID_CREDENTIAL,
+      message: "Synthetic credential detail",
+    })],
+    ["unknown", new Error("Synthetic unexpected verifier failure")],
+  ]);
+  const authVerifier = createFirebaseAuthVerifier({
+    async verifyIdToken(token) {
+      throw errors.get(token);
+    },
+  });
+  const handle = createStandaloneServer({
+    config: testConfig(),
+    store: new InMemoryBackendStore(Date.now()),
+    authVerifier,
+    logger: quietLogger,
+  });
+  const { port } = await handle.listen();
+
+  try {
+    for (const [token, error] of errors) {
+      const response = await fetch(`http://127.0.0.1:${port}/v1/entitlement`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const body = await response.text();
+      assert.equal(response.status, 503, `Server-side ${token} failure must return 503`);
+      const payload = JSON.parse(body) as { code: string; retryable: boolean };
+      assert.equal(payload.code, "AUTH_SERVICE_UNAVAILABLE");
+      assert.equal(payload.retryable, true);
+      assert.ok(!body.includes(error.message));
+    }
+  } finally {
+    await handle.shutdown("test_done");
+  }
+});
+
+test("standalone /health transitions starting -> ready -> stopping and matches Cloud Functions /v1/config", async () => {
+  const store = new InMemoryBackendStore(1_700_000_000_000);
+  const logs: string[] = [];
+  const handle = createStandaloneServer({
+    config: testConfig(),
+    store,
+    authVerifier: makeAuthVerifier({}),
+    logger: createSafeLogger({ env: "emulator", sink: (line) => logs.push(line) }),
+    nowProvider: () => 1_700_000_000_000,
+    initialState: "starting",
+  });
+  const { port } = await handle.listen();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const startingHealth = await fetch(`${baseUrl}/health`);
+    assert.equal(startingHealth.status, 503);
+    assert.equal(((await startingHealth.json()) as { status: string }).status, "starting");
+
+    const startingApi = await fetch(`${baseUrl}/v1/config`);
+    assert.equal(startingApi.status, 503);
+
+    handle.setReady();
+    const readyHealth = await fetch(`${baseUrl}/health`);
+    assert.equal(readyHealth.status, 200);
+    const healthJson = (await readyHealth.json()) as {
+      status: string;
+      capabilities: { privilegedWrites: boolean; accountDeletionQueue: boolean };
+    };
+    assert.equal(healthJson.status, "ok");
+    assert.equal(healthJson.capabilities.privilegedWrites, false);
+    assert.equal(healthJson.capabilities.accountDeletionQueue, false);
+
+    // Compare /v1/config response between standalone and shared HTTP handler used by Cloud Functions
+    const standaloneCfgRes = await fetch(`${baseUrl}/v1/config`);
+    assert.equal(standaloneCfgRes.status, 200);
+    const standaloneCfg = await standaloneCfgRes.json();
+
+    let cfStatus = 0;
+    let cfBody: unknown;
+    const cfHandler = createHttpHandler({
+      store,
+      purchaseVerifier: { async verifySubscription() { throw new Error("unused"); } },
+      expectedPackageName: "vn.paymentalert.app",
+      allowedProductIds: new Set(["paymentalert_monthly"]),
+      nowProvider: () => 1_700_000_000_000,
+      authVerifier: makeAuthVerifier({}),
+      rtdnVerifier: { async verifyPushRequest() { return false; } },
+      capabilities: { privilegedWrites: true, accountDeletionQueue: true },
+    });
+    const mockRes: HttpOutgoingResponse = {
+      status(code) { cfStatus = code; return mockRes; },
+      setHeader() {},
+      json(payload) { cfBody = payload; },
+    };
+    await cfHandler({ method: "GET", url: "/v1/config", headers: {} }, mockRes);
+    assert.equal(cfStatus, 200);
+    assert.deepEqual(standaloneCfg, cfBody);
+  } finally {
+    await handle.shutdown("test_done");
+  }
+  assert.equal(handle.getState(), "stopping");
+  assert.ok(logs.some((l) => l.includes("server_listening")));
+  assert.ok(logs.some((l) => l.includes("server_stopped")));
+});
+
+test("standalone enforces auth, UID isolation, RBAC, and allows safe support tickets", async () => {
+  const now = 1_700_000_000_000;
+  const store = new InMemoryBackendStore(now);
+  await store.activateTrial({
+    uid: "uid-a",
+    activatedAtMs: now,
+    expiresAtMs: now + 7 * 86_400_000,
+    source: "user_explicit_activation",
+  });
+
+  const handle = createStandaloneServer({
+    config: testConfig(),
+    store,
+    authVerifier: makeAuthVerifier({
+      "tok-a": { uid: "uid-a", authTimeSeconds: Math.floor(now / 1000) },
+      "tok-b": { uid: "uid-b", authTimeSeconds: Math.floor(now / 1000) },
+      "tok-admin": { uid: "uid-admin", role: "super_admin", authTimeSeconds: Math.floor(now / 1000) },
+    }),
+    logger: quietLogger,
+    nowProvider: () => now,
+  });
+  const { port } = await handle.listen();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    // Missing/invalid/revoked token -> 401
+    assert.equal((await fetch(`${baseUrl}/v1/entitlement`)).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/v1/entitlement`, { headers: { authorization: "Bearer revoked-token" } })).status,
+      401,
+    );
+
+    // UID isolation
+    const entA = (await (
+      await fetch(`${baseUrl}/v1/entitlement`, { headers: { authorization: "Bearer tok-a" } })
+    ).json()) as { uid: string; state: string; revision: number };
+    assert.equal(entA.uid, "uid-a");
+    assert.equal(entA.state, "TRIAL_ACTIVE");
+    assert.equal(entA.revision, 1);
+
+    const entB = (await (
+      await fetch(`${baseUrl}/v1/entitlement`, { headers: { authorization: "Bearer tok-b" } })
+    ).json()) as { uid: string; state: string; revision: number };
+    assert.equal(entB.uid, "uid-b");
+    assert.equal(entB.state, "TRIAL_ELIGIBLE");
+    assert.equal(entB.revision, 0);
+
+    // RBAC
+    assert.equal(
+      (await fetch(`${baseUrl}/v1/admin/overview`, { headers: { authorization: "Bearer tok-a" } })).status,
+      403,
+    );
+    const overviewRes = await fetch(`${baseUrl}/v1/admin/overview`, {
+      headers: { authorization: "Bearer tok-admin" },
+    });
+    assert.equal(overviewRes.status, 200);
+    assert.equal(((await overviewRes.json()) as { bankingTransactionsAccessible: boolean }).bankingTransactionsAccessible, false);
+
+    // Support submission allowed (writes only `support`), blocks sensitive data
+    const badSupport = await fetch(`${baseUrl}/v1/support`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-a", "content-type": "application/json" },
+      body: JSON.stringify({ category: "bug", message: "Ma OTP 123456" }),
+    });
+    assert.equal(badSupport.status, 400);
+
+    const okSupport = await fetch(`${baseUrl}/v1/support`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-a", "content-type": "application/json" },
+      body: JSON.stringify({ category: "setup", message: "Cần hướng dẫn cài đặt", appVersion: "0.1.0" }),
+    });
+    assert.equal(okSupport.status, 201);
+  } finally {
+    await handle.shutdown("test_done");
+  }
+});
+
+test("standalone blocks privileged writes and deletion queue with 503 CAPABILITY_UNAVAILABLE before side effects", async () => {
+  const now = 1_700_000_000_000;
+  const store = new InMemoryBackendStore(now);
+  await store.createSupportTicket({
+    ticketId: "aaaaaaaa-0000-0000-0000-000000000001",
+    uid: "uid-a",
+    category: "setup",
+    message: "Cần hướng dẫn cài đặt",
+    appVersion: "0.1.0",
+    diagnosticConsent: false,
+    status: "OPEN",
+    createdAtMs: now,
+  });
+
+  let verifierCalls = 0;
+  const verifier: PurchaseVerifier = {
+    async verifySubscription() {
+      verifierCalls++;
+      throw new Error("Should never be called when privilegedWrites=false");
+    },
+  };
+
+  const handle = createStandaloneServer({
+    config: testConfig(),
+    store,
+    purchaseVerifier: verifier,
+    authVerifier: makeAuthVerifier({
+      "tok-user": { uid: "uid-a", authTimeSeconds: Math.floor(now / 1000) },
+      "tok-admin": { uid: "uid-admin", role: "super_admin", authTimeSeconds: Math.floor(now / 1000) },
+    }),
+    rtdnVerifier: { async verifyPushRequest(h) { return h["x-pubsub-auth"] === "ok"; } },
+    logger: quietLogger,
+    nowProvider: () => now,
+  });
+  const { port } = await handle.listen();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    // Unauth / unauthorized still return 401 / 403 first
+    assert.equal((await fetch(`${baseUrl}/v1/trial/activate`, { method: "POST" })).status, 401);
+    assert.equal(
+      (await fetch(`${baseUrl}/v1/admin/banks/mbbank`, {
+        method: "PATCH",
+        headers: { authorization: "Bearer tok-user", "content-type": "application/json" },
+        body: JSON.stringify({ status: "DISABLED", reason: "CORRECTION" }),
+      })).status,
+      403,
+    );
+    assert.equal((await fetch(`${baseUrl}/v1/rtdn`, { method: "POST", body: "{}" })).status, 401);
+
+    const blockedCalls = [
+      fetch(`${baseUrl}/v1/trial/activate`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-user" },
+      }),
+      fetch(`${baseUrl}/v1/purchases/verify`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-user", "content-type": "application/json" },
+        body: JSON.stringify({
+          purchaseToken: "tok_synthetic_1234567890",
+          productId: "paymentalert_monthly",
+          packageName: "vn.paymentalert.app",
+        }),
+      }),
+      fetch(`${baseUrl}/v1/rtdn`, {
+        method: "POST",
+        headers: { "x-pubsub-auth": "ok", "content-type": "application/json" },
+        body: JSON.stringify({
+          purchaseToken: "tok_synthetic_1234567890",
+          packageName: "vn.paymentalert.app",
+          eventTimeMs: now,
+        }),
+      }),
+      fetch(`${baseUrl}/v1/admin/banks/mbbank`, {
+        method: "PATCH",
+        headers: { authorization: "Bearer tok-admin", "content-type": "application/json" },
+        body: JSON.stringify({ status: "DISABLED", reason: "CORRECTION" }),
+      }),
+      fetch(`${baseUrl}/v1/admin/support/aaaaaaaa-0000-0000-0000-000000000001`, {
+        method: "PATCH",
+        headers: { authorization: "Bearer tok-admin", "content-type": "application/json" },
+        body: JSON.stringify({ status: "CLOSED", reason: "RESOLUTION" }),
+      }),
+      fetch(`${baseUrl}/v1/account/deletion-requests`, {
+        method: "POST",
+        headers: { authorization: "Bearer tok-user" },
+      }),
+    ];
+
+    for (const promise of blockedCalls) {
+      const res = await promise;
+      assert.equal(res.status, 503);
+      const body = (await res.json()) as { code: string; retryable: boolean };
+      assert.equal(body.code, "CAPABILITY_UNAVAILABLE");
+      assert.equal(body.retryable, false);
+    }
+
+    assert.equal(verifierCalls, 0);
+    assert.equal(await store.getTrial("uid-a"), null);
+    assert.equal(await store.getDeletionRequest("uid-a"), null);
+    assert.deepEqual(await store.listAuditEvents(), []);
+    assert.equal((await store.listSupportTickets())[0]?.status, "OPEN");
+    assert.equal((await store.getPublicConfig()).banks.find((b) => b.bankId === "mbbank")?.status, "EXPERIMENTAL");
+  } finally {
+    await handle.shutdown("test_done");
+  }
+});
+
+test("standalone enforces body limit, rate limit, and preserves state across restart", async () => {
+  const sharedStore = new InMemoryBackendStore(1_700_000_000_000);
+  const authVerifier = makeAuthVerifier({
+    "tok-a": { uid: "uid-a", authTimeSeconds: 1_700_000_000 },
+  });
+
+  // Instance 1: write a support ticket, test payload limit & rate limit
+  const first = createStandaloneServer({
+    config: testConfig({ PAYMENTALERT_RATE_LIMIT_MAX: "4", PAYMENTALERT_MAX_BODY_BYTES: "1024" }),
+    store: sharedStore,
+    authVerifier,
+    logger: quietLogger,
+  });
+  const addr1 = await first.listen();
+  const base1 = `http://127.0.0.1:${addr1.port}`;
+  try {
+    const oversized = await fetch(`${base1}/v1/support`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-a", "content-type": "application/json" },
+      body: JSON.stringify({ data: "x".repeat(2048) }),
+    });
+    assert.equal(oversized.status, 413);
+
+    const created = await fetch(`${base1}/v1/support`, {
+      method: "POST",
+      headers: { authorization: "Bearer tok-a", "content-type": "application/json" },
+      body: JSON.stringify({ category: "speech", message: "Cần hỗ trợ giọng đọc", appVersion: "0.1.0" }),
+    });
+    assert.equal(created.status, 201);
+
+    assert.equal((await fetch(`${base1}/v1/config`)).status, 200);
+    assert.equal((await fetch(`${base1}/v1/config`)).status, 200);
+    const limited = await fetch(`${base1}/v1/config`);
+    assert.equal(limited.status, 429);
+    assert.ok(limited.headers.get("retry-after"));
+    // /health is never throttled
+    assert.equal((await fetch(`${base1}/health`)).status, 200);
+  } finally {
+    await first.shutdown("restart");
+  }
+
+  // Instance 2 (cold start recovery / restart): ticket still present in backing store
+  const second = createStandaloneServer({
+    config: testConfig({ PAYMENTALERT_RATE_LIMIT_MAX: "10" }),
+    store: sharedStore,
+    authVerifier: makeAuthVerifier({
+      "tok-support": { uid: "uid-sup", role: "support_admin", authTimeSeconds: 1_700_000_000 },
+    }),
+    logger: quietLogger,
+  });
+  const addr2 = await second.listen();
+  try {
+    const listRes = await fetch(`http://127.0.0.1:${addr2.port}/v1/admin/support`, {
+      headers: { authorization: "Bearer tok-support" },
+    });
+    assert.equal(listRes.status, 200);
+    const body = (await listRes.json()) as { items: Array<{ category: string }> };
+    assert.equal(body.items.length, 1);
+    assert.equal(body.items[0]?.category, "speech");
+  } finally {
+    await second.shutdown("test_done");
+  }
+});
+
+test("an allowed browser origin can read the standalone rate-limit response", async () => {
+  const origin = "http://localhost:5173";
+  const handle = createStandaloneServer({
+    config: testConfig({ PAYMENTALERT_RATE_LIMIT_MAX: "1" }),
+    store: new InMemoryBackendStore(),
+    authVerifier: makeAuthVerifier({}),
+    logger: quietLogger,
+  });
+  const { port } = await handle.listen();
+  try {
+    const endpoint = `http://127.0.0.1:${port}/v1/config`;
+    const first = await fetch(endpoint, { headers: { Origin: origin } });
+    assert.equal(first.status, 200);
+    assert.equal(first.headers.get("access-control-allow-origin"), origin);
+    await first.text();
+
+    const limited = await fetch(endpoint, { headers: { Origin: origin } });
+
+    assert.equal(limited.status, 429);
+    assert.equal((await limited.json()).code, "RATE_LIMITED");
+    assert.equal(limited.headers.get("access-control-allow-origin"), origin);
+  } finally {
+    await handle.shutdown("test_done");
+  }
+});
+
+test("standalone logs omit sensitive values from unknown request paths", async () => {
+  const logs: string[] = [];
+  const sensitiveValue = "synthetic_private_value_7f84";
+  const handle = createStandaloneServer({
+    config: testConfig(),
+    store: new InMemoryBackendStore(),
+    authVerifier: makeAuthVerifier({}),
+    logger: createSafeLogger({ sink: (line) => logs.push(line) }),
+  });
+  const { port } = await handle.listen();
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/unknown/${sensitiveValue}`);
+    await response.text();
+
+    assert.ok(logs.some((line) => JSON.parse(line).event === "http_request"));
+    assert.ok(logs.every((line) => !line.includes(sensitiveValue)));
+  } finally {
+    await handle.shutdown("test_done");
+  }
+});
+
+test("event and scheduler adapters separate Pub/Sub and cron triggers from HTTP server", async () => {
+  assert.equal(CLOUD_FUNCTIONS_TRIGGERS.find((t) => t.name === "api")?.portability, "portable_http");
+  assert.equal(CLOUD_FUNCTIONS_TRIGGERS.find((t) => t.name === "playRtdn")?.portability, "requires_event_adapter");
+  assert.equal(CLOUD_FUNCTIONS_TRIGGERS.find((t) => t.name === "processAccountDeletions")?.portability, "requires_scheduler_adapter");
+
+  const store = new InMemoryBackendStore(1_700_000_000_000);
+  const router = createApiRouter({
+    store,
+    purchaseVerifier: { async verifySubscription() { throw new Error("unused"); } },
+    expectedPackageName: "vn.paymentalert.app",
+    allowedProductIds: new Set(["paymentalert_monthly"]),
+  });
+  const eventDouble = createInMemoryRtdnEventDouble(createPlayRtdnEventAdapter(router));
+  await eventDouble.publish({
+    eventId: "evt_1",
+    data: {
+      packageName: "vn.paymentalert.app",
+      eventTimeMillis: "1700000000000",
+      subscriptionNotification: { notificationType: 2, purchaseToken: "tok_synthetic_unknown" },
+    },
+  });
+  assert.deepEqual(eventDouble.processed, ["evt_1"]);
+  assert.deepEqual(eventDouble.failed, []);
+
+  let deleted = 0;
+  const schedulerDouble = createManualSchedulerDouble({
+    async runOnce() { deleted++; },
+  });
+  await schedulerDouble.trigger();
+  await schedulerDouble.trigger();
+  assert.equal(schedulerDouble.getRuns(), 2);
+  assert.equal(deleted, 2);
+});
+
+test("standalone attaches allowlisted CORS headers on early 429, 413, and 503 responses and redacts unknown URLs in logs", async () => {
+  const logs: string[] = [];
+  const handle = createStandaloneServer({
+    config: testConfig({
+      PAYMENTALERT_ADMIN_WEB_ORIGINS: "http://localhost:5173",
+      PAYMENTALERT_RATE_LIMIT_MAX: "2",
+      PAYMENTALERT_MAX_BODY_BYTES: "1024",
+    }),
+    store: new InMemoryBackendStore(1_700_000_000_000),
+    authVerifier: makeAuthVerifier({}),
+    logger: createSafeLogger({ env: "emulator", sink: (line) => logs.push(line) }),
+    initialState: "starting",
+  });
+  const { port } = await handle.listen();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    // 503 starting with allowed origin
+    const startingAllowed = await fetch(`${baseUrl}/v1/config`, {
+      headers: { origin: "http://localhost:5173" },
+    });
+    assert.equal(startingAllowed.status, 503);
+    assert.equal(startingAllowed.headers.get("access-control-allow-origin"), "http://localhost:5173");
+    assert.match(startingAllowed.headers.get("vary") ?? "", /Origin/i);
+
+    // 503 starting with untrusted origin must NOT reflect ACAO
+    const startingDenied = await fetch(`${baseUrl}/v1/config`, {
+      headers: { origin: "http://evil.example.test" },
+    });
+    assert.equal(startingDenied.status, 503);
+    assert.equal(startingDenied.headers.get("access-control-allow-origin"), null);
+
+    handle.setReady();
+
+    // 413 payload too large with allowed origin
+    const tooLarge = await fetch(`${baseUrl}/v1/support`, {
+      method: "POST",
+      headers: { origin: "http://localhost:5173", "content-type": "application/json" },
+      body: JSON.stringify({ data: "x".repeat(2048) }),
+    });
+    assert.equal(tooLarge.status, 413);
+    assert.equal(tooLarge.headers.get("access-control-allow-origin"), "http://localhost:5173");
+    assert.match(tooLarge.headers.get("vary") ?? "", /Origin/i);
+
+    // Hit unknown route with sensitive value in URL path
+    const unknownRes = await fetch(`${baseUrl}/v1/SYNTHETIC_SECRET_VALUE_99999`, {
+      headers: { origin: "http://localhost:5173" },
+    });
+    assert.equal(unknownRes.status, 404);
+
+    // 429 rate limited with allowed origin
+    const limitedAllowed = await fetch(`${baseUrl}/v1/config`, {
+      headers: { origin: "http://localhost:5173" },
+    });
+    assert.equal(limitedAllowed.status, 429);
+    assert.equal(limitedAllowed.headers.get("access-control-allow-origin"), "http://localhost:5173");
+    assert.match(limitedAllowed.headers.get("vary") ?? "", /Origin/i);
+    assert.ok(limitedAllowed.headers.get("retry-after"));
+
+    // 429 rate limited with untrusted origin must NOT reflect ACAO
+    const limitedDenied = await fetch(`${baseUrl}/v1/config`, {
+      headers: { origin: "http://evil.example.test" },
+    });
+    assert.equal(limitedDenied.status, 429);
+    assert.equal(limitedDenied.headers.get("access-control-allow-origin"), null);
+
+    const joinedLogs = logs.join("\n");
+    assert.ok(!joinedLogs.includes("SYNTHETIC_SECRET_VALUE_99999"));
+    assert.ok(joinedLogs.includes('"/unknown"'));
+  } finally {
+    await handle.shutdown("test_done");
+  }
+});
