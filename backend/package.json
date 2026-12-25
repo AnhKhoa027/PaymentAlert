@@ -7,9 +7,12 @@
   "main": "dist/src/firebaseFunctions.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:prod": "tsc -p tsconfig.build.json",
+    "start": "node dist/src/standalone.js",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
-    "test:firestore": "npm run build && node --test tests/firestoreEmulator.integration.mjs"
+    "test:firestore": "npm run build && node --test tests/firestoreEmulator.integration.mjs",
+    "test:auth": "npm run build && node --test tests/authEmulator.integration.mjs"
   },
   "engines": {
     "node": "22"

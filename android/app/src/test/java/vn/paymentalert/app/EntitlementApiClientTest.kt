@@ -14,6 +14,7 @@ import vn.paymentalert.app.data.remote.SupportTopic
 import vn.paymentalert.engine.model.EntitlementState
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 
 class EntitlementApiClientTest {
     @Test
@@ -181,5 +182,119 @@ class EntitlementApiClientTest {
         val res2 = configured.activateTrial("")
         assertTrue(res2 is ApiResult.Error)
         assertEquals("UNAUTHENTICATED", (res2 as ApiResult.Error).code)
+    }
+
+    @Test
+    fun retriesBoundedlyOnIdempotentGetColdStartTimeoutAndRecovers() = runTest {
+        var calls = 0
+        val okBody = """{"uid":"u1","revision":2,"state":"TRIAL_ACTIVE","validUntilMs":5000,"serverTimeMs":1000,"offlineCacheMaxAgeSec":60}"""
+        val client = EntitlementApiClient(
+            baseUrlProvider = { "https://api.example.test" },
+            maxGetAttempts = 2,
+            retryDelayMs = 0L,
+        ) { target ->
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getInputStream() = okBody.byteInputStream()
+                override fun getResponseCode(): Int {
+                    calls++
+                    if (calls == 1) throw SocketTimeoutException("cold start")
+                    return 200
+                }
+            }
+        }
+        val res = client.fetchEntitlement("synthetic-token")
+        assertTrue(res is ApiResult.Success)
+        assertEquals(2, calls)
+        assertEquals("u1", (res as ApiResult.Success).data.ownerUid)
+    }
+
+    @Test
+    fun doesNotRetryCapabilityUnavailableOrAuthRevocationOrNonIdempotentPost() = runTest {
+        var calls = 0
+        var status = 503
+        var errorBody = """{"code":"CAPABILITY_UNAVAILABLE","message":"disabled","requestId":"r1","retryable":false}"""
+        val client = EntitlementApiClient(
+            baseUrlProvider = { "https://api.example.test" },
+            maxGetAttempts = 3,
+            retryDelayMs = 0L,
+        ) { target ->
+            object : HttpURLConnection(target) {
+                private val out = ByteArrayOutputStream()
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = out
+                override fun getErrorStream() = errorBody.byteInputStream()
+                override fun getResponseCode(): Int {
+                    calls++
+                    return status
+                }
+            }
+        }
+
+        // 503 CAPABILITY_UNAVAILABLE (retryable=false) must NOT retry
+        val capErr = client.fetchEntitlement("tok") as ApiResult.Error
+        assertEquals("CAPABILITY_UNAVAILABLE", capErr.code)
+        assertFalse(capErr.retryable)
+        assertEquals(1, calls)
+
+        // 401 revocation must NOT retry
+        calls = 0
+        status = 401
+        errorBody = """{"code":"INVALID_TOKEN","message":"revoked","requestId":"r2","retryable":false}"""
+        val authErr = client.fetchEntitlement("tok") as ApiResult.Error
+        assertEquals(401, authErr.httpStatus)
+        assertEquals(1, calls)
+
+        // POST /v1/trial/activate must NOT retry even on transient 503
+        calls = 0
+        status = 503
+        errorBody = """{"code":"BACKEND_UNAVAILABLE","message":"busy","requestId":"r3","retryable":true}"""
+        val postErr = client.activateTrial("tok") as ApiResult.Error
+        assertEquals("BACKEND_UNAVAILABLE", postErr.code)
+        assertEquals(1, calls)
+
+        // GET on persistent 503 stops after maxGetAttempts (3)
+        calls = 0
+        val exhausted = client.fetchEntitlement("tok") as ApiResult.Error
+        assertEquals("BACKEND_UNAVAILABLE", exhausted.code)
+        assertTrue(exhausted.retryable)
+        assertEquals(3, calls)
+
+        // 429 RATE_LIMITED must NOT retry
+        calls = 0
+        status = 429
+        errorBody = """{"code":"RATE_LIMITED","message":"slow down","requestId":"r4","retryable":true}"""
+        val rateErr = client.fetchEntitlement("tok") as ApiResult.Error
+        assertEquals("RATE_LIMITED", rateErr.code)
+        assertEquals(429, rateErr.httpStatus)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun reportsTimeoutWhenColdStartExceedsMaxAttempts() = runTest {
+        var calls = 0
+        val client = EntitlementApiClient(
+            baseUrlProvider = { "https://api.example.test" },
+            maxGetAttempts = 2,
+            retryDelayMs = 0L,
+        ) { target ->
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getResponseCode(): Int {
+                    calls++
+                    throw SocketTimeoutException("timeout")
+                }
+            }
+        }
+        val err = client.fetchEntitlement("tok") as ApiResult.Error
+        assertEquals("NETWORK_TIMEOUT", err.code)
+        assertTrue(err.retryable)
+        assertEquals(2, calls)
     }
 }

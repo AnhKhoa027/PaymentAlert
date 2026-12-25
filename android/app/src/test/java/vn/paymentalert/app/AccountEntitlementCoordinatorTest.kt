@@ -264,4 +264,31 @@ class AccountEntitlementCoordinatorTest {
         assertEquals(revoked, cached.state)
         assertEquals(2L, cached.revision)
     }
+
+    @Test
+    fun transientAuthServiceOutagePreservesValidCacheWhileUnauthorizedClearsIt() = runTest {
+        coordinator.refresh { snapshot(1) }
+        val lease = cached
+        val outage = coordinator.refresh {
+            ApiResult.Error("AUTH_SERVICE_UNAVAILABLE", "temp", httpStatus = 503, retryable = true)
+        }
+        assertEquals(503, (outage as ApiResult.Error).httpStatus)
+        val verifiedDuringOutage = coordinator.verifiedNow(lease)
+        assertNotNull(verifiedDuringOutage)
+        assertEquals(
+            true,
+            vn.paymentalert.engine.entitlement.EntitlementStateMachine.canProcessNotifications(
+                lease,
+                verifiedDuringOutage!!,
+            ),
+        )
+        assertEquals(0, accessLost)
+
+        val denied = coordinator.refresh {
+            ApiResult.Error("INVALID_TOKEN", "revoked", httpStatus = 401, retryable = false)
+        }
+        assertEquals(401, (denied as ApiResult.Error).httpStatus)
+        assertNull(coordinator.verifiedNow(lease))
+        assertEquals(1, accessLost)
+    }
 }
