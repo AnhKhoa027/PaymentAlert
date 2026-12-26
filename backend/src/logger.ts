@@ -22,6 +22,8 @@ export interface SafeLogger {
 
 const KNOWN_EXACT_ROUTES: ReadonlySet<string> = new Set([
   "/health",
+  "/ready",
+  "/v1/account",
   "/v1/config",
   "/v1/entitlement",
   "/v1/trial/activate",

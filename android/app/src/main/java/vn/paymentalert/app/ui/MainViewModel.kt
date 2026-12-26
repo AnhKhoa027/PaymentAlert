@@ -521,14 +521,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var supportAccount: AccountIdentity? = null
+    private val supportRetryKeys = mutableMapOf<SupportTopic, String>()
+
     fun submitSupport(topic: SupportTopic) {
-        val uid = app.session.currentUid ?: return
+        val account = app.session.currentAccount ?: return
         if (!_supportInProgress.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
             try {
-                val token = app.session.idTokenFor(uid)
-                val result = app.entitlementApiClient.submitSupport(token, topic, BuildConfig.VERSION_NAME)
-                if (app.session.currentUid == uid) {
+                if (supportAccount != account) {
+                    supportRetryKeys.clear()
+                    supportAccount = account
+                }
+                val token = app.session.idTokenFor(account.uid)
+                if (app.session.currentAccount != account) return@launch
+                val key = supportRetryKeys.getOrPut(topic) { UUID.randomUUID().toString() }
+                val result = app.entitlementApiClient.submitSupport(token, topic, BuildConfig.VERSION_NAME, key)
+                if (result is ApiResult.Success || (result is ApiResult.Error && !result.retryable && result.code != "INVALID_RESPONSE")) {
+                    supportRetryKeys.remove(topic)
+                }
+                if (app.session.currentAccount == account) {
                     _toastMessage.value = when (result) {
                         is ApiResult.Error -> result.messageVi
                         is ApiResult.Success -> "Đã gửi yêu cầu hỗ trợ. Mã yêu cầu: ${result.data}"
@@ -537,7 +549,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (app.session.currentUid == uid) {
+                if (app.session.currentAccount == account) {
                     _toastMessage.value = "Không thể xác thực để gửi yêu cầu. Vui lòng thử lại."
                 }
             } finally {

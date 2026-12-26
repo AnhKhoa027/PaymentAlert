@@ -11,6 +11,7 @@ export interface HttpIncomingRequest {
   headers: Record<string, string | string[] | undefined>;
   rawBody?: string | Buffer;
   body?: unknown;
+  signal?: AbortSignal;
 }
 
 export interface HttpOutgoingResponse {
@@ -82,6 +83,7 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
     const method = (req.method || "GET").toUpperCase();
 
     const finish = (apiRes: ApiResponse, errorName?: string) => {
+      if (req.signal?.aborted) return;
       sendJson(res, apiRes);
       if (deps.onRequestComplete) {
         const body = apiRes.body as { code?: unknown } | undefined;
@@ -173,6 +175,7 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
         }
       }
 
+      if (req.signal?.aborted) return;
       const apiRes = await router({
         method,
         path,

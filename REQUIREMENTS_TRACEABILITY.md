@@ -1,5 +1,16 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #16
+
+| Yêu cầu | Mã nguồn và bằng chứng |
+|---|---|
+| Backend tin cậy, UID và vai trò | `AGENTS.md`, `runtimeConfig.ts`, `handlers.ts`, Firestore Rules tests và RBAC tests. |
+| Bootstrap, trial một lần, thuê bao, bank, ticket, audit | `firestoreStore.ts`, `entitlement.ts`, `backend.test.ts`, `standalone.test.ts`, hai integration suite trong `backend/tests`. |
+| Xóa, retry, fencing | `accountDeletion.ts`, `worker:deletions`, transaction tombstone và kiểm thử retry song song trên Firestore Emulator. |
+| Local/dev/prod và vận hành | `compose.yaml`, `runtimeConfig.ts`, `standalone.ts` và [hướng dẫn vận hành](docs/HOSTING_DEPLOYMENT_GUIDE.md). |
+| Phiên Android và phản hồi cũ | `FirebaseSession.kt`, `EntitlementApiClient.kt`, `AccountEntitlementCoordinator.kt` và JVM tests tương ứng. |
+| Quality Gate | [Kết quả từng bộ test và phạm vi chưa nghiệm thu](docs/TEST_RESULTS.md). |
+
 ## Pipeline #12
 
 | Task | Thay đổi và bằng chứng |

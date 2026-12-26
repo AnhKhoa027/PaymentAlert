@@ -1,0 +1,37 @@
+services:
+  emulators:
+    build:
+      context: .
+      target: emulators
+    ports:
+      - "127.0.0.1:9099:9099"
+      - "127.0.0.1:8080:8080"
+  api:
+    build: .
+    init: true
+    depends_on:
+      - emulators
+    environment: &backend_env
+      PAYMENTALERT_ENV: emulator
+      FIREBASE_PROJECT_ID: demo-paymentalert-local
+      FIREBASE_AUTH_EMULATOR_HOST: emulators:9099
+      FIRESTORE_EMULATOR_HOST: emulators:8080
+      HOST: 0.0.0.0
+      PORT: 8787
+      PAYMENTALERT_ACCOUNT_DELETION_QUEUE: ${PAYMENTALERT_ACCOUNT_DELETION_QUEUE:-false}
+      PAYMENTALERT_ADMIN_WEB_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    ports:
+      - "127.0.0.1:8787:8787"
+  deletion-worker:
+    build: .
+    profiles: ["deletions"]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment: *backend_env
+    command: ["node", "dist/src/standalone.js", "--process-deletions"]

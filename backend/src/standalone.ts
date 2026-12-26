@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { deleteApp, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
+import { createAccountDeletionJobRunner } from "./eventAdapters.js";
 import { FirestoreBackendStore } from "./firestoreStore.js";
 import {
   createHttpHandler,
@@ -34,6 +35,7 @@ export interface StandaloneServerOptions {
   nowProvider?: () => number;
   initialState?: ServerLifecycleState;
   onCleanup?: () => Promise<void>;
+  checkReadiness?: () => Promise<void>;
 }
 
 export interface StandaloneServerHandle {
@@ -136,33 +138,46 @@ function resolveClientKey(req: IncomingMessage, trustProxy: boolean): string {
   if (trustProxy) {
     const forwarded = req.headers["x-forwarded-for"];
     const first = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-    const ip = first?.split(",")[0]?.trim();
+    // One trusted proxy appends the address of its peer.
+    const ip = first?.split(",").at(-1)?.trim();
     if (ip) return ip;
   }
   return req.socket.remoteAddress ?? "unknown";
 }
 
-/**
- * Standalone Node.js HTTP server sharing the exact same `/v1` router and HTTP adapter
- * as Firebase Cloud Functions.
- *
- * Per AGENTS.md rule 5, privileged writes to `entitlements`, `trials`, `purchases`,
- * and `adminAudit` (and queueing account deletions without an authorized worker)
- * stay strictly disabled (`503 CAPABILITY_UNAVAILABLE`, `retryable: false`) on the
- * standalone runtime until policy approval is explicitly granted.
- */
+/** Trusted HTTP runtime sharing the authenticated `/v1` router with Cloud Functions. */
 export function createStandaloneServer(options: StandaloneServerOptions): StandaloneServerHandle {
   const { config } = options;
   const logger = options.logger ?? createSafeLogger({ env: config.env });
   const startedAtMs = Date.now();
   let state: ServerLifecycleState = options.initialState ?? "ready";
   let shutdownPromise: Promise<void> | null = null;
+  const activeRequests = new Set<Promise<void>>();
+  let readinessProbe: Promise<boolean> | undefined;
+  let lastReadiness: { ok: boolean; checkedAt: number } | undefined;
+
+  function checkReadiness(): Promise<boolean> {
+    if (lastReadiness && Date.now() - lastReadiness.checkedAt < 1_000) {
+      return Promise.resolve(lastReadiness.ok);
+    }
+    readinessProbe ??= Promise.resolve()
+      .then(() => options.checkReadiness?.())
+      .then(() => true, () => false)
+      .then(ok => {
+        lastReadiness = { ok, checkedAt: Date.now() };
+        readinessProbe = undefined;
+        return ok;
+      });
+    return readinessProbe;
+  }
 
   const rateLimiter = createRateLimiter({
     maxRequests: config.rateLimitMaxRequests,
     windowMs: config.rateLimitWindowMs,
   });
 
+  const playEvents = config.env === "emulator" && options.purchaseVerifier !== undefined;
+  const capabilities = { privilegedWrites: true, accountDeletionQueue: config.accountDeletionQueue };
   const apiHandler = createHttpHandler({
     store: options.store,
     purchaseVerifier: options.purchaseVerifier ?? new UnconfiguredPlayPurchaseVerifier(),
@@ -173,8 +188,7 @@ export function createStandaloneServer(options: StandaloneServerOptions): Standa
     maxBodyBytes: config.maxBodyBytes,
     authVerifier: options.authVerifier,
     rtdnVerifier: options.rtdnVerifier ?? { verifyPushRequest: async () => false },
-    // Fail-closed write barrier for standalone runtime pending AGENTS.md policy decision.
-    capabilities: { privilegedWrites: false, accountDeletionQueue: false },
+    capabilities: { ...capabilities, playEvents },
     onRequestComplete: (event) => {
       if (event.status >= 500) {
         logger.error({ event: "http_request", ...event });
@@ -195,13 +209,27 @@ export function createStandaloneServer(options: StandaloneServerOptions): Standa
         env: config.env,
         projectId: config.firebaseProjectId,
         runtime: "standalone-node",
-        capabilities: {
-          privilegedWrites: false,
-          accountDeletionQueue: false,
-        },
+        capabilities,
         uptimeSec,
       };
       writeJsonResponse(res, state === "ready" ? 200 : 503, body);
+      return;
+    }
+
+    if (method === "GET" && path === "/ready") {
+      const timer = setTimeout(() => writeJsonResponse(res, 503, { status: "unavailable" }),
+        Math.min(config.requestTimeoutMs, 3_000));
+      try {
+        if (state !== "ready") {
+          writeJsonResponse(res, 503, { status: state });
+          return;
+        }
+        const servicesReady = await checkReadiness();
+        const ready = servicesReady && handle.getState() === "ready";
+        writeJsonResponse(res, ready ? 200 : 503, { status: ready ? "ready" : "unavailable" });
+      } finally {
+        clearTimeout(timer);
+      }
       return;
     }
 
@@ -257,22 +285,31 @@ export function createStandaloneServer(options: StandaloneServerOptions): Standa
       return;
     }
 
-    await apiHandler(
-      {
-        method,
-        url: req.url ?? "/",
-        headers: req.headers,
-        rawBody,
-      },
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort();
+      const err = errorResponse(504, "REQUEST_TIMEOUT", "Máy chủ xử lý quá lâu. Vui lòng thử lại.", `req_${randomUUID()}`, true);
+      writeJsonResponse(res, err.status, err.body);
+      logger.warn({ event: "http_request", requestId: err.body.requestId, method, path, status: 504, code: "REQUEST_TIMEOUT" });
+    }, config.requestTimeoutMs);
+    const work = apiHandler(
+      { method, url: req.url ?? "/", headers: req.headers, rawBody, signal: deadline.signal },
       createNodeResponseAdapter(res),
     );
+    activeRequests.add(work);
+    try {
+      await work;
+    } finally {
+      activeRequests.delete(work);
+      clearTimeout(timer);
+    }
   });
 
   server.requestTimeout = config.requestTimeoutMs;
   server.headersTimeout = Math.min(config.requestTimeoutMs, 10_000);
   server.keepAliveTimeout = 5_000;
 
-  return {
+  const handle: StandaloneServerHandle = {
     server,
     getState: () => state,
     setReady: () => {
@@ -310,8 +347,10 @@ export function createStandaloneServer(options: StandaloneServerOptions): Standa
           }, config.shutdownTimeoutMs);
           timer.unref();
           server.close(() => {
-            clearTimeout(timer);
-            resolve();
+            void Promise.allSettled(activeRequests).then(() => {
+              clearTimeout(timer);
+              resolve();
+            });
           });
         });
         if (options.onCleanup) {
@@ -322,24 +361,44 @@ export function createStandaloneServer(options: StandaloneServerOptions): Standa
       return shutdownPromise;
     },
   };
+  return handle;
 }
 
 async function runMain(): Promise<void> {
   const config = loadRuntimeConfig(process.env);
   const logger = createSafeLogger({ env: config.env });
+  if (config.env === "local" && (!process.env.FIREBASE_AUTH_EMULATOR_HOST || !process.env.FIRESTORE_EMULATOR_HOST)) {
+    throw new Error("The local runtime requires both Firebase emulator endpoints.");
+  }
 
   const app: App = initializeApp({ projectId: config.firebaseProjectId });
   const db = getFirestore(app);
   const auth = getAuth(app);
-
+  if (process.argv[2] === "--process-deletions") {
+    try {
+      await createAccountDeletionJobRunner(db, auth).runOnce();
+      logger.info({ event: "deletion_job_completed" });
+    } finally {
+      await deleteApp(app);
+    }
+    return;
+  }
+  const store = new FirestoreBackendStore(db);
   const handle = createStandaloneServer({
     config,
-    store: new FirestoreBackendStore(db),
+    store,
     authVerifier: createFirebaseAuthVerifier(auth),
-    purchaseVerifier: new UnconfiguredPlayPurchaseVerifier(),
-    rtdnVerifier: { verifyPushRequest: async () => false },
     logger,
     initialState: "starting",
+    checkReadiness: async () => {
+      const results = await Promise.allSettled([
+        store.getPublicConfig(),
+        auth.getUser("paymentalert-readiness-probe").catch((error: unknown) => {
+          if ((error as { code?: string } | null)?.code !== "auth/user-not-found") throw error;
+        }),
+      ]);
+      if (results.some(result => result.status === "rejected")) throw new Error("Firebase unavailable");
+    },
     onCleanup: async () => {
       await deleteApp(app);
     },

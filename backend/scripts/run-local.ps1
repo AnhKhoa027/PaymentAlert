@@ -7,6 +7,7 @@ param(
   [int]$Port = 8787,
   [string]$FirestoreEmulatorHost = "127.0.0.1:8080",
   [string]$AuthEmulatorHost = "127.0.0.1:9099",
+  [switch]$EnableDeletionQueue,
   [string]$AllowedOrigins = "http://localhost:5173,http://127.0.0.1:5173"
 )
 
@@ -16,13 +17,11 @@ if ($ProjectId -notmatch '^demo-[a-z0-9-]+$') {
   throw "ProjectId cục bộ phải bắt đầu bằng 'demo-' để tránh chạm dữ liệu thật."
 }
 
-if ($Mode -eq "emulator") {
-  $conflicts = @($FirestoreEmulatorHost, $AuthEmulatorHost) | Where-Object {
-    $_ -match "^(127\.0\.0\.1|localhost):$Port$"
-  }
-  if ($conflicts.Count -gt 0) {
-    throw "Cổng standalone backend ($Port) trùng với cổng emulator ($($conflicts -join ', ')). Hãy chọn cổng khác (mặc định 8787)."
-  }
+$conflicts = @($FirestoreEmulatorHost, $AuthEmulatorHost) | Where-Object {
+  $_ -match "^(127\.0\.0\.1|localhost):$Port$"
+}
+if ($conflicts.Count -gt 0) {
+  throw "Cổng standalone backend ($Port) trùng với cổng emulator ($($conflicts -join ', ')). Hãy chọn cổng khác (mặc định 8787)."
 }
 
 $backendDir = Split-Path -Parent $PSScriptRoot
@@ -45,17 +44,12 @@ try {
   $env:HOST = "127.0.0.1"
   $env:PAYMENTALERT_API_BASE_URL = "http://127.0.0.1:$Port"
   $env:PAYMENTALERT_ADMIN_WEB_ORIGINS = $AllowedOrigins
+  $env:PAYMENTALERT_ACCOUNT_DELETION_QUEUE = $EnableDeletionQueue.IsPresent.ToString().ToLowerInvariant()
 
-  if ($Mode -eq "emulator") {
-    $env:FIRESTORE_EMULATOR_HOST = $FirestoreEmulatorHost
-    $env:FIREBASE_AUTH_EMULATOR_HOST = $AuthEmulatorHost
-  } else {
-    Remove-Item Env:FIRESTORE_EMULATOR_HOST -ErrorAction SilentlyContinue
-    Remove-Item Env:FIREBASE_AUTH_EMULATOR_HOST -ErrorAction SilentlyContinue
-  }
+  $env:FIRESTORE_EMULATOR_HOST = $FirestoreEmulatorHost
+  $env:FIREBASE_AUTH_EMULATOR_HOST = $AuthEmulatorHost
 
   Write-Host "Khởi động PaymentAlert standalone backend ($Mode) tại http://127.0.0.1:$Port (project: $ProjectId)..."
-  Write-Host "Lưu ý: các API ghi hạn chế (trial, purchase, rtdn, admin audit, deletion queue) trả 503 CAPABILITY_UNAVAILABLE trên standalone."
   npm.cmd start
 } finally {
   Pop-Location

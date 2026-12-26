@@ -27,7 +27,7 @@ export const CLOUD_FUNCTIONS_TRIGGERS: readonly TriggerDescriptor[] = [
     firebaseTrigger: "https.onRequest",
     portability: "portable_http",
     writesRestrictedCollections: true,
-    notes: "HTTP /v1/* routes run on both Cloud Functions and standalone Node.js. Privileged writes stay disabled on standalone until AGENTS.md policy approval.",
+    notes: "HTTP /v1/* routes run on both Cloud Functions and standalone Node.js.",
   },
   {
     name: "playRtdn",

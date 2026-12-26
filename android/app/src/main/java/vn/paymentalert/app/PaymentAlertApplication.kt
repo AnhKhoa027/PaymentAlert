@@ -153,7 +153,7 @@ class PaymentAlertApplication : Application() {
         }
         val mutationResult = mutation?.invoke(token)
         if (mutationResult is ApiResult.Error) return@refresh mutationResult
-        entitlementApiClient.fetchEntitlement(token)
+        entitlementApiClient.synchronizeAccount(token)
     }
 
     override fun onCreate() {

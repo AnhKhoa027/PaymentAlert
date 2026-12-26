@@ -140,7 +140,7 @@ test("standalone /health transitions starting -> ready -> stopping and matches C
       capabilities: { privilegedWrites: boolean; accountDeletionQueue: boolean };
     };
     assert.equal(healthJson.status, "ok");
-    assert.equal(healthJson.capabilities.privilegedWrites, false);
+    assert.equal(healthJson.capabilities.privilegedWrites, true);
     assert.equal(healthJson.capabilities.accountDeletionQueue, false);
 
     // Compare /v1/config response between standalone and shared HTTP handler used by Cloud Functions
@@ -252,7 +252,7 @@ test("standalone enforces auth, UID isolation, RBAC, and allows safe support tic
   }
 });
 
-test("standalone blocks privileged writes and deletion queue with 503 CAPABILITY_UNAVAILABLE before side effects", async () => {
+test("standalone authorizes trial and audited writes while unconfigured Play and deletion fail closed", async () => {
   const now = 1_700_000_000_000;
   const store = new InMemoryBackendStore(now);
   await store.createSupportTicket({
@@ -270,7 +270,7 @@ test("standalone blocks privileged writes and deletion queue with 503 CAPABILITY
   const verifier: PurchaseVerifier = {
     async verifySubscription() {
       verifierCalls++;
-      throw new Error("Should never be called when privilegedWrites=false");
+      throw new Error("The local profile must never call the injected Play verifier");
     },
   };
 
@@ -301,7 +301,7 @@ test("standalone blocks privileged writes and deletion queue with 503 CAPABILITY
     );
     assert.equal((await fetch(`${baseUrl}/v1/rtdn`, { method: "POST", body: "{}" })).status, 401);
 
-    const blockedCalls = [
+    const calls = [
       fetch(`${baseUrl}/v1/trial/activate`, {
         method: "POST",
         headers: { authorization: "Bearer tok-user" },
@@ -340,20 +340,20 @@ test("standalone blocks privileged writes and deletion queue with 503 CAPABILITY
       }),
     ];
 
-    for (const promise of blockedCalls) {
-      const res = await promise;
-      assert.equal(res.status, 503);
-      const body = (await res.json()) as { code: string; retryable: boolean };
+    const results = await Promise.all(calls);
+    assert.deepEqual(results.map(res => res.status), [201, 503, 503, 200, 200, 503]);
+    for (const index of [1, 2, 5]) {
+      const body = await results[index]!.json() as { code: string; retryable: boolean };
       assert.equal(body.code, "CAPABILITY_UNAVAILABLE");
       assert.equal(body.retryable, false);
     }
 
     assert.equal(verifierCalls, 0);
-    assert.equal(await store.getTrial("uid-a"), null);
+    assert.equal((await store.getTrial("uid-a"))?.expiresAtMs, now + 7 * 86_400_000);
     assert.equal(await store.getDeletionRequest("uid-a"), null);
-    assert.deepEqual(await store.listAuditEvents(), []);
-    assert.equal((await store.listSupportTickets())[0]?.status, "OPEN");
-    assert.equal((await store.getPublicConfig()).banks.find((b) => b.bankId === "mbbank")?.status, "EXPERIMENTAL");
+    assert.equal((await store.listAuditEvents()).length, 2);
+    assert.equal((await store.listSupportTickets())[0]?.status, "CLOSED");
+    assert.equal((await store.getPublicConfig()).banks.find((b) => b.bankId === "mbbank")?.status, "DISABLED");
   } finally {
     await handle.shutdown("test_done");
   }
@@ -420,6 +420,97 @@ test("standalone enforces body limit, rate limit, and preserves state across res
     assert.equal(body.items[0]?.category, "speech");
   } finally {
     await second.shutdown("test_done");
+  }
+});
+
+test("account bootstrap and support retries are scoped to the verified UID", async () => {
+  const store = new InMemoryBackendStore();
+  let now = 1_700_000_000_000;
+  const handle = createStandaloneServer({
+    config: testConfig(),
+    store,
+    authVerifier: makeAuthVerifier({
+      "tok-a": { uid: "user-a", authTimeSeconds: Math.floor(now / 1000) },
+      "tok-b": { uid: "user-b", authTimeSeconds: Math.floor(now / 1000) },
+    }),
+    logger: quietLogger,
+    nowProvider: () => now,
+  });
+  const { port } = await handle.listen();
+  const base = `http://127.0.0.1:${port}`;
+  const headers = { authorization: "Bearer tok-a", "content-type": "application/json" };
+  try {
+    assert.equal((await fetch(`${base}/v1/account`, { headers })).status, 404);
+    const init = () => fetch(`${base}/v1/account`, {
+      method: "PUT", headers, body: JSON.stringify({ uid: "user-b" }),
+    });
+    const first = await init();
+    assert.equal(first.status, 200);
+    const account = await first.json();
+    now += 500;
+    const replay = await (await init()).json();
+    assert.equal(replay.createdAtMs, account.createdAtMs);
+    assert.equal(replay.uid, "user-a");
+    assert.equal(replay.entitlement.uid, "user-a");
+    assert.equal((await fetch(`${base}/v1/account`, {
+      headers: { authorization: "Bearer tok-b" },
+    })).status, 404);
+
+    const submit = (token: string, appVersion = "0.1.0") => fetch(`${base}/v1/support`, {
+      method: "POST",
+      headers: {
+        ...headers, authorization: `Bearer ${token}`, "idempotency-key": "synthetic-retry-key",
+      },
+      body: JSON.stringify({ category: "setup", message: "Cần hướng dẫn cài đặt", appVersion }),
+    });
+    const tickets = await Promise.all([submit("tok-a"), submit("tok-a"), submit("tok-b")]);
+    assert.ok(tickets.every(res => res.status === 201));
+    const [ticket, duplicate, separate] = await Promise.all(tickets.map(res => res.json()));
+    assert.deepEqual(ticket, duplicate);
+    assert.notEqual(ticket.ticketId, separate.ticketId);
+    assert.equal((await submit("tok-a", "0.2.0")).status, 409);
+    assert.equal((await store.listSupportTickets()).length, 2);
+  } finally {
+    await handle.shutdown("test_done");
+  }
+});
+
+test("readiness depends on Firebase and an expired HTTP deadline prevents late routing", async () => {
+  const store = new InMemoryBackendStore();
+  let ready = false;
+  let probes = 0;
+  let finishAuth!: (context: AuthContext) => void;
+  const blockedAuth = new Promise<AuthContext>(resolve => { finishAuth = resolve; });
+  const handle = createStandaloneServer({
+    config: testConfig({ PAYMENTALERT_REQUEST_TIMEOUT_MS: "1000" }),
+    store,
+    authVerifier: { verifyBearerToken: () => blockedAuth },
+    checkReadiness: async () => {
+      probes++;
+      if (!ready) throw new Error("Firebase unavailable");
+    },
+    logger: quietLogger,
+  });
+  const { port } = await handle.listen();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+    const checks = await Promise.all([fetch(`${base}/ready`), fetch(`${base}/ready`)]);
+    assert.deepEqual(checks.map(res => res.status), [503, 503]);
+    assert.equal(probes, 1);
+    ready = true;
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+    assert.equal((await fetch(`${base}/ready`)).status, 200);
+    const result = await fetch(`${base}/v1/trial/activate`, {
+      method: "POST", headers: { authorization: "Bearer synthetic" },
+    });
+    assert.equal(result.status, 504);
+    finishAuth({ uid: "user-a", authTimeSeconds: 1 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(await store.getTrial("user-a"), null);
+  } finally {
+    finishAuth({ uid: "user-a", authTimeSeconds: 1 });
+    await handle.shutdown("test_done");
   }
 });
 

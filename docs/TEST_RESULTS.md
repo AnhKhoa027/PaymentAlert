@@ -1,5 +1,36 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #16 · `aio/job-16` từ `7f5b7ee`
+
+| Bộ kiểm tra | Kết quả thực tế |
+|---|---|
+| Backend build và build production | Đạt `npm test` (gồm `tsc`) và `npm run build:prod`. |
+| Node test runner | 43/43. Kiểm tra thêm account, ticket replay theo UID, timeout và readiness. |
+| Firestore Emulator và Security Rules | 10/10 với Firestore Emulator v1.22.0 và file Rules của repo. Gồm truy cập chéo UID, chặn client ghi, concurrent trial/audit, retry xóa, bền vững qua restart và thuê bao tổng hợp hết hạn/thu hồi. |
+| Auth + Firestore Emulator | 1/1. Chạy server Auth Emulator chính thức từ `firebase-tools` 15.39.0 đã cache. Dùng phiên Firebase tổng hợp thật để kiểm tra token hết hạn, token bị thu hồi, bootstrap đồng thời, trial qua login và restart, RBAC và worker xóa. |
+| Admin Web | Build đạt và Vitest 9/9. Smoke test riêng chạy `createAdminApiClient` qua Node → standalone → hai Firebase Emulator. Kiểm tra role, đóng ticket, trường trạng thái và audit Firestore, từ chối người dùng thường và quyền audit của support admin. |
+| Landing Web | Build đạt và Vitest 4/4. |
+| Android Engine và App JVM chọn lọc | Smoke test riêng chạy `EntitlementApiClient` thật qua standalone với ID token từ Auth Emulator và Firestore Emulator. Đạt bootstrap, trial, đăng nhập lại và cách ly UID. Engine 39/39. App 27/27 gồm `EntitlementApiClientTest` (12), `AccountEntitlementCoordinatorTest` (14), `SpeechCancellationIntegrationTest` (1). Reviewer chạy Kotlin 2.3.21/JDK 21/JUnit trực tiếp từ cache. |
+| Android full build, Engine qua Gradle, App Debug/Release test, Lint Debug/Release | Dừng trước khi chạy task vì Gradle offline thiếu AGP `8.13.2`. Wrapper bị chặn truy cập mạng, phiên thử tải có quyền bổ sung không được mở. |
+| APK, SHA-256 | Chưa có APK mới và SHA-256 vì build bị chặn. |
+| Docker Compose | Đã chuẩn bị cấu hình. Máy chạy kiểm thử thiếu Docker CLI/Engine. |
+| E2E trên thiết bị/trình duyệt, IAM dev, Google OAuth thật | Chưa nghiệm thu. Các test IAM lỗi dùng test double. |
+
+Code Reviewer xác nhận bản sửa readiness và test JVM. Security Agent xác nhận probe dùng chung/cache và transaction kiểm tra tombstone trước khi ghi. Hai lượt review không ghi nhận Critical/High còn mở trong phạm vi đã kiểm tra. **Quality Gate chưa đạt** vì các bước Android Gradle, APK, Compose và E2E trên thiết bị/trình duyệt còn thiếu. Xem [cách chạy test và checklist dev](HOSTING_DEPLOYMENT_GUIDE.md).
+
+Lượt kiểm tra tích hợp xác nhận lại backend build thường và production, 43 test Node, 11 test Firebase Emulator và Rules, 9 test Admin Web, 4 test Landing Web và 66 test JVM Android trực tiếp từ mã nguồn. Gradle dừng khi biên dịch lớp sinh từ version catalog. Hệ thống phê duyệt trả `approval request failed` khi xin quyền chạy Gradle ngoài sandbox và khi xin quyền ghi Git index. APK và SHA-256 vẫn chưa có.
+
+### Tệp bàn giao
+
+- Repo: `.env.example`, `AGENTS.md`, `BLOCKERS.md`, `PROJECT_STATE.md`, `REQUIREMENTS_TRACEABILITY.md`, `TASK_BOARD.md`.
+- Android: `PaymentAlertApplication.kt`, `data/remote/EntitlementApiClient.kt`, `ui/MainViewModel.kt`, `EntitlementApiClientTest.kt`.
+- Backend config: `Dockerfile`, `compose.yaml`, `firebase.compose.json`, `package.json`, `scripts/run-local.ps1`.
+- Backend src: `entitlement.ts`, `eventAdapters.ts`, `firebaseFunctions.ts`, `firestoreStore.ts`, `handlers.ts`, `httpHandler.ts`, `logger.ts`, `memoryStore.ts`, `runtimeConfig.ts`, `standalone.ts`, `types.ts`.
+- Backend tests: `authEmulator.integration.mjs`, `firestoreEmulator.integration.mjs`, `standalone.test.ts`.
+- Tài liệu: `API_SPECIFICATION.md`, `FIREBASE_INTEGRATION.md`, `HOSTING_DEPLOYMENT_GUIDE.md`, `SYSTEM_ARCHITECTURE.md`, `TEST_RESULTS.md`.
+
+Git HEAD vẫn ở `7f5b7ee`. Thay đổi nằm trong worktree vì index Git ở ngoài phạm vi ghi của sandbox. Kiểm tra diff không báo lỗi khoảng trắng và Firestore Rules không có diff.
+
 ## Pipeline #12 · `aio/job-12` từ `3db1650`
 
 | Phạm vi | Kết quả |

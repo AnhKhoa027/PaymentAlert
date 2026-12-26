@@ -18,11 +18,7 @@ export function planTrialActivation(
   const trial = existing ?? requested;
   const now = requested.activatedAtMs;
   const effective = resolveEffectiveEntitlement(current, now, existing !== null);
-  const hasPaidAccess = effective.source === "google_play" &&
-    (effective.state === "SUBSCRIPTION_ACTIVE" ||
-      effective.state === "SUBSCRIPTION_GRACE_PERIOD" ||
-      effective.state === "SUBSCRIPTION_CANCELED");
-  const granted = trial.expiresAtMs > now && !hasPaidAccess && (!existing || !current);
+  const granted = trial.expiresAtMs > now && !hasPaidEntitlement(effective, now) && (!existing || !current);
   const entitlement: EntitlementRecord = granted ? {
     uid: trial.uid,
     revision: nextRevision(current),
@@ -74,6 +70,12 @@ export function resolveEffectiveEntitlement(
     revision: record.revision ?? 0,
     state: effectiveState,
   };
+}
+
+export function hasPaidEntitlement(record: EntitlementRecord | null, nowMs: number): boolean {
+  return record?.source === "google_play" && record.validUntilMs !== null && record.validUntilMs > nowMs &&
+    (record.state === "SUBSCRIPTION_ACTIVE" || record.state === "SUBSCRIPTION_GRACE_PERIOD" ||
+      record.state === "SUBSCRIPTION_CANCELED");
 }
 
 /**

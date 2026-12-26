@@ -39,7 +39,6 @@ function dependencies(): RouterDependencies {
     }),
     expectedPackageName: packageName.value(),
     allowedProductIds: parseCsvSet(products.value()),
-    // Cloud Functions is authorized by AGENTS.md rule 5 to write restricted billing/audit collections.
     capabilities: { privilegedWrites: true, accountDeletionQueue: true },
   };
 }

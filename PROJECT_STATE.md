@@ -1,5 +1,11 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #16 · `aio/job-16` từ `7f5b7ee`
+
+- Node.js standalone thực hiện nghiệp vụ tài khoản, trial, quyền thuê bao, metadata ngân hàng, ticket và audit trên Firestore. Worker xóa tài khoản dùng chung với Functions adapter. Quy tắc Firestore client giữ nguyên.
+- Android khởi tạo và đồng bộ tài khoản theo UID đã xác thực. Luồng cache quyền và dừng TTS tiếp tục kiểm tra UID, thế hệ đăng nhập và revision.
+- Quality Gate **chưa đạt**. Xem [kết quả kiểm thử](docs/TEST_RESULTS.md), [blocker](BLOCKERS.md) và [hướng dẫn máy chủ dev](docs/HOSTING_DEPLOYMENT_GUIDE.md).
+
 ## Pipeline #12 · `aio/job-12`
 
 - Trạng thái nghiệm thu `PARTIALLY_COMPLETE_BLOCKED`.

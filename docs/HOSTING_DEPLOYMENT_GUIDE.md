@@ -1,76 +1,63 @@
-# HOSTING_DEPLOYMENT_GUIDE.md — Chuẩn bị triển khai Standalone Backend
+# Vận hành PaymentAlert standalone
 
-Tài liệu này mô tả cách vận hành `backend` dưới dạng tiến trình Node.js 22 độc lập (Docker, VPS, hoặc PaaS tương thích Node.js như Render) mà **không cần nâng cấp Firebase Blaze** trong giai đoạn phát triển.
+## Chạy cục bộ
 
-> [!IMPORTANT]
-> Chưa triển khai production hay đăng ký dịch vụ trả phí khi chưa có phê duyệt từ chủ dự án. Theo `AGENTS.md` quy tắc 5, standalone runtime mặc định **chặn** các thao tác ghi vào `entitlements`, `trials`, `purchases`, `adminAudit` và hàng đợi xóa tài khoản (`503 CAPABILITY_UNAVAILABLE`, `retryable: false`).
+Cần Node.js 22, JDK 25 và Firebase CLI 15.39.0. Mở hai terminal PowerShell tại thư mục `backend`.
 
-## 1. Lệnh build và chạy
-
-```bash
-cd backend
-npm ci
-npm run build
-npm start
+```powershell
+npx.cmd firebase-tools@15.39.0 emulators:start --project demo-paymentalert-local --only auth,firestore
 ```
 
-Trên Docker Desktop, khởi động Auth và Firestore Emulator trên máy chủ Docker với project `demo-paymentalert-local`. Hai emulator cần lắng nghe trên địa chỉ mà container truy cập được qua `host.docker.internal`, lần lượt ở cổng `9099` và `8080`. Chỉ dùng dữ liệu tổng hợp và giới hạn truy cập emulator trong môi trường phát triển. Chạy các lệnh Docker từ thư mục gốc của repo.
-
-```bash
-docker build -t paymentalert-backend:local ./backend
-docker run --rm -p 127.0.0.1:8787:8787 \
-  -e PAYMENTALERT_ENV=emulator \
-  -e FIREBASE_PROJECT_ID=demo-paymentalert-local \
-  -e FIREBASE_AUTH_EMULATOR_HOST=host.docker.internal:9099 \
-  -e FIRESTORE_EMULATOR_HOST=host.docker.internal:8080 \
-  -e HOST=0.0.0.0 \
-  -e PORT=8787 \
-  paymentalert-backend:local
+```powershell
+.\scripts\run-local.ps1
 ```
 
-Kiểm tra backend bằng `curl http://127.0.0.1:8787/health`. Profile `emulator` yêu cầu cả hai biến địa chỉ emulator khi khởi động.
+Mở terminal khác để kiểm tra `Invoke-RestMethod http://127.0.0.1:8787/ready` và chạy test. Cả hai emulator sử dụng cùng project demo.
 
-## 2. Health check & Graceful shutdown
+```powershell
+$env:GCLOUD_PROJECT = 'demo-paymentalert-local'
+$env:FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
+$env:FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
+npm.cmd test
+npm.cmd run test:auth
+npm.cmd run test:firestore
+```
 
-- `GET /health`:
-  - Trả `503` (`status: "starting"` hoặc `"stopping"`) khi khởi động hoặc đang tắt.
-  - Trả `200` (`status: "ok"`) kèm `capabilities: { privilegedWrites: false, accountDeletionQueue: false }` khi sẵn sàng.
-  - Không bị giới hạn bởi rate limiter.
-- Khi nhận `SIGTERM` / `SIGINT`, server chuyển `/health` sang `503`, ngừng nhận kết nối mới, đợi tối đa `PAYMENTALERT_SHUTDOWN_TIMEOUT_MS` để hoàn tất request đang chạy, đóng Firebase Admin app rồi thoát `0`.
+Docker Compose cung cấp cùng ba địa chỉ loopback. Dữ liệu tổng hợp sống trong Firestore Emulator suốt vòng đời emulator. Có thể khởi động lại riêng API bằng `docker compose restart api`.
 
-## 3. Giới hạn bảo vệ biên
+```powershell
+docker compose up --build -d
+docker compose ps
+Invoke-RestMethod http://127.0.0.1:8787/ready
+```
 
-- Body streaming giới hạn kích thước trước khi parse JSON (`PAYMENTALERT_MAX_BODY_BYTES`, mặc định `64 KiB`). Vượt quá trả `413 PAYLOAD_TOO_LARGE`.
-- Rate limiter nội bộ đơn tiến trình (`PAYMENTALERT_RATE_LIMIT_MAX` / `PAYMENTALERT_RATE_LIMIT_WINDOW_MS`, mặc định `120 req / 60s` mỗi IP) với giới hạn bộ nhớ (`10.000` khóa). Khi chạy nhiều replica, cần kết hợp rate limit ở CDN/API gateway/reverse proxy.
-- `PAYMENTALERT_TRUST_PROXY=true` chỉ bật khi đứng sau proxy tin cậy có ghi đè `X-Forwarded-For`.
-- Timeout HTTP: `requestTimeout = PAYMENTALERT_REQUEST_TIMEOUT_MS`, `headersTimeout <= 10s`, `keepAliveTimeout = 5s`.
-- Structured JSON logging chỉ xuất allowlist trường an toàn (`ts`, `level`, `event`, `requestId`, `method`, `path` đã cắt query, `status`, `durationMs`, `code`, `errorName`). Không ghi header, token, body, email, purchase token hay stack trace.
+Để thử xóa tài khoản trên Compose, đặt `$env:PAYMENTALERT_ACCOUNT_DELETION_QUEUE='true'` trước khi tạo API. Chạy job bằng `docker compose --profile deletions run --rm deletion-worker`. Khi chạy trực tiếp, dùng `run-local.ps1 -EnableDeletionQueue`. Trong terminal worker, đặt `PAYMENTALERT_ENV=emulator`, `FIREBASE_PROJECT_ID=demo-paymentalert-local` và hai biến emulator như trên, rồi chạy `npm run worker:deletions`. Worker đọc yêu cầu đã xác thực lại trong Firestore và chạy một lượt.
 
-## 4. Không dùng local filesystem làm database
+Để mở Admin Web cục bộ, chạy từ `admin-web` với `VITE_API_BASE_URL=http://127.0.0.1:8787`.
 
-- Toàn bộ dữ liệu cloud lưu trên Cloud Firestore.
-- Lịch sử thông báo giao dịch và chống trùng trên thiết bị lưu bằng Room Database (Android).
-- Raw bank notifications không bao giờ được gửi lên server hay lưu vào Firestore.
+```powershell
+npm.cmd ci
+$env:VITE_API_BASE_URL = 'http://127.0.0.1:8787'
+npm.cmd run dev
+```
 
-## 5. Giới hạn hosting miễn phí & cold start
+APK debug chạy trên Android Emulator có thể dùng `PAYMENTALERT_API_BASE_URL=http://10.0.2.2:8787`. Profile Auth Emulator của Android dùng `PAYMENTALERT_AUTH_EMULATOR=true` cùng cấu hình public project demo. Google OAuth trên thiết bị cần bộ cấu hình Firebase dev, chứng thư ký đã đăng ký và URL API HTTPS.
 
-- Các gói miễn phí (như Render Free) thường tự ngủ (spin down) sau 15 phút không có request và mất **15–50 giây** để khởi động lại (cold start).
-- Hệ quả:
-  - Request đầu tiên có thể gặp `SocketTimeoutException` hoặc `502`/`503`/`504`.
-  - Android client (`EntitlementApiClient`) đã cấu hình timeout `15s connect / 20s read` và retry có giới hạn (tối đa 2 lần) **chỉ cho `GET` idempotent** (không retry `POST`, `401/403`, `429`, hoặc `503 CAPABILITY_UNAVAILABLE`).
-  - Xử lý thông báo ngân hàng trên Android **không** gọi backend theo từng giao dịch; thiết bị tiếp tục dùng Room + cache offline có thời hạn và cơ chế fail-closed.
-- Gói miễn phí không phù hợp làm kênh nhận Pub/Sub push độ trễ thấp hoặc cron job quan trọng nếu không có lịch chạy ngoài tin cậy.
+## Cấu hình và kiểm tra trước khi đưa lên máy chủ dev
 
-## 6. Phụ thuộc Cloud Functions không tự động thay thế bởi HTTP server
+- [ ] Chuẩn bị Firebase project dev, Firestore database và Google provider. Cấp `google-services.json` cho biến thể Android dev qua kênh cấu hình ngoài Git. Đăng ký Android package và SHA-1/SHA-256 của chứng thư dev. Xác nhận OAuth web client ID khớp cấu hình Firebase Auth.
+- [ ] Gắn danh tính ADC/WIF riêng cho API và worker. Cấp quyền Firestore ở database dev và quyền Firebase Auth theo thao tác cần thiết. Chạy bộ kiểm thử IAM với đúng danh tính sẽ vận hành. [Tích hợp Firebase](FIREBASE_INTEGRATION.md)
+- [ ] Đặt `PAYMENTALERT_ENV=development`, `FIREBASE_PROJECT_ID` dev và `PAYMENTALERT_API_BASE_URL=https://<api-dev>`. Đặt cùng HTTPS URL qua `PAYMENTALERT_API_BASE_URL` khi build Android dev và `VITE_API_BASE_URL` khi build Admin Web. Đặt origin HTTPS của Admin Web trong `PAYMENTALERT_ADMIN_WEB_ORIGINS`. Production dùng profile `production` và danh tính, project, origin riêng.
+- [ ] Dùng reverse proxy TLS. Nếu bật `PAYMENTALERT_TRUST_PROXY=true`, chỉ cho proxy cuối kết nối API và ghi đè `X-Forwarded-For` bằng IP đã xác thực. Bảo vệ `/health` và `/ready` bằng mạng vận hành. Áp dụng giới hạn theo IP tại proxy với nhiều replica.
+- [ ] Dùng `GET /health` cho liveness và `GET /ready` cho readiness. Readiness đọc Firestore và kiểm tra quyền đọc Firebase Auth. Các probe đồng thời dùng chung một lượt kiểm tra với cache một giây. Khi `SIGTERM` hoặc `SIGINT`, server ngừng nhận kết nối mới và chờ trong `PAYMENTALERT_SHUTDOWN_TIMEOUT_MS`.
+- [ ] Lên lịch worker một tiến trình có khóa bên ngoài trên máy chủ, ví dụ mỗi 15 phút. Kiểm tra quyền vô hiệu hóa/xóa Auth và xóa Firestore bằng tài khoản tổng hợp. Bật `PAYMENTALERT_ACCOUNT_DELETION_QUEUE=true` trên API sau khi xác nhận worker chạy và có cảnh báo backlog/lỗi.
+- [ ] Chạy E2E Android và trình duyệt Admin Web bằng dữ liệu tổng hợp. Khi hạ vai trò admin, cập nhật custom claim rồi thu hồi phiên. Xác nhận token cũ bị từ chối. Xác nhận log từ proxy, API và worker không chứa header xác thực, body hoặc dữ liệu cá nhân.
+- [ ] Gắn tag hoặc digest cho image sau khi test. Lưu cấu hình và digest lần triển khai trước. Việc triển khai dev, thay đổi IAM hay bật dịch vụ có chi phí cần do chủ dự án cấp quyền.
 
-| Trigger | Loại | Chuyển sang standalone? | Adapter |
-|---|---|---|---|
-| `api` | `https.onRequest` | Có (đọc + `POST /v1/support`; ghi hạn chế chờ duyệt chính sách) | `backend/src/standalone.ts` |
-| `playRtdn` | `pubsub.onMessagePublished` | Không tự động | `createPlayRtdnEventAdapter` (cần Pub/Sub push có OIDC + IAM hoặc Cloud Functions) |
-| `processAccountDeletions` | `scheduler.onSchedule` | Không tự động | `createAccountDeletionJobRunner` (cần Cloud Scheduler hoặc cron ngoài có IAM tối thiểu) |
+Backend giới hạn kích thước JSON mặc định 64 KiB và 120 yêu cầu/phút/IP theo tiến trình. Deadline HTTP có thể trả `504` khi một transaction đã bắt đầu. Kiểm tra lại trạng thái server khi thử lại thao tác; trial, bootstrap tài khoản, xóa tài khoản và ticket có `Idempotency-Key` có cơ chế xử lý lại. Android retry giới hạn cho GET và PUT trên lỗi tạm thời. Cache quyền offline chịu TTL và hạn quyền trên thiết bị.
 
-## 7. Xác thực server-side (IAM / ADC)
+## Sao lưu, khôi phục và rollback
 
-- **Ưu tiên** Application Default Credentials (ADC) qua Workload Identity Federation (WIF) nếu nền tảng hosting hỗ trợ.
-- **Không** commit JSON service account hay đặt private key thô trong biến môi trường (`FIREBASE_PRIVATE_KEY`, `GOOGLE_PRIVATE_KEY`, `*_SERVICE_ACCOUNT_JSON` đều bị `loadRuntimeConfig` từ chối).
-- Vì Admin SDK bỏ qua Firestore Security Rules, toàn bộ UID isolation và RBAC được cưỡng chế trong `createApiRouter` ở biên API.
+- **Trước khi triển khai** Ưu tiên snapshot Firestore dev theo yêu cầu lưu giữ của dự án. Dùng export/backup được quản lý khi chủ dự án đã bật dịch vụ tương ứng và phê duyệt chi phí. Với demo, dùng Firebase Emulator `emulators:export` rồi khởi động lại với `--import` ở thư mục snapshot đã kiểm soát. Mã hóa và giới hạn quyền truy cập snapshot vì chúng chứa dữ liệu tài khoản. [Firestore export/import](https://firebase.google.com/docs/firestore/manage-data/export-import)
+- **Khôi phục** Thử trên project cô lập. Kiểm tra số lượng bản ghi, UID, quyền hết hạn/thu hồi, tombstone xóa và audit. Đối soát tombstone và thu hồi phát sinh sau thời điểm sao lưu trước khi nối lại lưu lượng để tránh cấp lại quyền hoặc khôi phục tài khoản đã xóa. Kiểm tra Firebase Auth và Firestore theo cùng mốc.
+- **Rollback** Ngừng chuyển lưu lượng sang image lỗi, giữ snapshot để điều tra và chuyển proxy về digest đã xác minh tương thích schema. Dừng worker lỗi và giữ hàng đợi Firestore để phiên bản worker tương thích tiếp tục xử lý. Kiểm tra `/ready`, API tài khoản, trial, RBAC, audit, mã lỗi và log trước khi mở lại lưu lượng.
