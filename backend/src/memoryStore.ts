@@ -1,4 +1,4 @@
-import { planPurchaseEvent, planTrialActivation } from "./entitlement.js";
+import { hasPaidEntitlement, planPurchaseEvent, planTrialActivation } from "./entitlement.js";
 import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
@@ -26,6 +26,7 @@ export class UnconfiguredPlayPurchaseVerifier implements PurchaseVerifier {
  * In-memory store strictly for unit tests and local dry-run verification.
  */
 export class InMemoryBackendStore implements BackendStore {
+  private accounts = new Map<string, number>();
   private trials = new Map<string, TrialRecord>();
   private entitlements = new Map<string, EntitlementRecord>();
   private purchases = new Map<string, PurchaseRecord>();
@@ -60,6 +61,13 @@ export class InMemoryBackendStore implements BackendStore {
     if (this.deletions.has(uid)) throw new AccountDeletionRequestedError();
     return { entitlement: this.entitlements.get(uid) ?? null, hasTrial: this.trials.has(uid) };
   }
+  async readAccount(uid: string, initializeAtMs?: number) {
+    if (this.deletions.has(uid)) throw new AccountDeletionRequestedError();
+    const createdAtMs = this.accounts.get(uid) ?? initializeAtMs;
+    if (createdAtMs === undefined) return null;
+    this.accounts.set(uid, createdAtMs);
+    return { createdAtMs, entitlement: this.entitlements.get(uid) ?? null, hasTrial: this.trials.has(uid) };
+  }
   async activateTrial(record: TrialRecord) {
     if (this.deletions.has(record.uid)) throw new AccountDeletionRequestedError();
     const result = planTrialActivation(record, this.trials.get(record.uid) ?? null, this.entitlements.get(record.uid) ?? null);
@@ -87,10 +95,14 @@ export class InMemoryBackendStore implements BackendStore {
   }
   async getPublicConfig() { return { ...this.config, banks: this.config.banks.map((b) => ({ ...b })) }; }
   async updateBankMetadata(patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, audit: AdminAuditEvent) {
+    if (this.deletions.has(audit.actorUid)) throw new AccountDeletionRequestedError();
     const { targetId: bankId, createdAtMs } = audit;
     const idx = this.config.banks.findIndex((b) => b.bankId === bankId);
     if (idx === -1) return null;
-    const updated: BankMetadata = { ...this.config.banks[idx]!, ...patch, updatedAtMs: createdAtMs };
+    const bank = this.config.banks[idx]!;
+    if ((patch.status ?? bank.status) === bank.status &&
+        (patch.parserVersion ?? bank.parserVersion) === bank.parserVersion) return bank;
+    const updated: BankMetadata = { ...bank, ...patch, updatedAtMs: createdAtMs };
     this.config.banks[idx] = updated;
     this.config.updatedAtMs = createdAtMs;
     this.audits.unshift(audit);
@@ -98,13 +110,17 @@ export class InMemoryBackendStore implements BackendStore {
   }
   async createSupportTicket(ticket: SupportTicket) {
     if (this.deletions.has(ticket.uid)) throw new AccountDeletionRequestedError();
+    const existing = this.tickets.find(item => item.ticketId === ticket.ticketId);
+    if (existing) return existing;
     this.tickets.unshift(ticket);
+    return ticket;
   }
   async listSupportTickets() { return [...this.tickets]; }
   async updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent) {
+    if (this.deletions.has(audit.actorUid)) throw new AccountDeletionRequestedError();
     const index = this.tickets.findIndex(ticket => ticket.ticketId === audit.targetId);
     const ticket = this.tickets[index];
-    if (!ticket) return null;
+    if (!ticket || this.deletions.has(ticket.uid)) return null;
     if (ticket.status === status) return ticket;
     const updated = { ...ticket, status };
     this.tickets[index] = updated;
@@ -119,10 +135,10 @@ export class InMemoryBackendStore implements BackendStore {
     return req;
   }
   async listAuditEvents() { return [...this.audits]; }
-  async getOverviewStats() {
+  async getOverviewStats(nowMs = Date.now()) {
     let activeSubscriptions = 0;
     for (const ent of this.entitlements.values()) {
-      if (ent.state === "SUBSCRIPTION_ACTIVE" || ent.state === "SUBSCRIPTION_GRACE_PERIOD") {
+      if (hasPaidEntitlement(ent, nowMs)) {
         activeSubscriptions++;
       }
     }

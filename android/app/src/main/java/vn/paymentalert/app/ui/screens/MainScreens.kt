@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import vn.paymentalert.app.data.remote.SupportTopic
+import vn.paymentalert.app.data.remote.signInActionLabel
 import vn.paymentalert.app.service.TtsReadiness
 import vn.paymentalert.app.ui.CurrencyFormat
 import vn.paymentalert.app.ui.DiagnosticStatus
@@ -455,7 +456,7 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
             }
         }
         if (!signedIn && activity != null) {
-            PrimaryButton(if (signInBusy) "Đang đăng nhập…" else "Tiếp tục với Google", { viewModel.signIn(activity) }, !signInBusy)
+            PrimaryButton(if (signInBusy) "Đang đăng nhập…" else signInActionLabel(context), { viewModel.signIn(activity) }, !signInBusy)
         }
         if (!accountOnly) {
             TextButton(onClick = viewModel::restorePurchases, enabled = signedIn) { Text("Khôi phục giao dịch mua") }

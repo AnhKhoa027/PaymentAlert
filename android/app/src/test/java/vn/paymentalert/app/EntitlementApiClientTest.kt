@@ -34,6 +34,7 @@ class EntitlementApiClientTest {
                 override fun getResponseCode(): Int {
                     assertEquals("POST", requestMethod)
                     assertEquals("Bearer synthetic-token", getRequestProperty("Authorization"))
+                    assertEquals(ticketId, getRequestProperty("Idempotency-Key"))
                     val json = com.google.gson.JsonParser.parseString(sent.toString(Charsets.UTF_8.name())).asJsonObject
                     assertEquals(setOf("category", "message", "appVersion"), json.keySet())
                     assertEquals("speech", json["category"].asString)
@@ -43,13 +44,17 @@ class EntitlementApiClientTest {
                 }
             }
         }
-        suspend fun submit() = client.submitSupport("synthetic-token", SupportTopic.SPEECH, "0.1.0")
+        suspend fun submit() = client.submitSupport("synthetic-token", SupportTopic.SPEECH, "0.1.0", ticketId)
 
         assertEquals(ApiResult.Success(ticketId), submit())
         httpStatus = 200
         assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)
         httpStatus = 201
-        body = """{"ticketId":"$ticketId","status":"CLOSED"}"""
+        for (status in listOf("IN_REVIEW", "CLOSED")) {
+            body = """{"ticketId":"$ticketId","status":"$status"}"""
+            assertEquals(ApiResult.Success(ticketId), submit())
+        }
+        body = """{"ticketId":"$ticketId","status":"UNKNOWN"}"""
         assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)
         body = """{"ticketId":"invalid","status":"OPEN"}"""
         assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)
@@ -132,6 +137,90 @@ class EntitlementApiClientTest {
             body = invalid
             assertEquals("INVALID_RESPONSE", (client.fetchEntitlement("synthetic-token") as ApiResult.Error).code)
         }
+    }
+
+    @Test
+    fun accountSyncValidatesNestedOwnerAndUsesLegacyEndpointWhenMissing() = runTest {
+        val lease = """"state":"TRIAL_ACTIVE","validUntilMs":5000,"offlineCacheMaxAgeSec":60,"revision":2"""
+        var status = 200
+        var nestedUid = "user"
+        val methods = mutableListOf<String>()
+        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getResponseCode(): Int {
+                    methods.add("$requestMethod ${target.path}")
+                    return if (target.path == "/v1/account") status else 200
+                }
+                override fun getInputStream() = if (target.path == "/v1/account") {
+                    """{"uid":"user","serverTimeMs":1000,"entitlement":{"uid":"$nestedUid",$lease}}""".byteInputStream()
+                } else {
+                    """{"uid":"user","serverTimeMs":1000,$lease}""".byteInputStream()
+                }
+                override fun getErrorStream() = """{"code":"NOT_FOUND"}""".byteInputStream()
+            }
+        }
+        val snapshot = (client.synchronizeAccount("synthetic-token") as ApiResult.Success).data
+        assertEquals("user", snapshot.ownerUid)
+        assertEquals(2L, snapshot.revision)
+        nestedUid = "other"
+        assertEquals("INVALID_RESPONSE", (client.synchronizeAccount("synthetic-token") as ApiResult.Error).code)
+        status = 404
+        assertEquals(snapshot, (client.synchronizeAccount("synthetic-token") as ApiResult.Success).data)
+        assertEquals(listOf("PUT /v1/account", "PUT /v1/account", "PUT /v1/account", "GET /v1/entitlement"), methods)
+    }
+
+    @Test
+    fun accountSyncDoesNotFallBackToLegacyEndpointOnAccountNotInitialized() = runTest {
+        val methods = mutableListOf<String>()
+        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getResponseCode(): Int {
+                    methods.add("$requestMethod ${target.path}")
+                    return 404
+                }
+                override fun getErrorStream() = """{"code":"ACCOUNT_NOT_INITIALIZED"}""".byteInputStream()
+            }
+        }
+        val err = client.synchronizeAccount("synthetic-token") as ApiResult.Error
+        assertEquals(404, err.httpStatus)
+        assertEquals("ACCOUNT_NOT_INITIALIZED", err.code)
+        assertEquals(listOf("PUT /v1/account"), methods)
+    }
+
+    @Test
+    fun accountSyncRetriesBoundedlyOnTransientServiceError() = runTest {
+        var calls = 0
+        val okBody = """{"uid":"user","serverTimeMs":1000,"entitlement":{"uid":"user","revision":2,"state":"TRIAL_ACTIVE","validUntilMs":5000,"offlineCacheMaxAgeSec":60}}"""
+        val client = EntitlementApiClient(
+            baseUrlProvider = { "https://api.example.test" },
+            maxGetAttempts = 2,
+            retryDelayMs = 0L,
+        ) { target ->
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getResponseCode(): Int {
+                    calls++
+                    return if (calls == 1) 503 else 200
+                }
+                override fun getInputStream() = okBody.byteInputStream()
+                override fun getErrorStream() = """{"code":"BACKEND_UNAVAILABLE","retryable":true}""".byteInputStream()
+            }
+        }
+        val result = client.synchronizeAccount("synthetic-token") as ApiResult.Success
+        assertEquals(2, calls)
+        assertEquals("user", result.data.ownerUid)
+        assertEquals(2L, result.data.revision)
     }
 
     @Test

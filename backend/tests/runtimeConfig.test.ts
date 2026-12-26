@@ -256,6 +256,28 @@ test("createFirebaseAuthVerifier checks revocation, drops unknown roles, and onl
   assert.ok(checkedArgs.every((entry) => entry.checkRevoked === true));
 });
 
+test("createFirebaseAuthVerifier rejects invalid or Firestore-reserved UID claims", async () => {
+  const invalidUids = new Map<string, unknown>([
+    ["empty", ""],
+    ["whitespace", "   "],
+    ["non-string", 12345],
+    ["slash", "parent/child"],
+    ["dot", "."],
+    ["double-dot", ".."],
+    ["reserved", "__name__"],
+    ["too-long-utf8", "é".repeat(257)],
+  ]);
+  const verifier = createFirebaseAuthVerifier({
+    async verifyIdToken(token: string) {
+      return { uid: invalidUids.get(token), auth_time: 1_700_000_000 } as never;
+    },
+  });
+
+  for (const token of invalidUids.keys()) {
+    assert.equal(await verifier.verifyBearerToken(token), null, `Expected null for ${token} UID`);
+  }
+});
+
 test("createRateLimiter enforces maxRequests, resets after window, and caps memory", () => {
   const limiter = createRateLimiter({ maxRequests: 2, windowMs: 10_000, maxKeys: 10 });
   assert.equal(limiter.check("ip-1", 1_000).allowed, true);

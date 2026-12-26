@@ -5,6 +5,9 @@ import { createMockUserToken } from "@firebase/util";
 import { deleteApp, getApp, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { FirestoreBackendStore } from "../dist/src/firestoreStore.js";
+import { createStandaloneServer } from "../dist/src/standalone.js";
+import { loadRuntimeConfig } from "../dist/src/runtimeConfig.js";
+import { hashPurchaseToken } from "../dist/src/validation.js";
 
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 const project = process.env.GCLOUD_PROJECT;
@@ -39,6 +42,9 @@ test("Firestore rules limit entitlement reads to the owner and deny client write
     assert.equal(await requestStatus(path), 403);
     assert.equal(await requestStatus(path, { uid: "other-user" }), 403);
     assert.equal(await requestStatus(path, { uid: owner, method: "PATCH" }), 403);
+    assert.equal(await requestStatus(`trials/${owner}`, { uid: owner, method: "PATCH" }), 403);
+    assert.equal(await requestStatus("purchases/synthetic", { uid: owner, method: "PATCH" }), 403);
+    assert.equal(await requestStatus("adminAudit/synthetic", { uid: owner, role: "super_admin", method: "PATCH" }), 403);
     assert.equal(await requestStatus("transactions/synthetic", { uid: owner, method: "PATCH" }), 403);
     assert.equal(await requestStatus("rawNotifications/synthetic", { uid: owner, method: "PATCH" }), 403);
   } finally {
@@ -140,7 +146,10 @@ test("account deletion resumes after an identity error and erases only the synth
     await assert.rejects(store.createSupportTicket({ ticketId: "late-" + uid, uid }));
     assert.equal((await store.applyPurchaseEvent({ uid, purchaseTokenHash: "late-" + uid }, false)).outcome, "deleting");
     failDelete = false;
-    await processAccountDeletion(firestore, auth, uid);
+    await Promise.all([
+      processAccountDeletion(firestore, auth, uid),
+      processAccountDeletion(firestore, auth, uid),
+    ]);
     await processAccountDeletion(firestore, auth, uid);
     assert.equal(identityPresent, false);
     assert.deepEqual((await request.get()).data(), { status: "COMPLETED" });
@@ -242,9 +251,8 @@ test("Cloud Functions HTTP entry point reads public config from the Firestore Em
   }
 });
 
-test("standalone HTTP server reads Firestore Emulator data across restart and blocks privileged writes", async () => {
-  const { createStandaloneServer } = await import("../dist/src/standalone.js");
-  const { createFirebaseAuthVerifier, loadRuntimeConfig } = await import("../dist/src/runtimeConfig.js");
+test("standalone HTTP server persists trial and tickets in Firestore across restart", async () => {
+  const { createFirebaseAuthVerifier } = await import("../dist/src/runtimeConfig.js");
   const uid = "synthetic-" + randomUUID();
   const otherUid = "synthetic-" + randomUUID();
   const store = new FirestoreBackendStore(firestore);
@@ -285,14 +293,15 @@ test("standalone HTTP server reads Firestore Emulator data across restart and bl
     assert.equal(revokedRes.status, 401);
     assert.equal((await revokedRes.json()).code, "INVALID_TOKEN");
 
-    // Privileged writes fail closed before touching Firestore
+    // The trial expires seven days after activation, even across another session.
     const trialAttempt = await fetch(`http://127.0.0.1:${port1}/v1/trial/activate`, {
       method: "POST",
       headers: { authorization: "Bearer user-b" },
     });
-    assert.equal(trialAttempt.status, 503);
-    assert.equal((await trialAttempt.json()).code, "CAPABILITY_UNAVAILABLE");
-    assert.equal(await store.getTrial(otherUid), null);
+    assert.equal(trialAttempt.status, 201);
+    const { trial } = await trialAttempt.json();
+    assert.equal(trial.uid, otherUid);
+    assert.equal(trial.expiresAtMs - trial.activatedAtMs, 7 * 86_400_000);
 
     const deletionAttempt = await fetch(`http://127.0.0.1:${port1}/v1/account/deletion-requests`, {
       method: "POST",
@@ -317,6 +326,12 @@ test("standalone HTTP server reads Firestore Emulator data across restart and bl
   const server2 = createStandaloneServer({ config, store, authVerifier });
   const { port: port2 } = await server2.listen();
   try {
+    const replay = await fetch(`http://127.0.0.1:${port2}/v1/trial/activate`, {
+      method: "POST", headers: { authorization: "Bearer user-b" },
+    });
+    assert.equal(replay.status, 200);
+    const replayed = (await replay.json()).trial;
+    assert.deepEqual(await store.getTrial(otherUid), replayed);
     const health = await fetch(`http://127.0.0.1:${port2}/health`);
     assert.equal(health.status, 200);
     const list = await (await fetch(`http://127.0.0.1:${port2}/v1/admin/support`, {
@@ -328,7 +343,76 @@ test("standalone HTTP server reads Firestore Emulator data across restart and bl
     await Promise.all([
       firestore.doc(`trials/${uid}`).delete(),
       firestore.doc(`entitlements/${uid}`).delete(),
+      firestore.doc(`trials/${otherUid}`).delete(),
+      firestore.doc(`entitlements/${otherUid}`).delete(),
       ...(ticketId ? [firestore.doc(`support/${ticketId}`).delete()] : []),
+    ]);
+  }
+});
+
+test("standalone applies synthetic subscription states using Firestore, with UID binding and expiry", async () => {
+  const config = loadRuntimeConfig({
+    PAYMENTALERT_ENV: "emulator",
+    FIREBASE_PROJECT_ID: project,
+    PORT: "0",
+    FIRESTORE_EMULATOR_HOST: host,
+    FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9099",
+    PAYMENTALERT_PLAY_PRODUCT_IDS: "paymentalert_monthly",
+  });
+  const owner = randomUUID();
+  const other = randomUUID();
+  const purchaseToken = `synthetic-${randomUUID()}`;
+  const productId = "paymentalert_monthly";
+  const packageName = "vn.paymentalert.app";
+  let now = Date.now();
+  const expiresAt = now + 60_000;
+  let state = "SUBSCRIPTION_ACTIVE";
+  const store = new FirestoreBackendStore(firestore);
+  const handler = createStandaloneServer({
+    config,
+    store,
+    authVerifier: { verifyBearerToken: async uid => [owner, other].includes(uid) ? { uid, authTimeSeconds: 1 } : null },
+    purchaseVerifier: {
+      verifySubscription: async () => ({
+        valid: true, state, validUntilMs: expiresAt, autoRenewing: false, productId, packageName,
+        acknowledged: true, eventTimeMs: now,
+      }),
+    },
+    nowProvider: () => now,
+  });
+  const { port } = await handler.listen();
+  const base = `http://127.0.0.1:${port}/v1`;
+  const verify = uid => fetch(`${base}/purchases/verify`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${uid}`, "content-type": "application/json" },
+    body: JSON.stringify({ purchaseToken, productId, packageName }),
+  });
+  const entitlement = async () => {
+    const result = await fetch(`${base}/entitlement`, { headers: { authorization: `Bearer ${owner}` } });
+    assert.equal(result.status, 200);
+    return result.json();
+  };
+  try {
+    const baseline = (await store.getOverviewStats(now)).activeSubscriptions;
+    assert.equal((await verify(owner)).status, 200);
+    const active = await entitlement();
+    assert.equal(active.state, "SUBSCRIPTION_ACTIVE");
+    assert.equal((await store.getOverviewStats(now)).activeSubscriptions, baseline + 1);
+    assert.equal((await verify(other)).status, 409);
+    now = expiresAt;
+    assert.equal((await entitlement()).state, "SUBSCRIPTION_EXPIRED");
+    assert.equal((await store.getOverviewStats(now)).activeSubscriptions, baseline);
+    state = "SUBSCRIPTION_REVOKED";
+    now++;
+    assert.equal((await verify(owner)).status, 200);
+    const revoked = await entitlement();
+    assert.equal(revoked.state, "SUBSCRIPTION_REVOKED");
+    assert.ok(revoked.revision > active.revision);
+  } finally {
+    await handler.shutdown("test_done");
+    await Promise.all([
+      firestore.doc(`entitlements/${owner}`).delete(),
+      firestore.doc(`purchases/${hashPurchaseToken(purchaseToken)}`).delete(),
     ]);
   }
 });

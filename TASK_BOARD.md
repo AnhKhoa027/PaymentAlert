@@ -1,5 +1,31 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #18
+
+| Task | Trạng thái |
+| --- | --- |
+| 01 Git Recovery | Đã đối chiếu cây cục bộ và đóng gói nhánh nghiệm thu. Xác minh GitHub, hai commit và bundle gốc còn BLOCKED. |
+| 02 Kiến trúc | Quy tắc 5, backend Node.js standalone và Cloud Functions adapter có trong cây nguồn. Firestore Rules khớp cây đã xác minh. |
+| 03 Firebase dev | JSON #14 khớp project và package cơ sở. Cấu hình OAuth cho package debug, Spark, Firestore dev và IAM/HTTPS còn BLOCKED. |
+| 04 Local E2E | Auth và Firestore Emulator chạy với Node.js standalone. Chi tiết APK, RBAC, xóa và cache/TTS trong báo cáo kiểm thử. |
+| 05 APK | APK Emulator từ `e7e9704` có chữ ký v2, checksum và đã mở trên AVD API 36. Full build và lint đạt. APK Firebase dev BLOCKED. |
+| 06 Handoff | Có Dockerfile, cấu hình, health/readiness và hướng dẫn vận hành. Docker Compose NOT_VERIFIED. |
+| 07 Quality Gate | QA lượt 2 đã đóng hai lỗi mã. Xác minh Git và nghiệm thu dev còn BLOCKED, Docker Compose NOT_VERIFIED. Yêu cầu review tổng thể sau khi có đủ bằng chứng. |
+
+[Kết quả kiểm thử và bàn giao](docs/TEST_RESULTS.md#pipeline-18--nghiệm-thu-cục-bộ)
+
+## Pipeline #16 · `aio/job-16`
+
+| Task | Kết quả |
+|---|---|
+| 01 Kiến trúc | Quy tắc 5 và tài liệu cập nhật. Rules giữ nguyên, API/worker tách danh tính vận hành. |
+| 02 Nghiệp vụ | Test backend và Firestore chạy qua HTTP, giao dịch Firestore thật, test double cho Play, thử lại worker xóa. |
+| 03 Firebase | Verifier kiểm tra thu hồi và UID. IAM thực tế và Google OAuth dev cần môi trường cấp phép. |
+| 04 Runtime | Có Compose, readiness, deadline, rate limit, worker và runbook. Chưa chạy Compose vì thiếu Docker. |
+| 05 Android | Đồng bộ bằng PUT, có fallback API cũ, giữ khóa cho lần gửi lại ticket. JVM chọn lọc đạt. Gradle/lint còn bị chặn. |
+| 06 E2E | Firestore, Rules và persistence đạt. Hai client thật đã gọi standalone qua Emulator trong smoke test. E2E trên APK/trình duyệt chờ toolchain/môi trường. |
+| 07 Review | Code Reviewer và Security Agent đã rà soát. Đã đóng lỗi High về readiness. Quality Gate chưa đạt. |
+
 ## Pipeline #12 · `aio/job-12`
 
 | Checkpoint | Tiến độ |

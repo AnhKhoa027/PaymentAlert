@@ -52,6 +52,7 @@ export interface RuntimeConfig {
   usesEmulator: boolean;
   authMode: "emulator" | "adc";
   trustProxy: boolean;
+  accountDeletionQueue: boolean;
 }
 
 export function parseCsvSet(raw: string | undefined): Set<string> {
@@ -232,6 +233,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     usesEmulator,
     authMode: usesAuthEmulator ? "emulator" : "adc",
     trustProxy: env.PAYMENTALERT_TRUST_PROXY === "true",
+    accountDeletionQueue: env.PAYMENTALERT_ACCOUNT_DELETION_QUEUE === "true",
   };
 }
 
@@ -265,6 +267,9 @@ export function createFirebaseAuthVerifier(
     async verifyBearerToken(token) {
       try {
         const decoded = await auth.verifyIdToken(token, true);
+        if (typeof decoded.uid !== "string" || decoded.uid.trim().length === 0 ||
+            Buffer.byteLength(decoded.uid, "utf8") > 512 || decoded.uid.includes("/") ||
+            decoded.uid === "." || decoded.uid === ".." || /^__.*__$/.test(decoded.uid)) return null;
         const rawRole = decoded.role;
         const role =
           typeof rawRole === "string" && VALID_ADMIN_ROLES.has(rawRole as AdminRole)
