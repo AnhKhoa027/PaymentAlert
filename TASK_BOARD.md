@@ -99,3 +99,13 @@
 | T06 | Landing Web (React/TS/Vite/Tailwind) | Web Worker | T01 | P1 | DONE | `npm run build` & Vitest 2/2 PASS |
 | T07 | CI workflow & báo cáo kiểm chứng thực tế | DevOps/QA | T02..T06 | P0 | DONE | `.github/workflows/ci.yml` & `docs/TEST_RESULTS.md` |
 | T08 | Xác minh mẫu ngân hàng thật, OAuth/Firebase/Play Billing thật, ký release & test thiết bị thật | Human/QA | T03, T04 | P0 | BLOCKED | Xem `BLOCKERS.md` (`B01`–`B06`) |
+
+## Pipeline #17
+
+| Task | Tiến độ |
+| --- | --- |
+| 01 | Xác minh commit #16, bàn giao và cây theo dõi. Kết quả Android nằm trong báo cáo test. |
+| 02 | Kiểm tra metadata cục bộ của Android và sửa index thừa. Firebase Console, OAuth, Rules/indexes đang triển khai và IAM chờ quyền dev. |
+| 03 | Xác minh build, unit test và Firestore Emulator. Cấu hình proxy, danh tính, Docker runtime và cơ chế restart chờ nghiệm thu trên hosting dev. |
+| 04–05 | Trial, restart backend, RBAC, UID, audit và xóa có bằng chứng Emulator. Android Google, trạng thái phiên và Admin Web thật chờ E2E. |
+| 06–07 | Có hướng dẫn triển khai và hai lượt review độc lập. Quality Gate mở. Xem [hồ sơ P17](docs/PIPELINE_17_READINESS.md) và [blocker](BLOCKERS.md). |

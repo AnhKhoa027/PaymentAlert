@@ -68,3 +68,9 @@
   3. Chạy Firebase Emulator tests cho `firestore.rules`.
   4. Bổ sung màn QR config/display & FAQ/Support trong app và kiểm thử thiết bị thật (`B05`).
   5. Cập nhật `BankRegistry` sau khi có mẫu ẩn danh & chữ ký ứng dụng thật (`B01`).
+
+## Pipeline #17 · `aio/job-17`
+
+- Trạng thái `PARTIALLY_COMPLETE_BLOCKED`. `main` cục bộ ở `7f5b7ee`. Pipeline #16 được kiểm tra trên cây từ commit `cd840d8`.
+- Sửa khai báo Firestore index của `adminAudit` và bổ sung test hồi quy. Hai vai trò đã review độc lập. Còn nghiệm thu Google Sign-In, IAM/Firestore dev, Docker và thiết bị thật.
+- Xem [hồ sơ sẵn sàng triển khai](docs/PIPELINE_17_READINESS.md), [kết quả kiểm thử](docs/TEST_RESULTS.md) và [blocker](BLOCKERS.md).

@@ -75,3 +75,14 @@ Fingerprint và các bước đối chiếu nằm trong [hồ sơ nghiệm thu P
 | B04 | Keystore ký bản release Android (`*.jks`) | Release APK/AAB | Tạo/quản lý khóa ký production cần phê duyệt chủ sở hữu | Tạo upload keystore an toàn, cấu hình CI secrets (`ANDROID_KEYSTORE_*`) | Debug APK build, Gradle signing config đọc từ env | Đặt env và chạy `gradlew :app:bundleRelease` |
 | B05 | Thiết bị Android thật (Samsung, Xiaomi, OPPO, Vivo...) & emulator online | FR08, FR09, FR19, NFR real-device | Hiện `adb devices` trống; không có máy thật/Bluetooth speaker trong môi trường này | Kết nối thiết bị thật và thực hiện ma trận kiểm thử | Unit tests, JVM pipeline tests, ma trận kiểm thử `REAL_DEVICE_TEST_MATRIX.md` | Thực thi từng kịch bản và ghi nhận kết quả thật |
 | B06 | Thông tin pháp nhân, email hỗ trợ thật, tên miền website & rà soát pháp lý Việt Nam / Play Data Safety | Landing, Privacy, Terms, Store listing | Không được bịa thông tin doanh nghiệp hoặc tuyên bố tuân thủ pháp lý khi chưa thẩm định | Cung cấp thông tin liên hệ, tên miền và thuê rà soát pháp lý | Template chính sách bảo mật, điều khoản, hướng dẫn xóa tài khoản, landing web placeholder rõ ràng | Cập nhật biến `VITE_*`, rà soát pháp lý trước khi công bố |
+
+## Pipeline #17
+
+| ID | Điều kiện còn mở |
+| --- | --- |
+| P17-01 | `main` cục bộ ở `7f5b7ee`. Pipeline #16 có commit `cd840d8` trên nhánh riêng và Quality Gate còn mở. GitHub bị chặn từ sandbox. |
+| P17-02 | Chủ dự án xác nhận `paymentalert-dfcad` là dev Spark và cấp quyền kiểm tra Google provider, OAuth, client Android debug, fingerprint, ADC/IAM, Firestore Rules và indexes. Thiếu endpoint HTTPS dev, tài khoản thử và thiết bị Android gắn ADB. |
+| P17-03 | Security Agent xếp P1 nếu listener HTTP được mở trực tiếp ra ngoài proxy. Cần xác minh ACL, TLS, giới hạn probe và `X-Forwarded-For` trên hạ tầng được cấp quyền. |
+| P17-04 | Admin Web nhận token thủ công và thiếu quản lý theo từng tài khoản. Cách ly API theo UID có kiểm thử Emulator. Lịch sử Room theo bản cài, cần làm rõ phạm vi nghiệm thu trên thiết bị dùng chung. |
+
+[Hồ sơ cấu hình và triển khai](docs/PIPELINE_17_READINESS.md)
