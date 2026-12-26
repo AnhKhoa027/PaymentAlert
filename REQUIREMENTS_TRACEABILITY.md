@@ -104,3 +104,12 @@
 | NFR-SEC | Bảo mật & quyền riêng tư | `firestore.rules`, `AndroidManifest.xml`, `SECURITY_DESIGN.md` | Backend security input tests | IMPLEMENTED (chờ emulator test `firestore.rules`) |
 | ADMIN | Admin Web RBAC + audit log | `admin-web/**`, `backend/src/handlers.ts` | Vitest (1/1) + Backend test | VERIFIED (unit test + build) |
 | LANDING | Landing Web tiếng Việt + Privacy/Terms/Delete | `landing-web/**` | Vitest (2/2) | VERIFIED (unit test + build) |
+
+## Pipeline #17
+
+| Yêu cầu | Bằng chứng |
+| --- | --- |
+| TASK 01, 07 | Commit #16 `cd840d8`, báo cáo test và hai lượt review độc lập. [Kết quả test](docs/TEST_RESULTS.md) |
+| TASK 02 | Kiểm tra package/OAuth từ cấu hình Android cục bộ và test hồi quy cấu hình index. Console Google provider, chứng thư và cấu hình Firestore dev còn mở. |
+| TASK 03, 06 | Build standalone, test auth/RBAC, readiness, giới hạn yêu cầu và restart. Mô hình HTTPS, ADC/WIF, biến môi trường, theo dõi và rollback trong [hồ sơ triển khai](docs/PIPELINE_17_READINESS.md). |
+| TASK 04, 05 | Firestore Emulator kiểm trial qua restart, UID, ticket, audit và yêu cầu xóa. Google Sign-In Android, Admin Web và Firestore dev cần nghiệm thu bằng tài khoản tổng hợp. |
