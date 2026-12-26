@@ -8,6 +8,17 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build:prod
 
+FROM node:22-bookworm-slim AS emulator-node
+FROM eclipse-temurin:25-jre AS emulators
+COPY --from=emulator-node /usr/local/ /usr/local/
+WORKDIR /app
+ENV CI=true
+RUN npm install --global --no-audit --no-fund firebase-tools@15.39.0 \
+    && firebase setup:emulators:firestore
+COPY firebase.compose.json ./firebase.json
+COPY firestore ./firestore
+CMD ["firebase", "emulators:start", "--only", "auth,firestore", "--project", "demo-paymentalert-local"]
+
 FROM node:22-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \

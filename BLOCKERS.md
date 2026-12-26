@@ -1,5 +1,15 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #16
+
+| Hạng mục | Điều kiện gỡ |
+|---|---|
+| Android Gradle, lint và APK | Cho phép truy cập repository Maven Google hoặc chuẩn bị cache AGP `8.13.2` cho Gradle 8.13/JDK 21. Máy đã có JDK 21 và Gradle; build offline dừng ở bước resolve plugin. |
+| Docker Compose | Cài Docker Engine và Compose, cấp quyền tải image Node 22/JDK 25 và dependency emulator. |
+| Nghiệm thu dev và E2E | Firebase dev project ID, Firestore database, Google provider và OAuth client, package/cert SHA-1/SHA-256, `google-services.json` ngoài Git, danh tính ADC/WIF riêng cho API/worker, HTTPS URL và origin Admin Web, tài khoản tổng hợp và thiết bị Android. |
+| Commit bàn giao | Cần quyền ghi Git metadata tại `D:/PaymentAlert/.git`. Sandbox từ chối `git add` và yêu cầu phê duyệt lệnh không mở được. Patch vẫn ở worktree. |
+| Vận hành trên dữ liệu lớn | Các list quản trị hiện dùng truy vấn collection. Cần phân trang trước khi nghiệm thu tải với tập ticket/audit lớn. |
+
 ## Pipeline #12
 
 | Mã | Blocker | Phần bị chặn |

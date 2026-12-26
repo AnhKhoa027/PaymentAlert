@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "build:prod": "tsc -p tsconfig.build.json",
     "start": "node dist/src/standalone.js",
+    "worker:deletions": "node dist/src/standalone.js --process-deletions",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "test:firestore": "npm run build && node --test tests/firestoreEmulator.integration.mjs",

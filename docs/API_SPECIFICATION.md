@@ -17,7 +17,8 @@ Không trả về stack trace hay thông tin nhạy cảm.
 - `POST /v1/purchases/verify` (Firebase ID token, body: `{ purchaseToken, productId, packageName }`) → xác minh purchase token phía server qua Google Play Developer API, kiểm tra idempotency, đánh dấu acknowledge khi hợp lệ và cập nhật `entitlements/{uid}`.
 - `POST /v1/rtdn` (Pub/Sub push đã xác thực) → xử lý sự kiện Google Play Real-time Developer Notifications, chống trùng và chống sự kiện cũ ghi đè sự kiện mới.
 - `GET /v1/config` (công khai) → trả metadata ngân hàng, phiên bản tối thiểu, feature flags, không chứa bí mật.
-- `POST /v1/support` (Firebase ID token, body gồm `category`, `message`, `appVersion`, `diagnosticConsent`) chỉ chấp nhận cặp chủ đề và nhãn hỗ trợ cố định.
+- `POST /v1/support` (Firebase ID token, body gồm `category`, `message`, `appVersion`, `diagnosticConsent`) chỉ chấp nhận cặp chủ đề và nhãn hỗ trợ cố định. Client có thể gửi `Idempotency-Key` gồm 16–128 ký tự ASCII `[A-Za-z0-9_-]`. Gửi lại cùng UID và nội dung trả biên nhận tạo ban đầu. Dùng lại khóa cho nội dung khác trả `409`.
+- `PUT /v1/account` khởi tạo hồ sơ theo UID từ token. `GET /v1/account` trả `404 ACCOUNT_NOT_INITIALIZED` khi chưa có hồ sơ. Thành công trả `uid`, `createdAtMs`, `serverTimeMs` và `entitlement`; client dùng `revision` của entitlement khi cập nhật cache.
 - `POST /v1/account/deletion-requests` (Firebase ID token yêu cầu `auth_time` gần đây) → tạo yêu cầu xóa tài khoản idempotent.
 
 ## Endpoint quản trị (kiểm tra vai trò RBAC phía server + ghi `adminAudit`)

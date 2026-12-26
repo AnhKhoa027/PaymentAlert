@@ -34,6 +34,7 @@ class EntitlementApiClientTest {
                 override fun getResponseCode(): Int {
                     assertEquals("POST", requestMethod)
                     assertEquals("Bearer synthetic-token", getRequestProperty("Authorization"))
+                    assertEquals(ticketId, getRequestProperty("Idempotency-Key"))
                     val json = com.google.gson.JsonParser.parseString(sent.toString(Charsets.UTF_8.name())).asJsonObject
                     assertEquals(setOf("category", "message", "appVersion"), json.keySet())
                     assertEquals("speech", json["category"].asString)
@@ -43,7 +44,7 @@ class EntitlementApiClientTest {
                 }
             }
         }
-        suspend fun submit() = client.submitSupport("synthetic-token", SupportTopic.SPEECH, "0.1.0")
+        suspend fun submit() = client.submitSupport("synthetic-token", SupportTopic.SPEECH, "0.1.0", ticketId)
 
         assertEquals(ApiResult.Success(ticketId), submit())
         httpStatus = 200
@@ -132,6 +133,40 @@ class EntitlementApiClientTest {
             body = invalid
             assertEquals("INVALID_RESPONSE", (client.fetchEntitlement("synthetic-token") as ApiResult.Error).code)
         }
+    }
+
+    @Test
+    fun accountSyncValidatesNestedOwnerAndUsesLegacyEndpointWhenMissing() = runTest {
+        val lease = """"state":"TRIAL_ACTIVE","validUntilMs":5000,"offlineCacheMaxAgeSec":60,"revision":2"""
+        var status = 200
+        var nestedUid = "user"
+        val methods = mutableListOf<String>()
+        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getResponseCode(): Int {
+                    methods.add("$requestMethod ${target.path}")
+                    return if (target.path == "/v1/account") status else 200
+                }
+                override fun getInputStream() = if (target.path == "/v1/account") {
+                    """{"uid":"user","serverTimeMs":1000,"entitlement":{"uid":"$nestedUid",$lease}}""".byteInputStream()
+                } else {
+                    """{"uid":"user","serverTimeMs":1000,$lease}""".byteInputStream()
+                }
+                override fun getErrorStream() = """{"code":"NOT_FOUND"}""".byteInputStream()
+            }
+        }
+        val snapshot = (client.synchronizeAccount("synthetic-token") as ApiResult.Success).data
+        assertEquals("user", snapshot.ownerUid)
+        assertEquals(2L, snapshot.revision)
+        nestedUid = "other"
+        assertEquals("INVALID_RESPONSE", (client.synchronizeAccount("synthetic-token") as ApiResult.Error).code)
+        status = 404
+        assertEquals(snapshot, (client.synchronizeAccount("synthetic-token") as ApiResult.Success).data)
+        assertEquals(listOf("PUT /v1/account", "PUT /v1/account", "PUT /v1/account", "GET /v1/entitlement"), methods)
     }
 
     @Test

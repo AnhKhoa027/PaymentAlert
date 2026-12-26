@@ -65,6 +65,25 @@ class EntitlementApiClient(
             parseEntitlementJson(body)?.copy(ownerUid = uid, revision = revision)
         }
 
+    internal suspend fun synchronizeAccount(idToken: String): ApiResult<EntitlementSnapshot> {
+        val result = request("PUT", "/v1/account", idToken, "{}") { status, body ->
+            if (status != 200) return@request null
+            val response = parseObject(body) ?: return@request null
+            val uid = response.stringField("uid")?.takeIf { it.isNotBlank() && it.length <= 128 }
+                ?: return@request null
+            val entitlement = response.get("entitlement")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: return@request null
+            if (entitlement.stringField("uid") != uid) return@request null
+            val revision = entitlement.longField("revision")?.takeIf { it in 0..9_007_199_254_740_991L }
+                ?: return@request null
+            parseEntitlementJson(body)?.copy(ownerUid = uid, revision = revision)
+        }
+        if (result is ApiResult.Error && result.httpStatus == 404 && result.code == "NOT_FOUND") {
+            return fetchEntitlement(idToken)
+        }
+        return result
+    }
+
     suspend fun activateTrial(idToken: String): ApiResult<EntitlementSnapshot> =
         requestEntitlement(method = "POST", path = "/v1/trial/activate", idToken = idToken, jsonBody = "{}")
 
@@ -75,13 +94,18 @@ class EntitlementApiClient(
             AccountDeletionStatus.entries.firstOrNull { it.name == name }
         }
 
-    suspend fun submitSupport(idToken: String, topic: SupportTopic, appVersion: String): ApiResult<String> {
+    suspend fun submitSupport(
+        idToken: String,
+        topic: SupportTopic,
+        appVersion: String,
+        idempotencyKey: String = UUID.randomUUID().toString(),
+    ): ApiResult<String> {
         val body = JsonObject().apply {
             addProperty("category", topic.category)
             addProperty("message", topic.label)
             addProperty("appVersion", appVersion)
         }.toString()
-        return request("POST", "/v1/support", idToken, body) { status, response ->
+        return request("POST", "/v1/support", idToken, body, idempotencyKey) { status, response ->
             if (status != 201) return@request null
             val ticket = parseObject(response) ?: return@request null
             if (ticket.stringField("status") != "OPEN") return@request null
@@ -118,6 +142,7 @@ class EntitlementApiClient(
         path: String,
         idToken: String,
         jsonBody: String?,
+        idempotencyKey: String? = null,
         parseResponse: (Int, String) -> T?,
     ): ApiResult<T> = withContext(Dispatchers.IO) {
         val rawBase = baseUrlProvider().trim().trimEnd('/')
@@ -142,10 +167,10 @@ class EntitlementApiClient(
             )
         }
 
-        val attempts = if (method == "GET") maxGetAttempts.coerceIn(1, 3) else 1
+        val attempts = if (method == "GET" || method == "PUT") maxGetAttempts.coerceIn(1, 3) else 1
         var lastError: ApiResult.Error? = null
         for (attempt in 1..attempts) {
-            val result = executeOnce(method, fullUrl, idToken, jsonBody, parseResponse)
+            val result = executeOnce(method, fullUrl, idToken, jsonBody, idempotencyKey, parseResponse)
             if (result is ApiResult.Success) return@withContext result
             val err = result as ApiResult.Error
             lastError = err
@@ -163,7 +188,7 @@ class EntitlementApiClient(
     }
 
     private fun shouldRetry(method: String, error: ApiResult.Error): Boolean {
-        if (method != "GET") return false
+        if (method != "GET" && method != "PUT") return false
         if (error.httpStatus == 401 || error.httpStatus == 403 || error.httpStatus == 429) return false
         if (error.code == "CAPABILITY_UNAVAILABLE") return false
         return error.retryable && (
@@ -178,6 +203,7 @@ class EntitlementApiClient(
         fullUrl: String,
         idToken: String,
         jsonBody: String?,
+        idempotencyKey: String?,
         parseResponse: (Int, String) -> T?,
     ): ApiResult<T> {
         var conn: HttpURLConnection? = null
@@ -190,6 +216,7 @@ class EntitlementApiClient(
                 readTimeout = readTimeoutMs
                 setRequestProperty("Authorization", "Bearer $idToken")
                 setRequestProperty("Accept", "application/json")
+                if (idempotencyKey != null) setRequestProperty("Idempotency-Key", idempotencyKey)
                 if (jsonBody != null) {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
