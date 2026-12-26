@@ -1,39 +1,15 @@
-# FIREBASE_INTEGRATION.md — Tích hợp Firebase Spark & Checklist
+# Firebase Auth, Firestore và backend standalone
 
-## 1. Phạm vi giữ nguyên
+Node.js standalone dùng chung router, Firebase Admin SDK, Firestore repository và nghiệp vụ xóa tài khoản với Cloud Functions adapter. Android đăng nhập Google qua Credential Manager và khôi phục phiên qua Firebase Auth. Admin Web gửi Firebase ID token từ phiên quản trị hiện có. Server xác minh token với `verifyIdToken(token, true)`, lấy UID từ token và kiểm tra vai trò theo route. Sau khi thay đổi vai trò quản trị, thu hồi refresh token để token cũ mất hiệu lực. [Quản lý phiên Firebase](https://firebase.google.com/docs/auth/admin/manage-sessions)
 
-- Firebase Project: `paymentalert-dfcad` (hiện ở gói **Spark miễn phí**, chưa có Cloud Functions trực tuyến).
-- Giữ nguyên: **Firebase Authentication** (Google Sign-In đã cấu hình ở Pipeline #14) và **Cloud Firestore** làm cơ sở dữ liệu chính.
-- Giữ nguyên **Room Database** trên Android để lưu lịch sử thông báo giao dịch cục bộ.
-- Không nâng cấp Blaze trong quá trình phát triển.
+## Phân quyền
 
-## 2. Nguyên tắc quyền truy cập & Bảo mật
+- Chỉ backend tin cậy thực hiện thao tác đặc quyền. Firestore Rules chặn client ghi `entitlements`, `trials`, `purchases`, `adminAudit`, hồ sơ, ticket, cấu hình và yêu cầu xóa. Dữ liệu ngân hàng thô và lịch sử giao dịch xử lý trên Android.
+- Admin SDK dùng IAM. Cấp danh tính API quyền đọc Firebase Auth (`firebaseauth.users.get`) và các quyền Firestore đọc, truy vấn, tạo, cập nhật tại database dev. Danh tính worker chỉ cần đọc/quét và xóa các bản ghi Firestore theo UID, cập nhật yêu cầu xóa, cùng `firebaseauth.users.update` và `firebaseauth.users.delete`. Đối chiếu danh sách quyền API thực tế khi cấu hình custom role. Firestore IAM áp dụng ở database/project và API kiểm soát ranh giới collection/UID. [Firestore IAM](https://cloud.google.com/firestore/docs/security/iam)
+- Dùng ADC qua danh tính gắn với hạ tầng hoặc Workload Identity Federation. Đặt danh tính cấu hình bên ngoài Git, APK, frontend và log. Cấp quyền triển khai và backup cho danh tính vận hành riêng.
 
-| Lớp | Cơ chế bảo vệ |
-|---|---|
-| Firestore Security Rules (`backend/firestore/firestore.rules`) | Chỉ chủ sở hữu (`request.auth.uid == uid`) được đọc `entitlements/{uid}`, `trials/{uid}`, `users/{uid}`, `deletionRequests/{uid}`; từ chối mọi thao tác ghi từ client; từ chối tuyệt đối `transactions/**` và `rawNotifications/**`; `support` và `adminAudit` chỉ truy cập qua API server. |
-| Firebase Auth ID Token | Server xác minh bằng `verifyIdToken(token, true)` (kiểm tra cả thu hồi token). Chỉ lấy `uid` và `role` từ token đã xác minh. |
-| UID Isolation & RBAC | Admin SDK truy cập Firestore theo IAM (bỏ qua Security Rules), do đó `createApiRouter` bắt buộc kiểm tra `uid`, `role` custom claim và chặn mọi tài khoản có `deletionRequests/{uid}`. |
-| `AGENTS.md` Quy tắc 5 | Quyền ghi `entitlements`, `trials`, `purchases`, `adminAudit` hiện chỉ dành cho Cloud Functions. Standalone runtime chặn bằng `503 CAPABILITY_UNAVAILABLE`, `retryable: false` cho đến khi chủ dự án duyệt cập nhật chính sách. |
+## Kiểm thử
 
-## 3. IAM & ranh giới quyền thực tế (chỉ áp dụng khi được phép triển khai thật)
+Profile `local` và `emulator` sử dụng project `demo-*` cùng Auth và Firestore Emulator. Chạy `npm run test:auth` và `npm run test:firestore` khi hai dịch vụ đã mở. Test double thuê bao chỉ được gắn vào standalone qua profile emulator. Adapter Play/RTDN hiện có tiếp tục được build cùng Cloud Functions.
 
-- **Lưu ý quan trọng về Firestore IAM**: Cloud Firestore IAM chỉ cấp quyền theo **phạm vi project hoặc database** (qua điều kiện `resource.name`), **không cấp quyền riêng theo từng collection** (như chỉ `support`). Trong khi đó, **Firestore Security Rules** chỉ áp dụng cho client SDK và **không** áp dụng cho Firebase Admin SDK.
-- Hệ quả cho standalone backend:
-  - Nếu cấp `roles/datastore.viewer` cho tài khoản dịch vụ standalone: chỉ đọc được dữ liệu, đảm bảo vật lý không thể ghi 4 collection hạn chế (`entitlements`, `trials`, `purchases`, `adminAudit`), nhưng đồng thời `POST /v1/support` cũng không thể ghi vào database chính.
-  - Nếu cấp `roles/datastore.user` trên database chính: tài khoản dịch vụ có quyền ghi ở tầng IAM cho **mọi** collection trong database đó (việc chặn 4 collection hạn chế lúc này chỉ do lớp ứng dụng bảo đảm, không do IAM cô lập).
-  - Vì vậy, hiện tại giữ **Phương án A** (Cloud Functions nắm quyền ghi hạn chế theo `AGENTS.md` quy tắc 5, standalone chặn bằng `503 CAPABILITY_UNAVAILABLE`). Nếu chủ dự án phê duyệt Phương án B (cho standalone ghi trên Spark), cần cập nhật `AGENTS.md`, dùng `roles/datastore.user` giới hạn theo database bằng IAM condition, và kiểm chứng chéo UID, RBAC bằng chính danh tính triển khai.
-- Xác thực bằng Workload Identity Federation / ADC; không lưu khóa dài hạn trong repo.
-- Đã sẵn sàng script `cd backend; npm run test:auth` (`backend/tests/authEmulator.integration.mjs`) để kiểm thử kết hợp Auth Emulator + Firestore Emulator qua standalone server khi có `firebase-tools`.
-
-## 4. Checklist tích hợp & các yêu cầu bên ngoài chưa nghiệm thu
-
-- [x] Tách runtime config 4 môi trường (`local`, `emulator`, `development`, `production`).
-- [x] Standalone HTTP server dùng chung `createHttpHandler`, `createApiRouter`, `FirestoreBackendStore`.
-- [x] Giữ nguyên rào chắn ghi `entitlements`/`trials`/`purchases`/`adminAudit` và `deletionRequests` trên standalone.
-- [x] Tích hợp Firestore Emulator (Rules + UID isolation + restart persistence + chặn ghi hạn chế).
-- [ ] **Chờ `@you`**: Quyết định giữ nguyên `AGENTS.md` quy tắc 5 (chỉ Cloud Functions ghi 4 collection hạn chế) hay duyệt cấp quyền ghi cho standalone runtime trên Spark.
-- [ ] **Ngoài môi trường (B02)**: Xác minh Firebase Auth Emulator đầy đủ + Functions/Pub/Sub Emulator qua Firebase CLI (môi trường hiện có sẵn JAR Firestore Emulator, chưa cài Firebase CLI).
-- [ ] **Ngoài môi trường (B02/IAM)**: Kiểm thử với service account IAM tối thiểu thật trên `paymentalert-dfcad` khi được cấp quyền.
-- [ ] **Ngoài môi trường (B03)**: Google Play Console, sản phẩm thuê bao, Play Developer API verifier, RTDN Pub/Sub OIDC push và license tester.
-- [ ] **Ngoài môi trường (B01/B04/B05/B06)**: Mẫu thông báo ngân hàng thật ẩn danh + chứng thư app, upload keystore release, thiết bị Android thật có giọng Việt ngoại tuyến, thông tin pháp lý chính thức.
+Cần chủ dự án cung cấp Firebase project dev, database, Google provider, OAuth web client, chứng thư ký dev đã đăng ký, `google-services.json` ngoài Git, danh tính ADC/WIF và quyền cho hai tài khoản thử nghiệm gồm một admin. Xác minh cấu hình Google Sign-In thật, IAM dev và bất biến UID trên môi trường này sau lượt Emulator. [Hướng dẫn chạy và triển khai](HOSTING_DEPLOYMENT_GUIDE.md)

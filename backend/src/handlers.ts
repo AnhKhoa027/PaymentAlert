@@ -28,6 +28,7 @@ import {
 export interface RouterCapabilities {
   privilegedWrites?: boolean;
   accountDeletionQueue?: boolean;
+  playEvents?: boolean;
 }
 
 export interface RouterDependencies {
@@ -84,6 +85,7 @@ export function createApiRouter(deps: RouterDependencies) {
   const nowMs = deps.nowProvider ?? (() => Date.now());
   const allowPrivilegedWrites = deps.capabilities?.privilegedWrites ?? true;
   const allowDeletionQueue = deps.capabilities?.accountDeletionQueue ?? true;
+  const allowPlayEvents = allowPrivilegedWrites && (deps.capabilities?.playEvents ?? true);
 
   return async function handle(req: ApiRequest): Promise<ApiResponse> {
     const method = req.method.toUpperCase();
@@ -98,6 +100,24 @@ export function createApiRouter(deps: RouterDependencies) {
     if (req.auth && !(method === "POST" && path === "/v1/account/deletion-requests") &&
         await deps.store.getDeletionRequest(req.auth.uid)) {
       return errorResponse(403, "ACCOUNT_DELETION_REQUESTED", "Tài khoản đã được yêu cầu xóa.", req.requestId);
+    }
+
+    if ((method === "GET" || method === "PUT") && path === "/v1/account") {
+      const authErr = requireAuth(req);
+      if (authErr) return authErr;
+      const { uid } = req.auth!;
+      const account = await deps.store.readAccount(uid, method === "PUT" ? nowMs() : undefined);
+      if (!account) {
+        return errorResponse(404, "ACCOUNT_NOT_INITIALIZED", "Tài khoản chưa được khởi tạo.", req.requestId);
+      }
+      const t = nowMs();
+      return {
+        status: 200,
+        body: {
+          uid, createdAtMs: account.createdAtMs, serverTimeMs: t,
+          entitlement: { ...resolveEffectiveEntitlement(account.entitlement, t, account.hasTrial), uid },
+        },
+      };
     }
 
     // Current user entitlement
@@ -147,7 +167,7 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "POST" && path === "/v1/purchases/verify") {
       const authErr = requireAuth(req);
       if (authErr) return authErr;
-      if (!allowPrivilegedWrites) {
+      if (!allowPlayEvents) {
         return capabilityUnavailable(
           req.requestId,
           "Môi trường máy chủ hiện tại chưa được cấp quyền xác minh thuê bao.",
@@ -219,7 +239,7 @@ export function createApiRouter(deps: RouterDependencies) {
 
     // Google Play RTDN event handler (idempotent + out-of-order safe)
     if (method === "POST" && path === "/v1/rtdn") {
-      if (!allowPrivilegedWrites) {
+      if (!allowPlayEvents) {
         return capabilityUnavailable(
           req.requestId,
           "Môi trường máy chủ hiện tại chưa được cấp quyền xử lý sự kiện RTDN.",
@@ -313,8 +333,16 @@ export function createApiRouter(deps: RouterDependencies) {
       if (!topicLabel || message !== topicLabel) {
         return errorResponse(400, "INVALID_SUPPORT_TOPIC", "Vui lòng chọn một chủ đề hỗ trợ có sẵn.", req.requestId);
       }
-      const ticketId = randomUUID();
-      await deps.store.createSupportTicket({
+      const key = req.headers["idempotency-key"];
+      let ticketId = randomUUID() as string;
+      if (key !== undefined) {
+        if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
+          return errorResponse(400, "INVALID_IDEMPOTENCY_KEY", "Mã gửi lại yêu cầu hỗ trợ không hợp lệ.", req.requestId);
+        }
+        const hash = createHash("sha256").update(JSON.stringify([req.auth!.uid, key])).digest("hex");
+        ticketId = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
+      }
+      const ticket = await deps.store.createSupportTicket({
         ticketId,
         uid: req.auth!.uid,
         category,
@@ -324,6 +352,10 @@ export function createApiRouter(deps: RouterDependencies) {
         status: "OPEN",
         createdAtMs: nowMs(),
       });
+      if (ticket.uid !== req.auth!.uid || ticket.category !== category ||
+          ticket.appVersion !== appVersion || ticket.diagnosticConsent !== diagnosticConsent) {
+        return errorResponse(409, "IDEMPOTENCY_CONFLICT", "Mã này đã được dùng cho một yêu cầu hỗ trợ khác.", req.requestId);
+      }
       return { status: 201, body: { ticketId, status: "OPEN" } };
     }
 
@@ -369,7 +401,7 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "GET" && path === "/v1/admin/overview") {
       const roleErr = requireRole(req, ["super_admin", "product_admin", "readonly_analyst"]);
       if (roleErr) return roleErr;
-      const overview = await deps.store.getOverviewStats();
+      const overview = await deps.store.getOverviewStats(nowMs());
       return { status: 200, body: { ...overview, bankingTransactionsAccessible: false } };
     }
 
@@ -459,6 +491,9 @@ export function createApiRouter(deps: RouterDependencies) {
         patch.parserVersion = body.parserVersion.trim();
       }
 
+      if (patch.status === undefined && patch.parserVersion === undefined) {
+        return errorResponse(400, "EMPTY_BANK_UPDATE", "Vui lòng chọn thông tin ngân hàng cần cập nhật.", req.requestId);
+      }
       const t = nowMs();
       const updated = await deps.store.updateBankMetadata(patch, {
         eventId: randomUUID(),

@@ -1,5 +1,17 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #16 · `aio/job-16`
+
+| Task | Kết quả |
+|---|---|
+| 01 Kiến trúc | Quy tắc 5 và tài liệu cập nhật. Rules giữ nguyên, API/worker tách danh tính vận hành. |
+| 02 Nghiệp vụ | Test backend và Firestore chạy qua HTTP, giao dịch Firestore thật, test double cho Play, thử lại worker xóa. |
+| 03 Firebase | Verifier kiểm tra thu hồi và UID. IAM thực tế và Google OAuth dev cần môi trường cấp phép. |
+| 04 Runtime | Có Compose, readiness, deadline, rate limit, worker và runbook. Chưa chạy Compose vì thiếu Docker. |
+| 05 Android | Đồng bộ bằng PUT, có fallback API cũ, giữ khóa cho lần gửi lại ticket. JVM chọn lọc đạt. Gradle/lint còn bị chặn. |
+| 06 E2E | Firestore, Rules và persistence đạt. Hai client thật đã gọi standalone qua Emulator trong smoke test. E2E trên APK/trình duyệt chờ toolchain/môi trường. |
+| 07 Review | Code Reviewer và Security Agent đã rà soát. Đã đóng lỗi High về readiness. Quality Gate chưa đạt. |
+
 ## Pipeline #12 · `aio/job-12`
 
 | Checkpoint | Tiến độ |

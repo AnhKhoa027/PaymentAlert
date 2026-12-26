@@ -1,4 +1,4 @@
-import { planPurchaseEvent, planTrialActivation } from "./entitlement.js";
+import { hasPaidEntitlement, planPurchaseEvent, planTrialActivation } from "./entitlement.js";
 import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
@@ -80,6 +80,29 @@ export class FirestoreBackendStore implements BackendStore {
       ]);
       if (deletion.exists) throw new AccountDeletionRequestedError();
       return {
+        entitlement: entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
+        hasTrial: trial.exists,
+      };
+    });
+  }
+
+  async readAccount(uid: string, initializeAtMs?: number) {
+    const accountRef = this.db.collection("users").doc(uid);
+    return this.db.runTransaction(async tx => {
+      const [account, entitlement, trial, deletion] = await Promise.all([
+        tx.get(accountRef),
+        tx.get(this.db.collection("entitlements").doc(uid)),
+        tx.get(this.db.collection("trials").doc(uid)),
+        tx.get(this.db.collection("deletionRequests").doc(uid)),
+      ]);
+      if (deletion.exists) throw new AccountDeletionRequestedError();
+      const stored = account.data()?.createdAtMs;
+      const knownCreatedAt = typeof stored === "number" && Number.isSafeInteger(stored) && stored >= 0;
+      const createdAtMs = knownCreatedAt ? stored : initializeAtMs;
+      if (createdAtMs === undefined) return null;
+      if (!knownCreatedAt) tx.set(accountRef, { createdAtMs }, { merge: true });
+      return {
+        createdAtMs,
         entitlement: entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
         hasTrial: trial.exists,
       };
@@ -168,7 +191,10 @@ export class FirestoreBackendStore implements BackendStore {
     const ref = this.db.collection("config").doc("public");
     const auditRef = this.db.collection("adminAudit").doc(audit.eventId);
     return this.db.runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
+      const [snap, deletion] = await Promise.all([
+        tx.get(ref), tx.get(this.db.collection("deletionRequests").doc(audit.actorUid)),
+      ]);
+      if (deletion.exists) throw new AccountDeletionRequestedError();
       const current: PublicConfig = snap.exists
         ? (snap.data() as unknown as PublicConfig)
         : {
@@ -182,7 +208,10 @@ export class FirestoreBackendStore implements BackendStore {
           };
       const idx = current.banks.findIndex((b) => b.bankId === bankId);
       if (idx === -1) return null;
-      const updated: BankMetadata = { ...current.banks[idx]!, ...patch, updatedAtMs: nowMs };
+      const bank = current.banks[idx]!;
+      if ((patch.status ?? bank.status) === bank.status &&
+          (patch.parserVersion ?? bank.parserVersion) === bank.parserVersion) return bank;
+      const updated: BankMetadata = { ...bank, ...patch, updatedAtMs: nowMs };
       const banks = current.banks.slice();
       banks[idx] = updated;
       tx.set(ref, { ...current, banks, updatedAtMs: nowMs } as unknown as Record<string, unknown>);
@@ -191,11 +220,16 @@ export class FirestoreBackendStore implements BackendStore {
     });
   }
 
-  async createSupportTicket(ticket: SupportTicket): Promise<void> {
-    await this.db.runTransaction(async tx => {
-      const deletion = await tx.get(this.db.collection("deletionRequests").doc(ticket.uid));
+  async createSupportTicket(ticket: SupportTicket): Promise<SupportTicket> {
+    const ticketRef = this.db.collection("support").doc(ticket.ticketId);
+    return this.db.runTransaction(async tx => {
+      const [deletion, existing] = await Promise.all([
+        tx.get(this.db.collection("deletionRequests").doc(ticket.uid)), tx.get(ticketRef),
+      ]);
       if (deletion.exists) throw new AccountDeletionRequestedError();
-      tx.set(this.db.collection("support").doc(ticket.ticketId), { ...ticket });
+      if (existing.exists) return existing.data() as unknown as SupportTicket;
+      tx.set(ticketRef, { ...ticket });
+      return ticket;
     });
   }
 
@@ -210,8 +244,14 @@ export class FirestoreBackendStore implements BackendStore {
     const ticketRef = this.db.collection("support").doc(audit.targetId);
     const auditRef = this.db.collection("adminAudit").doc(audit.eventId);
     return this.db.runTransaction(async tx => {
-      const ticket = (await tx.get(ticketRef)).data() as unknown as SupportTicket | undefined;
+      const [snapshot, actorDeletion] = await Promise.all([
+        tx.get(ticketRef), tx.get(this.db.collection("deletionRequests").doc(audit.actorUid)),
+      ]);
+      if (actorDeletion.exists) throw new AccountDeletionRequestedError();
+      const ticket = snapshot.data() as unknown as SupportTicket | undefined;
       if (!ticket) return null;
+      // Legacy tickets without an owner are still visible to authorized support staff.
+      if (ticket.uid && (await tx.get(this.db.collection("deletionRequests").doc(ticket.uid))).exists) return null;
       if (ticket.status === status) return ticket;
       tx.set(ticketRef, { status }, { merge: true });
       tx.set(auditRef, { ...audit });
@@ -243,7 +283,7 @@ export class FirestoreBackendStore implements BackendStore {
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
   }
 
-  async getOverviewStats() {
+  async getOverviewStats(nowMs = Date.now()) {
     const [trials, ents, support, deletions] = await Promise.all([
       this.db.collection("trials").get(),
       this.db.collection("entitlements").get(),
@@ -252,8 +292,7 @@ export class FirestoreBackendStore implements BackendStore {
     ]);
     let activeSubscriptions = 0;
     for (const doc of ents.docs) {
-      const state = doc.data()?.state;
-      if (state === "SUBSCRIPTION_ACTIVE" || state === "SUBSCRIPTION_GRACE_PERIOD") {
+      if (hasPaidEntitlement(doc.data() as unknown as EntitlementRecord, nowMs)) {
         activeSubscriptions++;
       }
     }

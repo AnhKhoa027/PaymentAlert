@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
+import { createMockUserToken } from "@firebase/util";
 import { deleteApp, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
+import { createAccountDeletionJobRunner } from "../dist/src/eventAdapters.js";
 import { FirestoreBackendStore } from "../dist/src/firestoreStore.js";
 import { createFirebaseAuthVerifier, loadRuntimeConfig } from "../dist/src/runtimeConfig.js";
 import { createStandaloneServer } from "../dist/src/standalone.js";
@@ -66,9 +68,13 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     PORT: "0",
     FIREBASE_AUTH_EMULATOR_HOST: authHost,
     FIRESTORE_EMULATOR_HOST: firestoreHost,
+    PAYMENTALERT_ACCOUNT_DELETION_QUEUE: "true",
+    PAYMENTALERT_PLAY_PRODUCT_IDS: "paymentalert_monthly",
   });
 
   let ticketId;
+  let auditId;
+  let originalTrial;
   const server1 = createStandaloneServer({
     config,
     store,
@@ -81,13 +87,35 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     const userToken = await signInWithPassword(userEmail, userPassword);
     const adminToken = await signInWithPassword(adminEmail, adminPassword);
     const decodedUser = await auth.verifyIdToken(userToken, true);
-
-    await store.activateTrial({
-      uid: user.uid,
-      activatedAtMs: Date.now() - 1_000,
-      expiresAtMs: Date.now() + 60_000,
-      source: "user_explicit_activation",
+    const expiredToken = createMockUserToken({
+      sub: user.uid, iat: decodedUser.iat - 7200, exp: decodedUser.iat - 3600,
+    }, project);
+    const expired = await fetch(`${base1}/v1/entitlement`, {
+      headers: { authorization: `Bearer ${expiredToken}` },
     });
+    assert.equal(expired.status, 401);
+    assert.equal((await expired.json()).code, "INVALID_TOKEN");
+
+    const accountHeaders = { authorization: `Bearer ${userToken}`, "content-type": "application/json" };
+    const before = await fetch(`${base1}/v1/account`, { headers: accountHeaders });
+    assert.equal(before.status, 404);
+    const accounts = await Promise.all([1, 2].map(() => fetch(`${base1}/v1/account`, {
+      method: "PUT", headers: accountHeaders, body: JSON.stringify({ uid: admin.uid }),
+    })));
+    assert.ok(accounts.every(res => res.status === 200));
+    const [a, b] = await Promise.all(accounts.map(res => res.json()));
+    assert.equal(a.uid, user.uid);
+    assert.equal(a.createdAtMs, b.createdAtMs);
+    assert.equal((await firestore.doc(`users/${admin.uid}`).get()).exists, false);
+
+    const activations = await Promise.all([1, 2].map(() => fetch(`${base1}/v1/trial/activate`, {
+      method: "POST", headers: accountHeaders,
+    })));
+    assert.deepEqual(activations.map(res => res.status).sort(), [200, 201]);
+    const trials = await Promise.all(activations.map(res => res.json()));
+    originalTrial = trials[0].trial;
+    assert.deepEqual(originalTrial, trials[1].trial);
+    assert.equal(originalTrial.expiresAtMs - originalTrial.activatedAtMs, 7 * 86_400_000);
 
     // UID isolation against real Auth + Firestore Emulator
     const userEnt = await (await fetch(`${base1}/v1/entitlement`, {
@@ -109,15 +137,6 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
       headers: { authorization: `Bearer ${adminToken}` },
     })).status, 200);
 
-    // Privileged writes fail closed before touching Firestore
-    const blockedTrial = await fetch(`${base1}/v1/trial/activate`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${adminToken}` },
-    });
-    assert.equal(blockedTrial.status, 503);
-    assert.equal((await blockedTrial.json()).code, "CAPABILITY_UNAVAILABLE");
-    assert.equal(await store.getTrial(admin.uid), null);
-
     // Safe support ticket persists to Firestore Emulator
     const supportRes = await fetch(`${base1}/v1/support`, {
       method: "POST",
@@ -126,6 +145,16 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     });
     assert.equal(supportRes.status, 201);
     ticketId = (await supportRes.json()).ticketId;
+    const adminHeaders = { authorization: `Bearer ${adminToken}`, "content-type": "application/json" };
+    const updated = await fetch(`${base1}/v1/admin/support/${ticketId}`, {
+      method: "PATCH", headers: adminHeaders, body: JSON.stringify({ status: "CLOSED", reason: "RESOLUTION" }),
+    });
+    assert.equal(updated.status, 200);
+    const audit = await fetch(`${base1}/v1/admin/audit`, { headers: adminHeaders });
+    assert.equal(audit.status, 200);
+    const event = (await audit.json()).items.find(item => item.targetId === ticketId);
+    assert.equal(event?.actorUid, admin.uid);
+    auditId = event.eventId;
 
     // Revoke strictly after auth_time second so revocation check is deterministic
     await waitPastAuthTimeSecond(decodedUser.auth_time);
@@ -148,18 +177,35 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
   const { port: port2 } = await server2.listen();
   try {
     const adminToken = await signInWithPassword(adminEmail, adminPassword);
+    const userToken = await signInWithPassword(userEmail, userPassword);
+    const headers = { authorization: `Bearer ${userToken}` };
+    const base2 = `http://127.0.0.1:${port2}`;
+    const repeated = await fetch(`${base2}/v1/trial/activate`, { method: "POST", headers });
+    assert.equal(repeated.status, 200);
+    assert.deepEqual((await repeated.json()).trial, originalTrial);
     const supportList = await (await fetch(`http://127.0.0.1:${port2}/v1/admin/support`, {
       headers: { authorization: `Bearer ${adminToken}` },
     })).json();
-    assert.ok(supportList.items.some((item) => item.ticketId === ticketId));
+    assert.ok(supportList.items.some((item) => item.ticketId === ticketId && item.status === "CLOSED"));
+    const queued = await fetch(`${base2}/v1/account/deletion-requests`, { method: "POST", headers });
+    assert.equal(queued.status, 202);
+    assert.equal((await fetch(`${base2}/v1/account`, { headers })).status, 403);
+    await createAccountDeletionJobRunner(firestore, auth).runOnce();
+    assert.deepEqual(await store.getDeletionRequest(user.uid), { status: "COMPLETED" });
+    assert.equal((await firestore.doc(`users/${user.uid}`).get()).exists, false);
+    assert.equal((await firestore.doc(`support/${ticketId}`).get()).exists, false);
+    assert.equal((await fetch(`${base2}/v1/entitlement`, { headers })).status, 401);
   } finally {
     await server2.shutdown("test_done");
     await Promise.all([
-      auth.deleteUser(user.uid),
+      auth.deleteUser(user.uid).catch(error => { if (error.code !== "auth/user-not-found") throw error; }),
+      firestore.doc(`users/${user.uid}`).delete(),
+      firestore.doc(`deletionRequests/${user.uid}`).delete(),
       auth.deleteUser(admin.uid),
       firestore.doc(`trials/${user.uid}`).delete(),
       firestore.doc(`entitlements/${user.uid}`).delete(),
       ...(ticketId ? [firestore.doc(`support/${ticketId}`).delete()] : []),
+      ...(auditId ? [firestore.doc(`adminAudit/${auditId}`).delete()] : []),
     ]);
   }
 });

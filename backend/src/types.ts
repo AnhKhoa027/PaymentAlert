@@ -158,8 +158,14 @@ export interface PurchaseVerifier {
   }): Promise<VerifiedPurchaseResult>;
 }
 
+export interface EntitlementRead {
+  entitlement: EntitlementRecord | null;
+  hasTrial: boolean;
+}
+
 export interface BackendStore {
-  readEntitlement(uid: string): Promise<{ entitlement: EntitlementRecord | null; hasTrial: boolean }>;
+  readEntitlement(uid: string): Promise<EntitlementRead>;
+  readAccount(uid: string, initializeAtMs?: number): Promise<(EntitlementRead & { createdAtMs: number }) | null>;
   getTrial(uid: string): Promise<TrialRecord | null>;
   activateTrial(record: TrialRecord): Promise<{
     trial: TrialRecord;
@@ -175,13 +181,13 @@ export interface BackendStore {
   }>;
   getPublicConfig(): Promise<PublicConfig>;
   updateBankMetadata(patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, audit: AdminAuditEvent): Promise<BankMetadata | null>;
-  createSupportTicket(ticket: SupportTicket): Promise<void>;
+  createSupportTicket(ticket: SupportTicket): Promise<SupportTicket>;
   listSupportTickets(): Promise<SupportTicket[]>;
   updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent): Promise<SupportTicket | null>;
   getDeletionRequest(uid: string): Promise<DeletionRequest | null>;
   saveDeletionRequestIfAbsent(req: Exclude<DeletionRequest, { status: "COMPLETED" }>): Promise<DeletionRequest>;
   listAuditEvents(): Promise<AdminAuditEvent[]>;
-  getOverviewStats(): Promise<{
+  getOverviewStats(nowMs?: number): Promise<{
     totalTrials: number;
     activeSubscriptions: number;
     openSupportTickets: number;
