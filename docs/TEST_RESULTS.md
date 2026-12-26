@@ -285,3 +285,21 @@ Gồm phần đã có khi tiếp quản và các thay đổi trong lượt khôi
 - Google Play Billing sandbox / RTDN thật / Play Developer API service account: chặn bởi `B03` (`BLOCKERS.md`).
 - Mẫu thông báo ngân hàng thật ẩn danh, thiết bị thật và loa Bluetooth: chặn bởi `B01`, `B05` (`BLOCKERS.md`).
 - Build release AAB/APK đã ký: chặn bởi `B04` (`BLOCKERS.md`).
+
+## Pipeline #17 · `aio/job-17`
+
+Đối chiếu `main` cục bộ `7f5b7ee` với commit riêng của Pipeline #16 `cd840d8`. Commit #16 có 34 tệp thay đổi. `main`, worktree #16 và worktree #17 sạch trước khi làm việc. `git diff --check` đạt. Firebase dev cần được cấp quyền và xác minh riêng.
+
+| Kiểm tra | Kết quả thực chạy |
+| --- | --- |
+| Android trên cây `cd840d8` | Gradle 8.13, JDK 21, SDK 36. `build :engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug --continue` đạt. Engine 39/39, App Debug 53/53, App Release 53/53. Lint hai variant 0 lỗi và 0 cảnh báo. |
+| APK debug | `build/pipeline17/PaymentAlert-debug-cd840d8.apk`, 23.930.239 byte, `vn.paymentalert.app.debug`, target SDK 36. `apksigner verify` kiểm chữ ký v2 thành công. Build cục bộ thiếu cấu hình Firebase Android dev. |
+| Backend | `npm run build:prod` và `npm test` đạt 43/43 trên `cd840d8`. Test index đỏ trên khai báo cũ, xanh sau khi bỏ composite một trường. Backend đạt 42/42 trên nhánh P17 và 44/44 khi áp bản sửa index/test lên cây #16. |
+| Firestore Emulator và Rules | 10/10 trên project demo bằng Firestore Emulator JAR v1.22.0. Có kiểm tra cách ly UID, audit, trial, xóa tài khoản và dữ liệu giữ nguyên khi API khởi động lại. |
+| Admin Web và Landing Web | Production build đạt trên cây #16. Vitest đạt 9/9 và 4/4. |
+| Auth Emulator và Docker | Auth Emulator lần chạy #17 thiếu phụ thuộc Firebase CLI trong cache, lượt xin quyền tải báo `approval request failed`. Docker CLI/Engine không có sẵn. |
+| Firebase dev và thiết bị thật | Chưa xác minh Google OAuth, IAM, Firestore dev, E2E từ Android và Admin Web. |
+
+SHA-256 APK `1200BE7D559000DD5C2913421D4FF3555730B579E22FD83D8816B0CF74EA0A91`.
+
+Đã dùng bản Gradle, SDK và cache phụ thuộc cục bộ trong vùng ghi của worktree để khắc phục lỗi Windows khi Java đóng JAR nằm ngoài vùng ghi. Android chạy chế độ offline, dùng chứng thư debug hiện có. Ký phát hành và thử trên thiết bị còn mở. Code Reviewer và Security Agent đã kiểm tra độc lập commit #16 và phần sửa P17. Quality Gate chưa đạt. Xem [điều kiện triển khai](PIPELINE_17_READINESS.md) và [blocker](../BLOCKERS.md).

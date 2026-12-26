@@ -1,5 +1,9 @@
 # CHANGELOG.md
 
+## Chưa phát hành
+
+- Pipeline #17 bỏ khai báo composite index một trường của `adminAudit`, bổ sung test hồi quy và hướng dẫn tích hợp Firebase dev trên Spark.
+
 ## [0.1.0] - 2026-12-19 (Local Development Baseline)
 ### Added
 - Khung monorepo PaymentAlert: `android/` (`:engine`, `:app`), `backend/`, `admin-web/`, `landing-web/`, `docs/`, `.github/workflows/ci.yml`.

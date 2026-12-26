@@ -7,13 +7,6 @@
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "createdAtMs", "order": "DESCENDING" }
       ]
-    },
-    {
-      "collectionGroup": "adminAudit",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "createdAtMs", "order": "DESCENDING" }
-      ]
     }
   ],
   "fieldOverrides": []
