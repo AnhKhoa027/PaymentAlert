@@ -15,6 +15,7 @@ import type {
   PurchaseVerifier,
   SupportTicket,
 } from "./types.js";
+import { AccountDeletionRequestedError } from "./types.js";
 import {
   ADMIN_REASONS,
   SUPPORT_TOPICS,
@@ -37,6 +38,7 @@ export interface RouterDependencies {
   expectedPackageName: string;
   allowedProductIds: ReadonlySet<string>;
   nowProvider?: () => number;
+  devTestUids?: ReadonlySet<string>;
   capabilities?: RouterCapabilities;
 }
 
@@ -108,7 +110,9 @@ export function createApiRouter(deps: RouterDependencies) {
       const { uid } = req.auth!;
       const t = nowMs();
       const body = req.body as Record<string, unknown> | undefined;
-      if (method === "PUT" && body?.autoTrial !== undefined && typeof body.autoTrial !== "boolean") {
+      if (method === "PUT" && body !== undefined &&
+          (body === null || typeof body !== "object" || Array.isArray(body) ||
+           (body.autoTrial !== undefined && typeof body.autoTrial !== "boolean"))) {
         return errorResponse(400, "INVALID_REQUEST", "Yêu cầu đồng bộ không hợp lệ.", req.requestId);
       }
       const autoTrial = method === "PUT" && body?.autoTrial === true;
@@ -411,6 +415,24 @@ export function createApiRouter(deps: RouterDependencies) {
       if (roleErr) return roleErr;
       const overview = await deps.store.getOverviewStats(nowMs());
       return { status: 200, body: { ...overview, bankingTransactionsAccessible: false } };
+    }
+
+    if (method === "GET" && path === "/v1/admin/test-accounts" && deps.devTestUids?.size) {
+      const roleErr = requireRole(req, ["super_admin"]);
+      if (roleErr) return roleErr;
+      const t = nowMs();
+      const accounts = await Promise.all([...deps.devTestUids].map(async uid => {
+        try {
+          const account = await deps.store.readAccount(uid);
+          if (!account) return null;
+          const { state, validUntilMs, revision } = resolveEffectiveEntitlement(account.entitlement, t, account.hasTrial);
+          return { uid, createdAtMs: account.createdAtMs, hasTrial: account.hasTrial, state, validUntilMs, revision };
+        } catch (error) {
+          if (error instanceof AccountDeletionRequestedError) return null;
+          throw error;
+        }
+      }));
+      return { status: 200, body: { items: accounts.filter(account => account !== null) } };
     }
 
     // Admin support tickets

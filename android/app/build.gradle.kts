@@ -1,20 +1,56 @@
 import java.net.URI
+import java.security.KeyStore
+import java.security.MessageDigest
+import com.google.gms.googleservices.GoogleServicesTask
 import com.google.gms.googleservices.GoogleServicesPlugin
+import groovy.json.JsonSlurper
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services)
+    alias(libs.plugins.google.services) apply false
 }
 
-googleServices {
-    // A local UI/test APK can be built without access to the Firebase project.
-    missingGoogleServicesStrategy = if (providers.gradleProperty("paymentalertRequireGoogleServices").orNull == "true") {
-        GoogleServicesPlugin.MissingGoogleServicesStrategy.ERROR
-    } else {
-        GoogleServicesPlugin.MissingGoogleServicesStrategy.WARN
+val authEmulator = providers.environmentVariable("PAYMENTALERT_AUTH_EMULATOR").orNull == "true"
+val buildProfile = providers.gradleProperty("paymentalertBuildProfile").orNull
+require(buildProfile == null || buildProfile in setOf("dev", "firebase-only", "preview")) {
+    "paymentalertBuildProfile must be dev, firebase-only or preview."
+}
+val apiBase = providers.gradleProperty("paymentalertApiBaseUrl")
+    .orElse(providers.environmentVariable("PAYMENTALERT_API_BASE_URL"))
+    .orNull.orEmpty().trim().trimEnd('/')
+val requireGoogleServices = buildProfile in setOf("dev", "firebase-only") ||
+    (!authEmulator && apiBase.isNotEmpty()) ||
+    providers.gradleProperty("paymentalertRequireGoogleServices").orNull == "true"
+val isolatedBuild = authEmulator || buildProfile == "preview"
+require(!(isolatedBuild && requireGoogleServices) && !(authEmulator && buildProfile != null)) {
+    "Firebase development, Preview and Auth Emulator are separate build profiles."
+}
+if (isolatedBuild) {
+    layout.buildDirectory.set(layout.projectDirectory.dir(if (authEmulator) "build/emulator" else "build/preview"))
+}
+
+val firebaseConfigDir = providers.gradleProperty("paymentalertFirebaseConfigDir")
+    .orElse(providers.environmentVariable("PAYMENTALERT_FIREBASE_CONFIG_DIR"))
+
+val releaseSigningSha256 = providers.gradleProperty("paymentalertReleaseSigningSha256")
+    .orElse(providers.environmentVariable("PAYMENTALERT_RELEASE_SIGNING_SHA256"))
+    .orNull?.replace(":", "")?.lowercase()
+require(buildProfile != "dev" || apiBase.isNotEmpty()) { "Dev requires the HTTPS development API URL." }
+require(buildProfile !in setOf("firebase-only", "preview") || apiBase.isEmpty()) {
+    "Firebase-only and Preview require an empty API URL."
+}
+
+if (!isolatedBuild) {
+    pluginManager.apply(libs.plugins.google.services.get().pluginId)
+    extensions.configure<GoogleServicesPlugin.GoogleServicesPluginConfig> {
+        missingGoogleServicesStrategy = if (requireGoogleServices) {
+            GoogleServicesPlugin.MissingGoogleServicesStrategy.ERROR
+        } else {
+            GoogleServicesPlugin.MissingGoogleServicesStrategy.WARN
+        }
     }
 }
 
@@ -35,25 +71,27 @@ android {
         versionName = "0.1.0"
 
         for (name in listOf("FIREBASE_APP_ID", "FIREBASE_API_KEY", "FIREBASE_PROJECT_ID", "GOOGLE_WEB_CLIENT_ID")) {
-            val value = System.getenv("PAYMENTALERT_$name").orEmpty()
+            val value = if (buildProfile == "preview" || requireGoogleServices) ""
+                else System.getenv("PAYMENTALERT_$name").orEmpty()
             require(value.matches(Regex("[a-zA-Z0-9:._-]*"))) { "Invalid PAYMENTALERT_$name" }
+            if (authEmulator && name == "FIREBASE_PROJECT_ID") {
+                require(value.matches(Regex("demo-[a-z0-9-]+"))) { "Auth Emulator requires a demo-* project." }
+            }
             buildConfigField("String", name, "\"$value\"")
         }
         buildConfigField("boolean", "AUTH_EMULATOR_ENABLED", (System.getenv("PAYMENTALERT_AUTH_EMULATOR") == "true").toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        val apiBase = providers.gradleProperty("paymentalertApiBaseUrl")
-            .orElse(providers.environmentVariable("PAYMENTALERT_API_BASE_URL"))
-            .orNull.orEmpty().trim().trimEnd('/')
-        val emulator = providers.environmentVariable("PAYMENTALERT_AUTH_EMULATOR").orNull == "true"
         val apiUri = runCatching { URI(apiBase) }.getOrNull()
         val physicalEndpoint = apiUri?.let { uri ->
-            uri.scheme.equals("https", ignoreCase = true) && uri.host != null &&
-                uri.host.trimEnd('.').lowercase() !in setOf("localhost", "10.0.2.2", "[::1]", "[::]", "0.0.0.0") &&
-                !uri.host.startsWith("127.") && uri.rawUserInfo == null && uri.rawQuery == null &&
+            val host = uri.host?.trimEnd('.')?.lowercase()
+            uri.scheme.equals("https", ignoreCase = true) && host != null &&
+                host.length <= 253 && host.matches(Regex("(?:[a-z0-9-]+\\.)+[a-z][a-z0-9-]*")) &&
+                host.substringAfterLast('.') !in setOf("localhost", "local") &&
+                uri.rawUserInfo == null && uri.rawQuery == null &&
                 uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65535)
         } == true
-        require(if (emulator) apiBase == "http://10.0.2.2:8787" else apiBase.isEmpty() || physicalEndpoint) {
+        require(if (authEmulator) apiBase == "http://10.0.2.2:8787" else apiBase.isEmpty() || physicalEndpoint) {
             "Invalid PaymentAlert API URL. Use HTTPS for phones or the isolated Auth Emulator profile."
         }
         buildConfigField("String", "API_BASE_URL", "\"${apiUri?.toASCIIString().orEmpty()}\"")
@@ -110,6 +148,73 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+if (requireGoogleServices) androidComponents.onVariants { variant ->
+    val taskName = "process${variant.name.replaceFirstChar(Char::uppercaseChar)}GoogleServices"
+    val variantName = variant.name
+    val signing = if (variantName == "debug") android.signingConfigs.getByName("debug")
+        else android.signingConfigs.findByName("release")
+    val variantConfig = layout.projectDirectory.file("src/$variantName/google-services.json").asFile
+    val input = firebaseConfigDir.orNull?.let { file(it).resolve("$variantName/google-services.json") } ?: variantConfig
+    tasks.named<GoogleServicesTask>(taskName) {
+        val stagedConfig = temporaryDir.resolve("google-services.json")
+        googleServicesJsonFiles.set(listOf(stagedConfig))
+        outputs.upToDateWhen { false }
+        outputs.doNotCacheIf("Validate Firebase OAuth against the current signing key") { true }
+        doFirst {
+            require(input.isFile) { "Missing Firebase JSON for $variantName. Set PAYMENTALERT_FIREBASE_CONFIG_DIR or provide src/$variantName/google-services.json." }
+            val json = input.readBytes()
+            val document = runCatching { JsonSlurper().parseText(json.decodeToString().removePrefix("\uFEFF")) as? Map<*, *> }.getOrNull()
+            val project = document?.get("project_info") as? Map<*, *>
+            val projectNumber = project?.get("project_number") as? String
+            require(project?.get("project_id") == "paymentalert-dfcad" && projectNumber?.matches(Regex("[0-9]+")) == true) {
+                "Firebase JSON must identify project paymentalert-dfcad."
+            }
+            val packageName = applicationId.get()
+            val client = (document?.get("client") as? List<*>)?.filterIsInstance<Map<*, *>>()?.singleOrNull {
+                val info = it["client_info"] as? Map<*, *>
+                (info?.get("android_client_info") as? Map<*, *>)?.get("package_name") == packageName
+            }
+            val info = client?.get("client_info") as? Map<*, *>
+            val appId = info?.get("mobilesdk_app_id") as? String
+            require(appId?.matches(Regex("1:$projectNumber:android:[0-9a-f]+")) == true) {
+                "Missing or invalid Firebase App ID for $packageName."
+            }
+            val apiKeys = (client?.get("api_key") as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+            val apiKey = apiKeys.firstOrNull()?.get("current_key") as? String
+            require(apiKey?.matches(Regex("AIza[a-zA-Z0-9_-]{35}")) == true) { "Missing or invalid Firebase API key for $packageName." }
+            val oauth = (client?.get("oauth_client") as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+            val clientIdPattern = Regex("$projectNumber-[a-zA-Z0-9_-]+\\.apps\\.googleusercontent\\.com")
+            val webClient = oauth.firstOrNull { it["client_type"] == 3 }?.get("client_id") as? String
+            require(webClient?.matches(clientIdPattern) == true) { "Missing or invalid web OAuth client for $packageName." }
+            val cert = runCatching {
+                val config = checkNotNull(signing)
+                val store = checkNotNull(config.storeFile)
+                KeyStore.getInstance(store, config.storePassword?.toCharArray())
+                    .getCertificate(config.keyAlias).encoded
+            }.getOrNull()
+            require(cert != null) { "Signing certificate unavailable for $variantName. Configure the authorized keystore before building." }
+            val sha1 = MessageDigest.getInstance("SHA-1").digest(cert).joinToString("") { "%02x".format(it) }
+            val sha256 = MessageDigest.getInstance("SHA-256").digest(cert).joinToString("") { "%02x".format(it) }
+            if (variantName == "debug") {
+                require(sha256 == "718cc8aa42b2834a1364e2e6bebbc10967081c6dc2d0dc0086c2c82eb60e7c16") {
+                    "Debug signing SHA-256 differs from the authorized Firebase certificate."
+                }
+            } else {
+                require(sha256 == releaseSigningSha256) {
+                    "Set PAYMENTALERT_RELEASE_SIGNING_SHA256 to the registered Release SHA-256 and use its signing key."
+                }
+            }
+            require(oauth.any {
+                val androidInfo = it["android_info"] as? Map<*, *>
+                it["client_type"] == 1 && (it["client_id"] as? String)?.matches(clientIdPattern) == true &&
+                    androidInfo?.get("package_name") == packageName &&
+                    (androidInfo?.get("certificate_hash") as? String)?.equals(sha1, ignoreCase = true) == true
+            }) { "No Android OAuth client matches $packageName and its signing SHA-1." }
+            stagedConfig.writeBytes(json)
         }
     }
 }

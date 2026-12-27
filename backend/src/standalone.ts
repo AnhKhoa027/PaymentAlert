@@ -185,6 +185,7 @@ export function createStandaloneServer(options: StandaloneServerOptions): Standa
     allowedProductIds: config.allowedProductIds,
     nowProvider: options.nowProvider,
     allowedWebOrigins: config.allowedWebOrigins,
+    devTestUids: config.devTestUids,
     maxBodyBytes: config.maxBodyBytes,
     authVerifier: options.authVerifier,
     rtdnVerifier: options.rtdnVerifier ?? { verifyPushRequest: async () => false },

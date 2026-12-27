@@ -41,6 +41,7 @@ export interface RuntimeConfig {
   firebaseProjectId: string;
   apiBaseUrl: string | null;
   allowedWebOrigins: ReadonlySet<string>;
+  devTestUids: ReadonlySet<string>;
   expectedPackageName: string;
   allowedProductIds: ReadonlySet<string>;
   rtdnTopic: string;
@@ -193,6 +194,13 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
 
   const allowedProductIds = parseCsvSet(env.PAYMENTALERT_PLAY_PRODUCT_IDS);
   const allowedWebOrigins = parseAllowedWebOrigins(env.PAYMENTALERT_ADMIN_WEB_ORIGINS, isLocalOrEmulator);
+  const devTestUids = parseCsvSet(env.PAYMENTALERT_DEV_TEST_UIDS);
+  const allowTestAccounts = resolvedEnv === "emulator" ||
+    (resolvedEnv === "development" && rawProjectId === "paymentalert-dfcad");
+  if (devTestUids.size > 20 || [...devTestUids].some(uid => !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(uid)) ||
+      (devTestUids.size > 0 && !allowTestAccounts)) {
+    throw new ConfigError("PAYMENTALERT_DEV_TEST_UIDS accepts up to 20 synthetic UIDs in paymentalert-dfcad development or emulator.");
+  }
   const rtdnTopic = env.PAYMENTALERT_RTDN_TOPIC?.trim() || "paymentalert-play-rtdn";
 
   const usesEmulator = isLocalOrEmulator && activeEmulatorVars.length > 0;
@@ -204,6 +212,7 @@ export function loadRuntimeConfig(env: NodeJS.ProcessEnv = process.env): Runtime
     firebaseProjectId: rawProjectId,
     apiBaseUrl,
     allowedWebOrigins,
+    devTestUids,
     expectedPackageName,
     allowedProductIds,
     rtdnTopic,

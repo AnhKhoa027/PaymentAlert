@@ -55,15 +55,15 @@ internal class AccountEntitlementCoordinator(
         onAccessLost()
         withContext(NonCancellable) {
             beforeClear()
-            mutex.withLock { clear(account.uid) }
+            discardPrevious(account)
         }
     }
 
     suspend fun discardPrevious(previous: AccountIdentity) = withContext(NonCancellable) {
         mutex.withLock {
             val current = currentAccount()
-            val cached = read(previous.uid)
-            if (current?.uid != previous.uid || cached.cacheSessionKey != sessionKey(current)) {
+            if (current?.uid != previous.uid || (current == previous && blockedAccount == previous) ||
+                read(previous.uid).cacheSessionKey != sessionKey(current)) {
                 clear(previous.uid)
             }
         }
@@ -89,9 +89,7 @@ internal class AccountEntitlementCoordinator(
             }
             onAccessLost()
             return try {
-                withContext(NonCancellable) {
-                    mutex.withLock { clear(account.uid) }
-                }
+                discardPrevious(account)
                 result
             } catch (_: IOException) {
                 cacheUnavailable

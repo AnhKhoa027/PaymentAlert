@@ -61,6 +61,22 @@ describe("admin RBAC & authenticated API client", () => {
     expect(canAccessTab("readonly_analyst", "overview")).toBe(true);
     expect(canAccessTab("readonly_analyst", "audit")).toBe(true);
     expect(canAccessTab("readonly_analyst", "banks")).toBe(false);
+    expect(canAccessTab("super_admin", "test-accounts")).toBe(true);
+    expect(canAccessTab("support_admin", "test-accounts")).toBe(false);
+    expect(canAccessTab("product_admin", "test-accounts")).toBe(false);
+    expect(canAccessTab("readonly_analyst", "test-accounts")).toBe(false);
+  });
+
+  it("requests test accounts through the authenticated backend", async () => {
+    const mockFetch = vi.fn(async () => ({ ok: true, status: 200, json: async (): Promise<unknown> => ({ items: [] }) }));
+    const client = createAdminApiClient("https://api.example.com", mockFetch);
+    expect(await client.getTestAccounts(null)).toMatchObject({ status: 401 });
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(await client.getTestAccounts("synthetic-token")).toEqual({ ok: true, data: { items: [] } });
+    expect(mockFetch).toHaveBeenCalledWith("https://api.example.com/v1/admin/test-accounts",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer synthetic-token" }) }));
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ items: [null] }) });
+    expect(await client.getTestAccounts("synthetic-token")).toMatchObject({ ok: false, code: "INVALID_RESPONSE" });
   });
 
   it("blocks admin API calls when unauthenticated without invoking fetch", async () => {

@@ -1,6 +1,7 @@
 package vn.paymentalert.app
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -31,6 +32,7 @@ class AccountEntitlementCoordinatorTest {
     private var beforeWrite: suspend () -> Unit = {}
     private var afterWrite: suspend () -> Unit = {}
     private var beforeClear: suspend () -> Unit = {}
+    private var afterAccessLost: () -> Unit = {}
     private var accessLost = 0
     private var published = 0
     private val coordinator = coordinator()
@@ -52,7 +54,7 @@ class AccountEntitlementCoordinatorTest {
         },
         elapsedMs = { elapsed },
         bootCount = { boot },
-        onAccessLost = { accessLost++ },
+        onAccessLost = { accessLost++; afterAccessLost() },
         onVerificationChanged = { published++ },
     )
 
@@ -63,6 +65,33 @@ class AccountEntitlementCoordinatorTest {
                 revision = revision, ownerUid = "account-a",
             ),
         )
+
+    @Test
+    fun oldAuthenticationDenialDoesNotClearFreshLeaseForTheSameUid() = runTest {
+        coordinator.refresh { snapshot(1) }
+        afterAccessLost = {
+            account = AccountIdentity("account-a", 1)
+            launch(start = CoroutineStart.UNDISPATCHED) { coordinator.refresh { snapshot(2) } }
+        }
+
+        coordinator.refresh { ApiResult.Error("UNAUTHENTICATED", "Phiên hết hạn", httpStatus = 401) }
+
+        assertEquals(2L, cached.revision)
+        assertNotNull(coordinator.verifiedNow(cached))
+    }
+
+    @Test
+    fun oldAuthenticationDenialDoesNotClearLeaseResyncedInTheSameSession() = runTest {
+        coordinator.refresh { snapshot(1) }
+        afterAccessLost = {
+            launch(start = CoroutineStart.UNDISPATCHED) { coordinator.refresh { snapshot(2) } }
+        }
+
+        coordinator.refresh { ApiResult.Error("UNAUTHENTICATED", "Phiên hết hạn", httpStatus = 401) }
+
+        assertEquals(2L, cached.revision)
+        assertNotNull(coordinator.verifiedNow(cached))
+    }
 
     @Test
     fun slowGrantWithNewerServerClockCannotReplaceRevocationOrAuthorizeAStaleRead() = runTest {

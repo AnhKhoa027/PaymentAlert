@@ -1,5 +1,15 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #20 · Blocker đang mở
+
+| Mục | Bằng chứng còn thiếu |
+| --- | --- |
+| B02 · `EXTERNAL_BLOCKED` | URL HTTPS dev đã cấp quyền, origin Admin Web và danh tính runtime ADC/WIF được phép ghi Firestore dev. Nếu chưa có URL, chủ dự án chọn máy chủ/hosting và cấp quyền vận hành. |
+| Firebase Cloud · `EXTERNAL_BLOCKED` | Xác nhận project Spark `paymentalert-dfcad`, Google provider, đăng ký cặp SHA-1/SHA-256, Rules/Indexes/IAM đã triển khai, Firebase Web app và domain quản trị. Cần thiết bị ADB và tài khoản tổng hợp thường/quản trị. Chủ dự án chọn tài khoản trực tiếp trên thiết bị. |
+| Build Release · `EXTERNAL_BLOCKED` | Khi cần nghiệm thu Firebase Release, cấp JSON cho `vn.paymentalert.app`, cấu hình ký và SHA-256 đã đăng ký. |
+| Bàn giao cấu hình · `EXTERNAL_BLOCKED` | Chủ dự án chọn đường dẫn ổn định ngoài worktree hoặc nơi cấu hình CI. Gradle đã hỗ trợ `PAYMENTALERT_FIREBASE_CONFIG_DIR`. |
+| Kiểm tra `origin/main` · `EXTERNAL_BLOCKED` | Ref cục bộ tại `282099c`. Mạng không truy cập GitHub và hệ thống duyệt không mở lượt `git ls-remote`. Cây nguồn cục bộ trùng bản bàn giao. |
+
 ## Pipeline #18
 
 | Hạng mục | Trạng thái và việc cần làm |

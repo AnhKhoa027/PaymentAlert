@@ -108,6 +108,16 @@ test("loadRuntimeConfig enforces HTTPS, real project IDs, and forbids emulators 
   );
 });
 
+test("the standalone test-account list is bounded and disabled in production", () => {
+  const env = { FIREBASE_PROJECT_ID: "paymentalert-dfcad", PAYMENTALERT_ENV: "development" };
+  const testUids = "test-a,test-b,test-a";
+  assert.deepEqual([...loadRuntimeConfig({ ...env, PAYMENTALERT_DEV_TEST_UIDS: testUids }).devTestUids], ["test-a", "test-b"]);
+  assert.throws(() => loadRuntimeConfig({ ...env, PAYMENTALERT_ENV: "production", PAYMENTALERT_DEV_TEST_UIDS: testUids }), ConfigError);
+  assert.throws(() => loadRuntimeConfig({ ...env, FIREBASE_PROJECT_ID: "other-project", PAYMENTALERT_DEV_TEST_UIDS: testUids }), ConfigError);
+  assert.throws(() => loadRuntimeConfig({ ...env, PAYMENTALERT_DEV_TEST_UIDS: "users/test-a" }), ConfigError);
+  assert.throws(() => loadRuntimeConfig({ ...env, PAYMENTALERT_DEV_TEST_UIDS: Array.from({ length: 21 }, (_, i) => `test-${i}`).join(",") }), ConfigError);
+});
+
 test("the emulator profile requires both Auth and Firestore, while local Auth mode reflects its own endpoint", () => {
   const env = { PAYMENTALERT_ENV: "emulator", FIREBASE_PROJECT_ID: "demo-paymentalert-test" };
   for (const endpoints of [
