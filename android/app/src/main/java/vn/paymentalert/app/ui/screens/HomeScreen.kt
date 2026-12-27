@@ -123,7 +123,7 @@ internal fun TrialStatusCard(state: MainUiState, onClick: () -> Unit) {
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("PaymentAlert Pro", style = MaterialTheme.typography.titleMedium)
+                Text("PaymentAlert Plus", style = MaterialTheme.typography.titleMedium)
                 Text(label, style = MaterialTheme.typography.bodySmall)
             }
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
@@ -132,7 +132,12 @@ internal fun TrialStatusCard(state: MainUiState, onClick: () -> Unit) {
 }
 
 internal val MainUiState.planStatusLabel: String
-    get() = if (onboardingAccount) entitlementStatusLabel.ifBlank { "Chưa có gói" } else "Chưa có gói"
+    get() = when {
+        !onboardingAccount -> "Chưa đăng nhập"
+        entitlementState == EntitlementState.SUBSCRIPTION_ACTIVE && entitlementActive -> "Đang sử dụng gói Plus"
+        entitlementState != EntitlementState.ENTITLEMENT_UNKNOWN -> entitlementStatusLabel
+        else -> backendReading?.reason ?: "Đang đồng bộ thông tin tài khoản."
+    }
 
 internal fun MainUiState.bankName(bankId: String): String =
     banks.firstOrNull { it.bankId == bankId }?.displayName ?: bankId.uppercase()

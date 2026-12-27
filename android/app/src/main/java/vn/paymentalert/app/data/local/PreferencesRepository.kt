@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.map
 import vn.paymentalert.engine.model.EntitlementSnapshot
 import vn.paymentalert.engine.model.EntitlementState
 import vn.paymentalert.engine.speech.AnnouncementFormatter
+import vn.paymentalert.engine.speech.SpeechTemplateValidator
 
 private val Context.appPreferencesDataStore by preferencesDataStore(name = "paymentalert_prefs")
 
@@ -86,7 +87,7 @@ class PreferencesRepository(private val context: Context) {
             enabledBankIds = prefs[Keys.ENABLED_BANKS] ?: emptySet(),
             speechRate = (prefs[Keys.SPEECH_RATE] ?: 1.0f).coerceIn(0.6f, 1.8f),
             speechPitch = (prefs[Keys.SPEECH_PITCH] ?: 1.0f).coerceIn(0.7f, 1.5f),
-            announcementTemplate = prefs[Keys.ANNOUNCEMENT_TEMPLATE] ?: AnnouncementFormatter.DEFAULT_TEMPLATE,
+            announcementTemplate = SpeechTemplateValidator.safeStored(prefs[Keys.ANNOUNCEMENT_TEMPLATE].orEmpty()),
             privacyModeEnabled = prefs[Keys.PRIVACY_MODE] ?: false,
             darkThemeEnabled = prefs[Keys.DARK_THEME] ?: false,
             announcementsPaused = prefs[Keys.ANNOUNCEMENTS_PAUSED] ?: false,
@@ -137,10 +138,11 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateSpeechSettings(rate: Float, pitch: Float, template: String) {
+        val validated = requireNotNull(SpeechTemplateValidator.validated(template))
         context.appPreferencesDataStore.edit {
             it[Keys.SPEECH_RATE] = rate.coerceIn(0.6f, 1.8f)
             it[Keys.SPEECH_PITCH] = pitch.coerceIn(0.7f, 1.5f)
-            it[Keys.ANNOUNCEMENT_TEMPLATE] = template.ifBlank { AnnouncementFormatter.DEFAULT_TEMPLATE }
+            it[Keys.ANNOUNCEMENT_TEMPLATE] = validated
         }
     }
 

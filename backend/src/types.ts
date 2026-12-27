@@ -55,7 +55,7 @@ export interface TrialRecord {
   uid: string;
   activatedAtMs: number;
   expiresAtMs: number;
-  source: "user_explicit_activation";
+  source: "user_explicit_activation" | "automatic_account_sync";
 }
 
 export interface EntitlementRecord {
@@ -165,7 +165,7 @@ export interface EntitlementRead {
 
 export interface BackendStore {
   readEntitlement(uid: string): Promise<EntitlementRead>;
-  readAccount(uid: string, initializeAtMs?: number): Promise<(EntitlementRead & { createdAtMs: number }) | null>;
+  readAccount(uid: string, initializeAtMs?: number, autoTrial?: boolean): Promise<(EntitlementRead & { createdAtMs: number }) | null>;
   getTrial(uid: string): Promise<TrialRecord | null>;
   activateTrial(record: TrialRecord): Promise<{
     trial: TrialRecord;

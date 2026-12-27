@@ -21,7 +21,7 @@ class SpeechCancellationIntegrationTest {
         val starts = mutableListOf<Pair<String, String>>()
         val statuses = mutableListOf<Pair<String, AnnouncementStatus>>()
         var stops = 0
-        val sink = CallbackSpeechSink({ id, text -> starts.add(id to text) }, { stops++ })
+        val sink = CallbackSpeechSink({ id, text, _ -> starts.add(id to text) }, { stops++ })
         val queue = SpeechQueueCoordinator { id, _, status -> statuses.add(id to status) }
         queue.enqueue(SpeechItem("old", "Đọc thử cũ", true))
         queue.enqueue(SpeechItem("waiting", "Đọc thử đang chờ", true))

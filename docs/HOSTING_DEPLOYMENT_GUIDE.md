@@ -41,9 +41,23 @@ $env:VITE_API_BASE_URL = 'http://127.0.0.1:8787'
 npm.cmd run dev
 ```
 
-APK debug chạy trên Android Emulator có thể dùng `PAYMENTALERT_API_BASE_URL=http://10.0.2.2:8787`. Profile Auth Emulator của Android dùng `PAYMENTALERT_AUTH_EMULATOR=true` cùng cấu hình public project demo. Google OAuth trên thiết bị cần bộ cấu hình Firebase dev, chứng thư ký đã đăng ký và URL API HTTPS.
+Để tạo APK Emulator, dùng worktree không chứa `google-services.json`. Auth Emulator, Firestore Emulator và standalone dùng project `demo-paymentalert-local`.
+
+```powershell
+Set-Location android
+$env:PAYMENTALERT_AUTH_EMULATOR = 'true'
+$env:PAYMENTALERT_FIREBASE_PROJECT_ID = 'demo-paymentalert-local'
+$env:PAYMENTALERT_FIREBASE_APP_ID = '1:123456789:android:0123456789abcdef'
+$env:PAYMENTALERT_FIREBASE_API_KEY = 'fake-api-key'
+$env:PAYMENTALERT_API_BASE_URL = 'http://10.0.2.2:8787'
+.\gradlew.bat :app:assembleDebug
+```
+
+Build APK dev trong phiên PowerShell riêng với các biến Firebase demo bỏ trống. Cấp `android/app/src/debug/google-services.json` đúng package debug, đặt `PAYMENTALERT_API_BASE_URL` thành HTTPS API dev rồi chạy `.\gradlew.bat :app:processDebugGoogleServices :app:signingReport :app:assembleDebug -PpaymentalertRequireGoogleServices=true` từ `android`. Kiểm tra tài nguyên `default_web_client_id` được sinh ra và chạy `apksigner verify --verbose --print-certs` trên APK. Dùng AVD riêng cho mỗi môi trường để cô lập trạng thái ứng dụng.
 
 ## Cấu hình và kiểm tra trước khi đưa lên máy chủ dev
+
+Máy chủ Node.js 22 có thể cài bằng `npm ci`, build bằng `npm run build:prod` và chạy `npm start` trong `backend`. Với container, chạy `docker build --target runtime -t paymentalert-backend:dev .` từ `backend`. Đặt biến trong `.env.example` qua hosting và gắn ADC/WIF. Chạy `npm run worker:deletions` ở job riêng. Cho proxy kiểm tra `GET /health` và `GET /ready` trước khi chuyển lưu lượng.
 
 - [ ] Chuẩn bị Firebase project dev, Firestore database và Google provider. Cấp `google-services.json` cho biến thể Android dev qua kênh cấu hình ngoài Git. Đăng ký Android package và SHA-1/SHA-256 của chứng thư dev. Xác nhận OAuth web client ID khớp cấu hình Firebase Auth.
 - [ ] Gắn danh tính ADC/WIF riêng cho API và worker. Cấp quyền Firestore ở database dev và quyền Firebase Auth theo thao tác cần thiết. Chạy bộ kiểm thử IAM với đúng danh tính sẽ vận hành. [Tích hợp Firebase](FIREBASE_INTEGRATION.md)

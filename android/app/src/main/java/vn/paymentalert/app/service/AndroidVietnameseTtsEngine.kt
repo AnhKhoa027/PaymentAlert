@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import vn.paymentalert.engine.speech.SpeechSink
+import vn.paymentalert.engine.speech.SpeechVoiceSettings
 import java.util.concurrent.atomic.AtomicReference
 import java.util.Locale
 
@@ -128,6 +129,7 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
         initialize()
     }
 
+    @Synchronized
     fun updateVoiceSettings(rate: Float, pitch: Float) {
         speechRate = rate.coerceIn(0.6f, 1.8f)
         speechPitch = pitch.coerceIn(0.7f, 1.5f)
@@ -137,10 +139,13 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
 
     override fun start(utteranceId: String, text: String) = playback.start(utteranceId, text)
 
+    override fun start(utteranceId: String, text: String, voice: SpeechVoiceSettings?) =
+        playback.start(utteranceId, text, voice)
+
     override fun stop() = playback.stop()
 
     @Synchronized
-    private fun startPlayback(utteranceId: String, text: String): Boolean {
+    private fun startPlayback(utteranceId: String, text: String, voice: SpeechVoiceSettings?): Boolean {
         val instance = tts ?: run {
             initialize()
             return false
@@ -148,7 +153,16 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
         if (!_status.value.vietnameseAvailable || instance.voice?.isOfflineVietnamese() != true) return false
 
         activeFocus.set(ActiveFocus(utteranceId, requestTransientAudioFocus()))
-        val started = instance.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS
+        val started = try {
+            instance.setSpeechRate(voice?.rate?.coerceIn(0.6f, 1.8f) ?: speechRate)
+            instance.setPitch(voice?.pitch?.coerceIn(0.7f, 1.5f) ?: speechPitch)
+            instance.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS
+        } finally {
+            if (voice != null) {
+                instance.setSpeechRate(speechRate)
+                instance.setPitch(speechPitch)
+            }
+        }
         if (!started) releaseFocus(utteranceId)
         return started
     }

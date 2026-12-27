@@ -1,5 +1,19 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #18
+
+| Task | Trạng thái |
+| --- | --- |
+| 01 Git Recovery | Đã đối chiếu cây cục bộ và đóng gói nhánh nghiệm thu. Xác minh GitHub, hai commit và bundle gốc còn BLOCKED. |
+| 02 Kiến trúc | Quy tắc 5, backend Node.js standalone và Cloud Functions adapter có trong cây nguồn. Firestore Rules khớp cây đã xác minh. |
+| 03 Firebase dev | JSON #14 khớp project và package cơ sở. Cấu hình OAuth cho package debug, Spark, Firestore dev và IAM/HTTPS còn BLOCKED. |
+| 04 Local E2E | Auth và Firestore Emulator chạy với Node.js standalone. Chi tiết APK, RBAC, xóa và cache/TTS trong báo cáo kiểm thử. |
+| 05 APK | APK Emulator từ `e7e9704` có chữ ký v2, checksum và đã mở trên AVD API 36. Full build và lint đạt. APK Firebase dev BLOCKED. |
+| 06 Handoff | Có Dockerfile, cấu hình, health/readiness và hướng dẫn vận hành. Docker Compose NOT_VERIFIED. |
+| 07 Quality Gate | QA lượt 2 đã đóng hai lỗi mã. Xác minh Git và nghiệm thu dev còn BLOCKED, Docker Compose NOT_VERIFIED. Yêu cầu review tổng thể sau khi có đủ bằng chứng. |
+
+[Kết quả kiểm thử và bàn giao](docs/TEST_RESULTS.md#pipeline-18--nghiệm-thu-cục-bộ)
+
 ## Pipeline #16 · `aio/job-16`
 
 | Task | Kết quả |
@@ -121,3 +135,13 @@
 | 03 | Xác minh build, unit test và Firestore Emulator. Cấu hình proxy, danh tính, Docker runtime và cơ chế restart chờ nghiệm thu trên hosting dev. |
 | 04–05 | Trial, restart backend, RBAC, UID, audit và xóa có bằng chứng Emulator. Android Google, trạng thái phiên và Admin Web thật chờ E2E. |
 | 06–07 | Có hướng dẫn triển khai và hai lượt review độc lập. Quality Gate mở. Xem [hồ sơ P17](docs/PIPELINE_17_READINESS.md) và [blocker](BLOCKERS.md). |
+
+## Pipeline #19
+
+| Việc | Trạng thái |
+| --- | --- |
+| 01–02. Kết nối, xác thực và trial tự động | LOCAL_PASS trên Node.js và Firebase Emulator. B02 EXTERNAL_BLOCKED với HTTPS/Firebase thật. |
+| 03–08. Onboarding, giọng đọc, tài khoản, Plus, QR và giao diện | Đã triển khai Compose. Xem phạm vi đã kiểm tra trên APK trong `docs/TEST_RESULTS.md`. |
+| 09. Nghiệm thu giao diện | Ảnh và kết quả thực chạy trong `build/pipeline19/`. |
+| 10. Hồi quy và rà soát | Đã chạy backend, Auth/Firestore Emulator và Security Rules. Code Reviewer và Security Agent đã rà soát độc lập. |
+| 11. Bàn giao | Xem APK, SHA-256, commit xuất và danh sách tệp trong `build/pipeline19/`. Nghiệm thu đầy đủ còn phụ thuộc B02 và các môi trường bên ngoài. |

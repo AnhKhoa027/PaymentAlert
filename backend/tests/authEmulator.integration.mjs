@@ -72,6 +72,8 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     PAYMENTALERT_PLAY_PRODUCT_IDS: "paymentalert_monthly",
   });
 
+  const supportKey = randomUUID();
+  const supportBody = JSON.stringify({ category: "setup", message: "Cần hướng dẫn cài đặt", appVersion: "0.1.0" });
   let ticketId;
   let auditId;
   let originalTrial;
@@ -140,8 +142,8 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     // Safe support ticket persists to Firestore Emulator
     const supportRes = await fetch(`${base1}/v1/support`, {
       method: "POST",
-      headers: { authorization: `Bearer ${userToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ category: "setup", message: "Cần hướng dẫn cài đặt", appVersion: "0.1.0" }),
+      headers: { ...accountHeaders, "idempotency-key": supportKey },
+      body: supportBody,
     });
     assert.equal(supportRes.status, 201);
     ticketId = (await supportRes.json()).ticketId;
@@ -187,6 +189,13 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
       headers: { authorization: `Bearer ${adminToken}` },
     })).json();
     assert.ok(supportList.items.some((item) => item.ticketId === ticketId && item.status === "CLOSED"));
+    const replay = await fetch(`${base2}/v1/support`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json", "idempotency-key": supportKey },
+      body: supportBody,
+    });
+    assert.equal(replay.status, 201);
+    assert.deepEqual(await replay.json(), { ticketId, status: "CLOSED" });
     const queued = await fetch(`${base2}/v1/account/deletion-requests`, { method: "POST", headers });
     assert.equal(queued.status, 202);
     assert.equal((await fetch(`${base2}/v1/account`, { headers })).status, 403);

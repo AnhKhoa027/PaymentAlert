@@ -19,6 +19,7 @@ import vn.paymentalert.engine.model.PipelineResult
 import vn.paymentalert.engine.pipeline.PipelineContext
 import vn.paymentalert.engine.pipeline.NotificationText
 import vn.paymentalert.engine.speech.SpeechItem
+import vn.paymentalert.engine.speech.SpeechTemplateValidator
 
 /**
  * Local-first NotificationListenerService.
@@ -112,7 +113,10 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                                 id = result.transaction.id,
                                 text = textToSpeak,
                                 isTest = false,
-                                stillCurrent = { app.session.currentAccount == account },
+                                stillCurrent = {
+                                    app.session.currentAccount == account &&
+                                        SpeechTemplateValidator.validated(context.announcementTemplate) != null
+                                },
                             ), speechGeneration,
                         )
                         app.applicationScope.launch { app.speechQueue.drain(app.ttsEngine) }

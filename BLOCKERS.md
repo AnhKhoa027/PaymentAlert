@@ -1,5 +1,15 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #18
+
+| Hạng mục | Trạng thái và việc cần làm |
+| --- | --- |
+| Xác minh Git từ xa và bundle nguồn | BLOCKED. Hai ref cục bộ #16/#17 có trong lịch sử bundle nghiệm thu và đã đối chiếu cây mã. GitHub không kết nối được và lượt xin quyền bổ sung trả `approval request failed`. Chủ dự án cấp quyền đọc `main` và hai nhánh từ xa, cung cấp `f932375`, `f00716d` cùng bundle #17 hoặc patch nguồn đã xác minh. |
+| Firebase dev và APK Google | BLOCKED. JSON Pipeline #14 chứa `vn.paymentalert.app`, còn bản debug dùng `vn.paymentalert.app.debug`. Chủ dự án xác nhận quyền dùng `paymentalert-dfcad` và Spark, bật Google provider, đăng ký package debug cùng SHA-1/SHA-256, rồi cấp JSON khớp biến thể qua kênh cấu hình ngoài Git. |
+| Firestore dev và backend HTTPS | BLOCKED. Chủ dự án xác nhận database, Rules/Indexes và quyền dùng hosting Node.js. Cấp ADC/WIF cho API/worker, endpoint HTTPS và tài khoản thử có phân quyền. |
+| Docker Compose | NOT_VERIFIED vì máy kiểm thử thiếu Docker CLI/Engine. Chạy kiểm tra Compose trên host đã được cấp quyền. |
+| Review độc lập | QA lượt 2 đã đóng lỗi replay ticket và callback chọn tài khoản Emulator. Cần review tổng thể sau khi có bằng chứng cho các cổng còn mở. |
+
 ## Pipeline #16
 
 | Hạng mục | Điều kiện gỡ |
@@ -96,3 +106,9 @@ Fingerprint và các bước đối chiếu nằm trong [hồ sơ nghiệm thu P
 | P17-04 | Admin Web nhận token thủ công và thiếu quản lý theo từng tài khoản. Cách ly API theo UID có kiểm thử Emulator. Lịch sử Room theo bản cài, cần làm rõ phạm vi nghiệm thu trên thiết bị dùng chung. |
 
 [Hồ sơ cấu hình và triển khai](docs/PIPELINE_17_READINESS.md)
+
+## B02 · Pipeline #19
+
+**EXTERNAL_BLOCKED trên điện thoại thật.** Thông báo B02 trước đây phát sinh trong `EntitlementApiClient` khi `BuildConfig.API_BASE_URL` rỗng. Build Android nhận Gradle property `paymentalertApiBaseUrl` hoặc biến môi trường `PAYMENTALERT_API_BASE_URL`, với Gradle property ưu tiên. Profile điện thoại chỉ nhận HTTPS. Profile giả lập tách riêng và chỉ hỗ trợ Auth Emulator với dự án `demo-*`.
+
+Để nghiệm thu cần URL HTTPS của Node.js standalone dev, cấu hình Firebase Android dev cho `vn.paymentalert.app.debug` và OAuth Google khớp chữ ký debug. Backend cần quyền xác minh Firebase ID token và truy cập Firestore cùng dự án dev. Chuyển cấu hình qua kênh đã duyệt và giữ thông tin xác thực máy chủ tại máy chủ. Google Play sandbox cần kênh thử nghiệm, tài khoản tester và cấu hình gói tháng/năm hiện có.

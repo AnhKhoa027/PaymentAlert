@@ -10,6 +10,15 @@ function nextRevision(current: EntitlementRecord | null): number {
   return revision;
 }
 
+export function planAutomaticTrial(uid: string, now: number) {
+  return planTrialActivation({
+    uid,
+    activatedAtMs: now,
+    expiresAtMs: now + TRIAL_DURATION_MS,
+    source: "automatic_account_sync",
+  }, null, null);
+}
+
 export function planTrialActivation(
   requested: TrialRecord,
   existing: TrialRecord | null,

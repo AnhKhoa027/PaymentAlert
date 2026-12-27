@@ -51,6 +51,7 @@ class EntitlementApiClient(
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     private val maxGetAttempts: Int = DEFAULT_MAX_GET_ATTEMPTS,
     private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
+    private val internetAvailable: () -> Boolean = { true },
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     suspend fun fetchEntitlement(idToken: String): ApiResult<EntitlementSnapshot> =
@@ -66,7 +67,7 @@ class EntitlementApiClient(
         }
 
     internal suspend fun synchronizeAccount(idToken: String): ApiResult<EntitlementSnapshot> {
-        val result = request("PUT", "/v1/account", idToken, "{}") { status, body ->
+        val result = request("PUT", "/v1/account", idToken, """{"autoTrial":true}""") { status, body ->
             if (status != 200) return@request null
             val response = parseObject(body) ?: return@request null
             val uid = response.stringField("uid")?.takeIf { it.isNotBlank() && it.length <= 128 }
@@ -78,8 +79,14 @@ class EntitlementApiClient(
                 ?: return@request null
             parseEntitlementJson(body)?.copy(ownerUid = uid, revision = revision)
         }
-        if (result is ApiResult.Error && result.httpStatus == 404 && result.code == "NOT_FOUND") {
-            return fetchEntitlement(idToken)
+        if (result is ApiResult.Error) {
+            if (result.httpStatus == 404 && result.code == "NOT_FOUND") return fetchEntitlement(idToken)
+            if (result.httpStatus == 503 && result.code == "CAPABILITY_UNAVAILABLE") {
+                val current = fetchEntitlement(idToken)
+                return if (current is ApiResult.Success && current.data.state == EntitlementState.TRIAL_ELIGIBLE) {
+                    result
+                } else current
+            }
         }
         return result
     }
@@ -108,7 +115,10 @@ class EntitlementApiClient(
         return request("POST", "/v1/support", idToken, body, idempotencyKey) { status, response ->
             if (status != 201) return@request null
             val ticket = parseObject(response) ?: return@request null
-            if (ticket.stringField("status") != "OPEN") return@request null
+            when (ticket.stringField("status")) {
+                "OPEN", "IN_REVIEW", "CLOSED" -> Unit
+                else -> return@request null
+            }
             val ticketId = ticket.stringField("ticketId") ?: return@request null
             if (ticketId.length != 36) return@request null
             runCatching { UUID.fromString(ticketId).toString() }.getOrNull()?.takeIf { it == ticketId }
@@ -149,7 +159,7 @@ class EntitlementApiClient(
         if (rawBase.isBlank()) {
             return@withContext ApiResult.Error(
                 code = "BACKEND_UNCONFIGURED",
-                messageVi = "Chưa cấu hình máy chủ xác minh (xem BLOCKERS.md B02).",
+                messageVi = "Chưa thể kết nối máy chủ. Vui lòng thử lại.",
             )
         }
         if (idToken.isBlank()) {
@@ -167,6 +177,9 @@ class EntitlementApiClient(
             )
         }
 
+        if (!internetAvailable()) {
+            return@withContext ApiResult.Error("OFFLINE", "Không có kết nối Internet.", retryable = true)
+        }
         val attempts = if (method == "GET" || method == "PUT") maxGetAttempts.coerceIn(1, 3) else 1
         var lastError: ApiResult.Error? = null
         for (attempt in 1..attempts) {

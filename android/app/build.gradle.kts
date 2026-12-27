@@ -42,10 +42,21 @@ android {
         buildConfigField("boolean", "AUTH_EMULATOR_ENABLED", (System.getenv("PAYMENTALERT_AUTH_EMULATOR") == "true").toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        val apiBase = System.getenv("PAYMENTALERT_API_BASE_URL").orEmpty().trim()
+        val apiBase = providers.gradleProperty("paymentalertApiBaseUrl")
+            .orElse(providers.environmentVariable("PAYMENTALERT_API_BASE_URL"))
+            .orNull.orEmpty().trim().trimEnd('/')
+        val emulator = providers.environmentVariable("PAYMENTALERT_AUTH_EMULATOR").orNull == "true"
         val apiUri = runCatching { URI(apiBase) }.getOrNull()
-        require(apiUri != null) { "Invalid PAYMENTALERT_API_BASE_URL" }
-        buildConfigField("String", "API_BASE_URL", "\"${apiUri.toASCIIString()}\"")
+        val physicalEndpoint = apiUri?.let { uri ->
+            uri.scheme.equals("https", ignoreCase = true) && uri.host != null &&
+                uri.host.trimEnd('.').lowercase() !in setOf("localhost", "10.0.2.2", "[::1]", "[::]", "0.0.0.0") &&
+                !uri.host.startsWith("127.") && uri.rawUserInfo == null && uri.rawQuery == null &&
+                uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65535)
+        } == true
+        require(if (emulator) apiBase == "http://10.0.2.2:8787" else apiBase.isEmpty() || physicalEndpoint) {
+            "Invalid PaymentAlert API URL. Use HTTPS for phones or the isolated Auth Emulator profile."
+        }
+        buildConfigField("String", "API_BASE_URL", "\"${apiUri?.toASCIIString().orEmpty()}\"")
     }
 
     val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -62,6 +73,10 @@ android {
 
     buildTypes {
         release {
+            if (providers.environmentVariable("PAYMENTALERT_AUTH_EMULATOR").orNull == "true") {
+                buildConfigField("String", "API_BASE_URL", "\"\"")
+                buildConfigField("boolean", "AUTH_EMULATOR_ENABLED", "false")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

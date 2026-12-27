@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+- Pipeline #18 ghép cây nguồn #16/#17, bổ sung đăng nhập Android với tài khoản tổng hợp trên Auth Emulator và xác minh standalone với Auth/Firestore Emulator.
+
+- Pipeline #18 sửa replay ticket để trả trạng thái hiện tại và xử lý callback lặp của hộp thoại chọn tài khoản Emulator.
+
 - Pipeline #17 bỏ khai báo composite index một trường của `adminAudit`, bổ sung test hồi quy và hướng dẫn tích hợp Firebase dev trên Spark.
 
 ## [0.1.0] - 2026-12-19 (Local Development Baseline)
@@ -12,3 +16,10 @@
 - Ứng dụng Android Compose Material 3 Việt hóa (Room, DataStore, NotificationListenerService, TTS, Chế độ thử an toàn).
 - Backend Firebase Cloud Functions `/v1` (TypeScript) kèm Firestore Security Rules, RBAC, audit log và unit tests.
 - Web quản trị (`admin-web`) và website công khai (`landing-web`) kèm unit tests.
+
+## Pipeline #19
+
+- Android đồng bộ quyền sử dụng và đề nghị cấp trial 7 ngày tự động. Node.js và Firestore cấp một lần theo UID đã xác thực trong cùng giao dịch.
+- Thêm cấu hình HTTPS cho APK điện thoại và trạng thái đồng bộ dễ đọc. Luồng Auth Emulator dùng profile tách riêng.
+- Làm mới hướng dẫn lần đầu, trang Tài khoản, PaymentAlert Plus và màn hình QR. QR có xem toàn màn hình và xác nhận xóa.
+- Giọng đọc có mẫu có sẵn, chip số tiền, tùy chỉnh tốc độ/cao độ và kiểm tra mẫu cục bộ trước khi lưu hoặc phát.
