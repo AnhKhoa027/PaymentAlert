@@ -356,7 +356,7 @@ export function createApiRouter(deps: RouterDependencies) {
           ticket.appVersion !== appVersion || ticket.diagnosticConsent !== diagnosticConsent) {
         return errorResponse(409, "IDEMPOTENCY_CONFLICT", "Mã này đã được dùng cho một yêu cầu hỗ trợ khác.", req.requestId);
       }
-      return { status: 201, body: { ticketId: ticket.ticketId, status: ticket.status } };
+      return { status: 201, body: { ticketId, status: "OPEN" } };
     }
 
     if (method === "GET" && path === "/v1/admin/session") {

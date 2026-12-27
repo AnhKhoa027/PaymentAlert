@@ -1,15 +1,5 @@
 # BLOCKERS.md — PaymentAlert
 
-## Pipeline #18
-
-| Hạng mục | Trạng thái và việc cần làm |
-| --- | --- |
-| Xác minh Git từ xa và bundle nguồn | BLOCKED. Hai ref cục bộ #16/#17 có trong lịch sử bundle nghiệm thu và đã đối chiếu cây mã. GitHub không kết nối được và lượt xin quyền bổ sung trả `approval request failed`. Chủ dự án cấp quyền đọc `main` và hai nhánh từ xa, cung cấp `f932375`, `f00716d` cùng bundle #17 hoặc patch nguồn đã xác minh. |
-| Firebase dev và APK Google | BLOCKED. JSON Pipeline #14 chứa `vn.paymentalert.app`, còn bản debug dùng `vn.paymentalert.app.debug`. Chủ dự án xác nhận quyền dùng `paymentalert-dfcad` và Spark, bật Google provider, đăng ký package debug cùng SHA-1/SHA-256, rồi cấp JSON khớp biến thể qua kênh cấu hình ngoài Git. |
-| Firestore dev và backend HTTPS | BLOCKED. Chủ dự án xác nhận database, Rules/Indexes và quyền dùng hosting Node.js. Cấp ADC/WIF cho API/worker, endpoint HTTPS và tài khoản thử có phân quyền. |
-| Docker Compose | NOT_VERIFIED vì máy kiểm thử thiếu Docker CLI/Engine. Chạy kiểm tra Compose trên host đã được cấp quyền. |
-| Review độc lập | QA lượt 2 đã đóng lỗi replay ticket và callback chọn tài khoản Emulator. Cần review tổng thể sau khi có bằng chứng cho các cổng còn mở. |
-
 ## Pipeline #16
 
 | Hạng mục | Điều kiện gỡ |
