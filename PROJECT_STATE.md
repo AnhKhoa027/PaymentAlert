@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #18 · nghiệm thu cục bộ
+
+QA lượt 2 đã đóng lỗi replay ticket và callback lặp khi chọn tài khoản Emulator. Cây `e7e9704` chứa cả hai ref #16/#17 cục bộ và đã được đối chiếu với worktree, gồm ba tệp Git chưa theo dõi. Quality Gate còn BLOCKED. APK Emulator dùng `vn.paymentalert.app.debug` và standalone Node.js tại `http://10.0.2.2:8787`. Bản Firebase development chờ cấu hình đúng package và HTTPS. [Kết quả #18](docs/TEST_RESULTS.md#pipeline-18--nghiệm-thu-cục-bộ)
+
 ## Pipeline #16 · `aio/job-16` từ `7f5b7ee`
 
 - Node.js standalone thực hiện nghiệp vụ tài khoản, trial, quyền thuê bao, metadata ngân hàng, ticket và audit trên Firestore. Worker xóa tài khoản dùng chung với Functions adapter. Quy tắc Firestore client giữ nguyên.
@@ -80,3 +84,9 @@
 - Trạng thái `PARTIALLY_COMPLETE_BLOCKED`. `main` cục bộ ở `7f5b7ee`. Pipeline #16 được kiểm tra trên cây từ commit `cd840d8`.
 - Sửa khai báo Firestore index của `adminAudit` và bổ sung test hồi quy. Hai vai trò đã review độc lập. Còn nghiệm thu Google Sign-In, IAM/Firestore dev, Docker và thiết bị thật.
 - Xem [hồ sơ sẵn sàng triển khai](docs/PIPELINE_17_READINESS.md), [kết quả kiểm thử](docs/TEST_RESULTS.md) và [blocker](BLOCKERS.md).
+
+## Pipeline #19
+
+Cây làm việc `aio/job-19` đã nhập thay đổi của Pipeline #18 tại `1889771779adab667222b408594de5aa0e2008b1`. Android đồng bộ trial qua Node.js standalone và Firestore. Các màn hình hướng dẫn, tài khoản, Plus, giọng đọc và QR dùng Compose và dữ liệu cục bộ theo luồng hiện tại.
+
+B02 **EXTERNAL_BLOCKED** với điện thoại thật. Kết quả cục bộ và bước kiểm thử thiết bị nằm trong [TEST_RESULTS.md](docs/TEST_RESULTS.md) và [BLOCKERS.md](BLOCKERS.md).

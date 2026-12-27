@@ -10,9 +10,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val MerchantGreen = Color(0xFF087F5B)
+val MerchantGreen = Color(0xFF15803D)
 val SecondaryGreen = Color(0xFF16A34A)
-val SoftGreenSurface = Color(0xFFE6F4EF)
+val SoftGreenSurface = Color(0xFFDCFCE7)
 val WarningAmber = Color(0xFFD97706)
 private val ErrorRed = Color(0xFFDC2626)
 
@@ -25,19 +25,19 @@ private val LightColors = lightColorScheme(
     onSecondary = Color(0xFF052E16),
     secondaryContainer = SoftGreenSurface,
     onSecondaryContainer = Color(0xFF043D2B),
-    background = Color(0xFFF7F8FA),
-    onBackground = Color(0xFF111827),
+    background = Color(0xFFF7F9FC),
+    onBackground = Color(0xFF17212B),
     surface = Color.White,
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = Color.White,
     surfaceContainer = Color(0xFFF0F3F2),
     surfaceContainerHigh = Color(0xFFE9EEEC),
     surfaceContainerHighest = Color(0xFFE4EAE7),
-    onSurface = Color(0xFF111827),
-    onSurfaceVariant = Color(0xFF6B7280),
-    surfaceVariant = Color(0xFFE5E7EB),
-    outline = Color(0xFF6B7280),
-    outlineVariant = Color(0xFFE5E7EB),
+    onSurface = Color(0xFF17212B),
+    onSurfaceVariant = Color(0xFF64748B),
+    surfaceVariant = Color(0xFFE2E8F0),
+    outline = Color(0xFF64748B),
+    outlineVariant = Color(0xFFE2E8F0),
     error = ErrorRed,
 )
 

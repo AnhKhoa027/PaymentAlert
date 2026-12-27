@@ -1,5 +1,69 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #18 · nghiệm thu cục bộ
+
+### QA lượt 2 · kiểm chứng lại trên `e7e9704`
+
+**Quality Gate BLOCKED.** Hai lỗi mã của QA lượt 1 đã được QA lượt 2 xác nhận đóng. Trước khi cập nhật tài liệu, toàn bộ worktree khớp cây `bf856763a5cb012c311bbb9d77f4fb89e1bc6507` của `e7e9704b37ea5aacac60b6f5db22454e97561235`. Ba tệp chưa được index được so riêng bằng hash blob. Bundle QA tự chứa và có cả hai ref cục bộ `cd840d8` và `6f613f2` trong lịch sử. Firestore Rules khớp hai cây nguồn cục bộ.
+
+| Hạng mục | Kết quả chạy lại |
+| --- | --- |
+| Android | Gradle 8.13, JDK 21, SDK 36, `build lint :app:lintRelease :app:assembleDebug --rerun-tasks` thành công. Engine 39/39, App Debug 60/60, App Release 60/60, không bỏ qua test. `AuthEmulatorProfileTest` 5/5 và `EntitlementApiClientTest` 14/14 ở mỗi biến thể. Lint Debug và Release đều ghi `No issues found`. |
+| Backend và web | Backend 48/48, build production đạt. Admin Web 9/9, Landing Web 4/4, hai bản build đạt. |
+| Firebase Emulator | Auth và Firestore đạt 11/11 với Rules và indexes trùng tệp trong repo. Chạy thêm hai tiến trình standalone kế tiếp với cùng Firestore. Cả hai trả 200 ở `/health` và `/ready`. Trial giữ nguyên UID, trạng thái và mốc hết hạn 7 ngày sau restart. |
+| APK Emulator | Build mới, xác minh một signer với chữ ký v2, cài được và mở `MainActivity` trên AVD API 36 với `Status: ok`. Lượt này trên AVD chỉ kiểm tra cài và mở. Các luồng UI đầy đủ có bằng chứng ở lượt dưới. |
+| Cổng bên ngoài | GitHub, `f932375`, `f00716d`, bundle #17 và Firebase development còn BLOCKED. Docker Compose NOT_VERIFIED. Cần review lại tổng thể sau khi có bằng chứng cho các cổng này. |
+
+APK `build/pipeline18/PaymentAlert-emulator-e7e9704.apk`, SHA-256 `A522D341F2792E75C87E29390F75E6E34230007346F56FFCAFA89D6B1C440F88`. Application ID `vn.paymentalert.app.debug`, API `http://10.0.2.2:8787`, Auth Emulator cổng 9099, project `demo-paymentalert-local`. SHA-1 signer `C0AA86339C9A716C8A601DA36C4003821EC7436E`, SHA-256 signer `718CC8AA42B2834A1364E2E6BEBBC10967081C6DC2D0DC0086C2C82EB60E7C16`.
+
+Bundle `build/pipeline18/PaymentAlert-pipeline18-qa2.bundle` chứa nhánh `aio/job-18-qa2`, gồm nguồn đã kiểm thử và các cập nhật tài liệu của lượt này. Log chạy lại nằm trong `build/pipeline18/qa2-android-full.log`, `qa2-integration.log` và `qa2-process-restart.log` cùng thư mục.
+
+### Lượt sửa sau QA
+
+**Quality Gate BLOCKED.** Kiểm thử trên mã nguồn `e0b68a76f450f54a81c878fda70854fc7e616a1c`, cây Git `1cfe9c8d7076003a666c4eec3c003a05fbdc51b8`.
+
+| Hạng mục | Kết quả lượt sửa |
+| --- | --- |
+| Hồi quy | Trước khi sửa, replay trả `OPEN` sau khi đóng ticket. Android tái hiện `Already resumed` khi callback lặp và `INVALID_RESPONSE` với trạng thái ticket hợp lệ. Các ca này đều đạt sau khi sửa. |
+| Android | Gradle `build lint :app:lintRelease :app:assembleDebug` đạt. Engine 39/39, App Debug 60/60, App Release 60/60, không bỏ qua test. Lint Debug và Release ghi `No issues found`. Unit test bao gồm cách ly cache quyền theo phiên/UID và hủy TTS. |
+| Backend | `npm test` 48/48, `npm run build:prod` đạt. Auth và Firestore Emulator với standalone đạt 11/11, gồm replay ticket đã đóng sau khi khởi động lại backend. `/health` và `/ready` trả 200. |
+| Web | Admin Web build đạt, 9/9 test. Landing Web build đạt, 4/4 test. |
+| APK trên AVD API 36 | Cài và mở APK mới. Kiểm tra đóng hộp thoại bằng Back và nút Hủy, đăng nhập tài khoản A, trial 7 ngày và khôi phục phiên sau khi buộc dừng app. Đăng xuất, chuyển sang B với quyền dùng thử riêng, gửi ticket và yêu cầu xóa trong app. Worker xóa B khỏi Auth/Firestore và giữ trial của A. |
+| Cổng còn mở | Đối chiếu GitHub, hai commit nguồn, Firebase development, OAuth, Firestore dev, IAM và HTTPS ở trạng thái BLOCKED. Docker Compose và review lại bản sửa ở trạng thái NOT_VERIFIED. |
+
+APK mới `build/pipeline18/PaymentAlert-emulator-e0b68a7.apk`, applicationId `vn.paymentalert.app.debug`, API `http://10.0.2.2:8787`, Auth Emulator cổng 9099 và project `demo-paymentalert-local`. SHA-256 `28494433E1D32F9117E26FAE70F7318554F69C43AFE4B4AFD9C193E58C1A6325`. `apksigner` xác minh một signer, chữ ký v2. Bundle tự chứa `build/pipeline18/PaymentAlert-pipeline18-qa.bundle` mang nhánh `aio/job-18-qa`.
+
+### Bằng chứng của bản trước lượt sửa QA
+
+**Quality Gate BLOCKED.** Mã nguồn kiểm thử `2c590666637c16fa3d614d891998973843157023`, cây Git `5e81408332b1ac768a558e85bf038311a26e32d9`. Đối chiếu blob của 184 tệp trong worktree với commit nguồn trước khi bổ sung báo cáo.
+
+### Khôi phục Git
+
+- `341882c` và ref cục bộ Pipeline #17 `6f613f2` cùng cây Git. Bản sửa index Firestore và test index của #17 có trong cây nghiệm thu.
+- Ref Pipeline #16 `cd840d8` thay đổi 34 tệp so với `7f5b7ee`. `main` cục bộ `62ea8b7` chứa cả hai nhánh. Chênh lệch nội dung giữa `cd840d8` và cây hợp nhất cục bộ gồm bỏ composite index một trường, thêm test index và cập nhật tài liệu. Đối chiếu từng blob của thay đổi #16 trong worktree cho thấy các chênh lệch chỉ nằm ở tài liệu theo dõi đã ghép.
+- Ref theo dõi từ xa cục bộ có `origin/main=282099c`, `origin/aio/job-16=cd840d8`, `origin/aio/job-17=6f613f2`. Truy vấn ref GitHub thất bại tại HTTPS và cơ chế duyệt tự động từ chối lượt chạy có quyền bổ sung. `f932375`, `f00716d` và bundle #17 ở đường dẫn được chỉ định vắng cục bộ. Cổng đối chiếu từ xa và bundle nguồn vẫn BLOCKED.
+- Bundle bàn giao `build/pipeline18/PaymentAlert-pipeline18.bundle` mang nhánh `aio/job-18-handoff`, yêu cầu commit nền `341882c`. Có thể kiểm tra bằng `git bundle verify build/pipeline18/PaymentAlert-pipeline18.bundle`. Nhánh nghiệm thu nằm trong bản sao cục bộ phục vụ bàn giao.
+
+### Kết quả chạy trên mã nguồn bàn giao
+
+| Hạng mục | Kết quả quan sát |
+| --- | --- |
+| Android | Gradle 8.13, JDK 21, SDK 36. Full `build lint` và lint Debug/Release đạt. Cả hai báo cáo lint ghi `No issues found`. Engine 39/39, App Debug 55/55, App Release 55/55. Có ca fail-closed của profile emulator, cách ly cache theo UID/phiên và hủy TTS qua test double. |
+| Node.js standalone | `npm test` 44/44 và `npm run build:prod` đạt. Với tiến trình API emulator thực, `GET /health` trả `ok`, `GET /ready` trả `ready`. |
+| Firestore Emulator | 10/10 với v1.22.0 và Rules của repo. Có ca chặn ghi đặc quyền từ client, UID, idempotency, xóa và dữ liệu tồn tại sau khi tạo lại server. |
+| Auth + Firestore + standalone | 1/1 với Auth Emulator từ Firebase CLI 15.39.0. Kiểm tra đăng nhập, bootstrap, trial đúng 7 ngày, đọc entitlement, token hết hạn/thu hồi, RBAC, ticket, audit và worker xóa tài khoản. Firebase CLI cục bộ dùng cache offline và ghim `gcp-metadata` 8.1.2 cho công cụ kiểm thử. |
+| Admin Web, Landing Web | Cả hai build đạt. Vitest 9/9 và 4/4. |
+| APK trên AVD API 36 | Cài và mở APK ký v2. Đăng nhập tài khoản tổng hợp A, kích hoạt trial qua UI, quan sát còn 7 ngày, dừng tiến trình ứng dụng rồi mở lại và xác nhận phiên A cùng trial. Đăng xuất rồi đăng nhập tài khoản B và xác nhận B có trạng thái đủ điều kiện trial riêng. Gửi ticket và yêu cầu xóa từ APK. Chạy worker standalone, xác nhận B đã bị xóa khỏi Auth Emulator và trial của A còn nguyên trong Firestore Emulator. |
+| Firebase development | BLOCKED. JSON cục bộ khớp project dự kiến, có Android OAuth với SHA-1 của signer debug hiện có và Web OAuth client đúng định dạng. Package trong JSON là `vn.paymentalert.app`. APK debug dùng `vn.paymentalert.app.debug` và cần JSON đúng biến thể để sinh `default_web_client_id`. Chưa xác minh console, Spark, Google provider, OAuth thật, SHA-256 đã đăng ký, Firestore dev, IAM và HTTPS. |
+| Docker Compose và review | NOT_VERIFIED. Thiếu Docker CLI/Engine và đang chờ review độc lập. |
+
+### APK Emulator
+
+- File `build/pipeline18/PaymentAlert-emulator-2c59066.apk`, applicationId `vn.paymentalert.app.debug`, target SDK 36 và API `http://10.0.2.2:8787`. Auth Emulator dùng cổng 9099, project `demo-paymentalert-local`.
+- SHA-256 APK `BA389B1B9B4F1CE7EBA33ECCDE6D9064CFBE63334BF637BF66624A5FBF8F3BE9`. `apksigner verify --verbose --print-certs` xác nhận một signer và chữ ký v2.
+- SHA-1 chứng thư `C0AA86339C9A716C8A601DA36C4003821EC7436E`. SHA-256 chứng thư `718CC8AA42B2834A1364E2E6BEBBC10967081C6DC2D0DC0086C2C82EB60E7C16`.
+- Chủ dự án xem [checklist Firebase dev](FIREBASE_INTEGRATION.md#nghiệm-thu-development-cho-paymentalert-dfcad) và [hướng dẫn triển khai](HOSTING_DEPLOYMENT_GUIDE.md).
+
 ## Pipeline #16 · `aio/job-16` từ `7f5b7ee`
 
 | Bộ kiểm tra | Kết quả thực tế |
@@ -334,3 +398,36 @@ Gồm phần đã có khi tiếp quản và các thay đổi trong lượt khôi
 SHA-256 APK `1200BE7D559000DD5C2913421D4FF3555730B579E22FD83D8816B0CF74EA0A91`.
 
 Đã dùng bản Gradle, SDK và cache phụ thuộc cục bộ trong vùng ghi của worktree để khắc phục lỗi Windows khi Java đóng JAR nằm ngoài vùng ghi. Android chạy chế độ offline, dùng chứng thư debug hiện có. Ký phát hành và thử trên thiết bị còn mở. Code Reviewer và Security Agent đã kiểm tra độc lập commit #16 và phần sửa P17. Quality Gate chưa đạt. Xem [điều kiện triển khai](PIPELINE_17_READINESS.md) và [blocker](../BLOCKERS.md).
+
+## Pipeline #19
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Android | Full build đạt. Engine 43/43, App Debug 62/62, App Release 62/62. Lint Debug/Release đạt với `No issues found`. Profile điện thoại cũng đạt assemble, test Debug và lint Debug. |
+| Node.js standalone | 49/49. Test đỏ trước khi thêm quyền trial tự động, sau đó đạt gồm kiểm tra UID, đồng thời, thời hạn và không gia hạn. |
+| Firebase Emulator | 12/12 qua Auth và Firestore, gồm Security Rules, hai giao dịch cấp trial đồng thời, bảo toàn Plus và thu hồi phiên. |
+| Rà soát | Code Reviewer và Security Agent rà soát độc lập. Đã kiểm tra lại Back, cleanup đồng bộ bị hủy, backend chỉ đọc, kiểm tra mẫu và vòng thử lại sau timeout Play. Ca mất callback Play được rà soát mã. |
+| B02 | LOCAL_PASS với Node.js standalone và Firebase Emulator. EXTERNAL_BLOCKED với HTTPS/Firebase dev trên điện thoại thật. |
+
+Android dùng JDK 21, Gradle ngoại tuyến và SDK 36. APK debug ký bằng chứng thư #18 cho đường nâng cấp cùng chữ ký. Bộ ảnh `before/` dùng APK #18 làm mốc đối chiếu. Bộ `after/` ghi các lần chạy APK #19 trên emulator API 36. APK, hash, nguồn và danh sách tệp nằm trong `build/pipeline19/`. Bản điện thoại dùng cấu hình xem trước khi thiếu cấu hình Firebase dev. Chế độ giả lập chỉ dùng tài khoản tổng hợp.
+
+### Kiểm thử thủ công trên điện thoại
+
+1. Với bản tích hợp dev, đặt Gradle property `paymentalertApiBaseUrl` hoặc biến `PAYMENTALERT_API_BASE_URL` thành URL HTTPS đã cấp. Đặt `PAYMENTALERT_AUTH_EMULATOR=false`. Cung cấp `google-services.json` cho package `vn.paymentalert.app.debug` qua kênh đã duyệt, bật Google Sign-In và đăng ký SHA-1 của chứng thư debug tương ứng. Dùng `-PpaymentalertRequireGoogleServices=true` khi build tích hợp. Với APK xem trước hiện tại, chọn **Xem trước ứng dụng**.
+2. Cài cập nhật qua Android hoặc `adb install -r <apk>` khi chữ ký APK khớp bản đang cài. Trên môi trường dev, dùng tài khoản thử mới. Sau đăng nhập, đối chiếu màn trial với giờ server. Đăng xuất rồi đăng nhập lại và kiểm tra ngày hết hạn giữ nguyên.
+3. Kiểm tra đồng ý quyền riêng tư, quyền thông báo Android, ngân hàng đã xác minh và giọng Việt ngoại tuyến. Thử một mẫu có sẵn và một mẫu tự tạo. Bỏ chip số tiền để kiểm tra nút lưu bị khóa. Nghe thử rồi đối chiếu số giao dịch và thống kê.
+4. Từ Cài đặt mở Tài khoản, Gói sử dụng rồi quay lại hai lần. Thử cập nhật quyền khi bật và tắt mạng. Chỉ dùng sandbox/test double để kiểm tra trạng thái mua gói.
+5. Chọn ảnh QR tổng hợp, mở toàn màn hình, khởi động lại ứng dụng, đổi ảnh và xóa sau xác nhận. Thử ảnh lỗi hoặc vượt giới hạn. Lặp lại trên màn hình nhỏ, chữ lớn, sáng/tối và TalkBack.
+
+### Nghiệm thu trên emulator API 36
+
+- Đã mở Welcome, màn đồng ý, các bước thiết lập, Trang chủ, Cài đặt, Tài khoản và Plus. Đã xác nhận UI hiện trial 7 ngày theo server và nút Back từ Plus về Tài khoản rồi Cài đặt. Thử cập nhật khi tắt mạng, thông báo ngoại tuyến xuất hiện và quyền trong cache còn hiệu lực được giữ.
+- Đã mở bộ chọn câu, thêm/bỏ chip số tiền, lưu mẫu, mở lại Cài đặt và khôi phục mẫu mặc định. Mẫu tiếng Việt ngoại tuyến chưa được cài trên emulator. Kết quả nghe thật, tốc độ và cao độ bằng âm thanh còn chờ thiết bị có giọng phù hợp.
+- Đã chọn ảnh PNG tổng hợp, từ chối ảnh lỗi, mở QR toàn màn hình, xoay ngang, khởi động lại để kiểm tra ảnh còn lưu và xóa ảnh sau xác nhận.
+- Đã kiểm tra giao diện sáng ở khoảng 411 dp, giao diện tối và cuộn màn Giọng đọc ở 320 dp với cỡ chữ 1,4. Đã bật TalkBack và kiểm tra cây nhãn của màn Giọng đọc. Nghiệm thu nghe TalkBack và đi qua toàn bộ màn hình với trình đọc còn mở.
+- Gradle đã từ chối cấu hình `http://10.0.2.2:8787` trong profile điện thoại. Play hiển thị trạng thái gói chưa khả dụng trên emulator. Google OAuth, HTTPS dev, dữ liệu ngân hàng xác minh, giá và giao dịch Play sandbox còn chờ cấu hình bên ngoài.
+- Bộ lọc lời đọc xử lý mẫu bằng chữ Latin, gồm tiếng Việt. Các hệ chữ khác cần phiên âm. Danh sách quy tắc có giới hạn bao phủ.
+
+- Trên APK emulator cuối, đã mở màn quyền Android, cấp quyền cho app thử và quay lại màn đã cấp. Sau khi xóa dữ liệu Android và đăng nhập lại tài khoản thử B, Firestore vẫn có đúng một trial tự động với nguyên hai timestamp bắt đầu và hết hạn. Đã chụp trạng thái đang đồng bộ và thông báo máy chủ ngừng hoạt động sau khi dừng Node.js standalone cục bộ.
+- APK điện thoại đã cài đè thành công lên APK #18 cùng chứng thư trên emulator và mở Welcome, Trang chủ xem trước. SHA-256 `CE757862D1D7D6E2CD0AFA194F463F981978D3B61FCEF47D157107C0B00F0244`. APK emulator cuối có SHA-256 `9E25E46B09B82B50855D86CBE4DAB58D56F175EFD30CEC2B6497C554DC70C117`.
+- `npm run build:prod` đạt. Phê duyệt tự động trả `approval request failed` khi xin phép tích hợp ref #18 vào Git dùng chung. Cây làm việc được đối chiếu với #18 trước khi sửa. Commit bàn giao được tạo trong bản sao cục bộ và xác minh bằng Git bundle.

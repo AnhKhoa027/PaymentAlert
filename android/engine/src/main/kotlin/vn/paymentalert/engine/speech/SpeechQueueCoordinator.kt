@@ -1,21 +1,26 @@
-﻿package vn.paymentalert.engine.speech
+package vn.paymentalert.engine.speech
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.withTimeoutOrNull
 import vn.paymentalert.engine.model.AnnouncementStatus
 
+data class SpeechVoiceSettings(val rate: Float, val pitch: Float)
+
 data class SpeechItem(
     val id: String,
     val text: String,
     val isTest: Boolean,
     val repeatCount: Int = 1,
+    val voice: SpeechVoiceSettings? = null,
     val stillCurrent: () -> Boolean = { true },
 )
 
 interface SpeechSink {
     /** Starts the platform call synchronously. The returned result completes when playback finishes. */
     fun start(utteranceId: String, text: String): Deferred<Boolean>
+    fun start(utteranceId: String, text: String, voice: SpeechVoiceSettings?): Deferred<Boolean> =
+        start(utteranceId, text)
     fun stop()
 }
 
@@ -89,7 +94,7 @@ class SpeechQueueCoordinator(
                 if (generation != epoch || !item.stillCurrent() || !canSpeak(item)) return AnnouncementStatus.SKIPPED
                 if (attempt == 0) status(item, AnnouncementStatus.SPEAKING)
                 try {
-                    sink.start("utterance_${++nextUtterance}", item.text).also { activeSink = sink }
+                    sink.start("utterance_${++nextUtterance}", item.text, item.voice).also { activeSink = sink }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

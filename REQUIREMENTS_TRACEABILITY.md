@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #18
+
+| Yêu cầu | Bằng chứng |
+| --- | --- |
+| P18-01 Mã nguồn #16 và #17 | Đối chiếu `7f5b7ee`, `cd840d8`, `6f613f2`, `341882c` và cây hợp nhất cục bộ `62ea8b7`. Cây bàn giao đã đối chiếu với `e7e9704` trong bundle QA. Ref GitHub, `f932375`, `f00716d` và bundle gốc #17 còn BLOCKED. |
+| P18-02 Ghi đặc quyền qua backend | Quy tắc 5 trong AGENTS, standalone và Cloud Functions adapter. Firestore Emulator kiểm tra client bị từ chối ghi, UID và các vai trò. |
+| P18-03 và P18-05 Firebase và APK | Cấu hình dev local khớp package cơ sở. APK Emulator đã build, kiểm chữ ký v2 và applicationId. Cấu hình dev cho APK debug, OAuth, Firestore và IAM/HTTPS còn BLOCKED. |
+| P18-04 Kiểm thử tích hợp | Auth và Firestore Emulator qua standalone với tài khoản tổng hợp, gồm replay ticket sau khi khởi động lại. Test JVM Android kiểm tra callback chọn/hủy tài khoản, phản hồi ticket, cache quyền và hủy TTS. Bằng chứng UI APK API 36 của từng lượt có trong báo cáo kiểm thử. |
+| P18-06 và P18-07 Vận hành và quality gate | [Hướng dẫn triển khai](docs/HOSTING_DEPLOYMENT_GUIDE.md), [bằng chứng](docs/TEST_RESULTS.md#pipeline-18--nghiệm-thu-cục-bộ), [blocker](BLOCKERS.md#pipeline-18). |
+
 ## Pipeline #16
 
 | Yêu cầu | Mã nguồn và bằng chứng |
@@ -113,3 +123,13 @@
 | TASK 02 | Kiểm tra package/OAuth từ cấu hình Android cục bộ và test hồi quy cấu hình index. Console Google provider, chứng thư và cấu hình Firestore dev còn mở. |
 | TASK 03, 06 | Build standalone, test auth/RBAC, readiness, giới hạn yêu cầu và restart. Mô hình HTTPS, ADC/WIF, biến môi trường, theo dõi và rollback trong [hồ sơ triển khai](docs/PIPELINE_17_READINESS.md). |
 | TASK 04, 05 | Firestore Emulator kiểm trial qua restart, UID, ticket, audit và yêu cầu xóa. Google Sign-In Android, Admin Web và Firestore dev cần nghiệm thu bằng tài khoản tổng hợp. |
+
+## Pipeline #19
+
+| Phạm vi | Thực hiện và bằng chứng |
+| --- | --- |
+| 01–02 · B02 và trial 7 ngày | `EntitlementApiClientTest`, `standalone.test.ts`, `firestoreEmulator.integration.mjs`. Cấp theo UID và giờ server, giữ quyền hiện có, xử lý cache và thu hồi qua coordinator. HTTPS/Firebase thật còn B02. |
+| 03, 05, 06, 08 · Giao diện | Compose cho từng bước hướng dẫn, tài khoản và Plus. Giá lấy từ Google Play, có trạng thái không khả dụng và giới hạn thời gian tải. |
+| 04 · Mẫu giọng đọc | `SpeechTemplateValidatorTest`, `SpeechCancellationIntegrationTest` và thử UI. Lọc cục bộ, hỗ trợ mẫu cũ hợp lệ và preview tổng hợp. |
+| 07 · QR cục bộ | `LocalQrImage`, QR picker, ảnh toàn màn hình và xác nhận xóa. Xem kiểm thử ảnh bên dưới trong kết quả Pipeline #19. |
+| 09–11 · Nghiệm thu và bàn giao | `docs/TEST_RESULTS.md` và `build/pipeline19/`. |

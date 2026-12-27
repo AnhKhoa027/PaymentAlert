@@ -13,10 +13,13 @@ object AnnouncementFormatter {
         template: String = DEFAULT_TEMPLATE,
     ): String {
         val spokenAmount = VietnameseNumberConverter.amountToVietnameseWords(amountVnd)
-        val safeTemplate = template.ifBlank { DEFAULT_TEMPLATE }
-        val result = safeTemplate
+        return render(SpeechTemplateValidator.safeStored(template), spokenAmount, bankDisplayName.orEmpty())
+    }
+
+    internal fun render(template: String, spokenAmount: String, bankName: String): String {
+        val result = template
             .replace("{amount}", spokenAmount)
-            .replace("{bank}", bankDisplayName.orEmpty())
+            .replace("{bank}", bankName)
             .replace(Regex("""\s+"""), " ")
             .trim()
         return if (result.endsWith(".")) result else "$result."
