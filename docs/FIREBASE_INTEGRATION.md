@@ -13,10 +13,3 @@ Node.js standalone dùng chung router, Firebase Admin SDK, Firestore repository 
 Profile `local` và `emulator` sử dụng project `demo-*` cùng Auth và Firestore Emulator. Chạy `npm run test:auth` và `npm run test:firestore` khi hai dịch vụ đã mở. Test double thuê bao chỉ được gắn vào standalone qua profile emulator. Adapter Play/RTDN hiện có tiếp tục được build cùng Cloud Functions.
 
 Cần chủ dự án cung cấp Firebase project dev, database, Google provider, OAuth web client, chứng thư ký dev đã đăng ký, `google-services.json` ngoài Git, danh tính ADC/WIF và quyền cho hai tài khoản thử nghiệm gồm một admin. Xác minh cấu hình Google Sign-In thật, IAM dev và bất biến UID trên môi trường này sau lượt Emulator. [Hướng dẫn chạy và triển khai](HOSTING_DEPLOYMENT_GUIDE.md)
-
-## Nghiệm thu development cho `paymentalert-dfcad`
-
-1. Xác nhận quyền sử dụng project, gói Spark, hạn mức và quyền truy cập Firebase Console. Kiểm tra Firebase Authentication và Google provider. [Gói Firebase](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans)
-2. Đăng ký package của biến thể nghiệm thu và SHA-1/SHA-256 từ `:app:signingReport`. APK debug hiện dùng `vn.paymentalert.app.debug`, còn file local cũ khai báo `vn.paymentalert.app` cùng Android OAuth client và Web OAuth client. Tải file cập nhật cho package debug vào `android/app/src/debug/google-services.json` và kiểm tra plugin sinh `default_web_client_id`. [Firebase Google Sign-In](https://firebase.google.com/docs/auth/android/google-signin)
-3. Xác nhận Firestore database `(default)`, vị trí, Rules và Indexes đang áp dụng. Đối chiếu hai tệp trong `backend/firestore/`, kiểm tra truy vấn quản trị và xác nhận các thao tác ghi đặc quyền từ client bị từ chối.
-4. Cấp ADC/WIF riêng cho API và worker. Xác minh IAM bằng danh tính runtime, cấp HTTPS và cấu hình origin Admin Web. Dùng tài khoản tổng hợp để thử đăng nhập, khôi phục phiên, cách ly UID, thu hồi quyền, ticket và xóa. [Firebase Admin SDK](https://firebase.google.com/docs/admin/setup)
