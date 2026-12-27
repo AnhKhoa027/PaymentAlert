@@ -11,7 +11,7 @@ PaymentAlert là ứng dụng Android hỗ trợ tiểu thương nhận diện t
 - `android/` — Ứng dụng Android native (Kotlin, Jetpack Compose, Material 3, Room, DataStore, TTS, NotificationListenerService, Google Play Billing 9.2.1):
   - `android/engine/` — Lõi nghiệp vụ pure JVM (parser, phân loại, chống trùng, chuyển số VND sang tiếng Việt, state machine thuê bao, đối soát đơn hàng, xuất CSV, pipeline).
   - `android/app/` — Ứng dụng Android, Room DB, DataStore, NotificationListenerService, TTS engine và giao diện tiếng Việt.
-- `backend/` — Firebase Cloud Functions (`/v1`, TypeScript), Firestore Security Rules, xác minh trial/thuê bao, RBAC quản trị và nhật ký audit.
+- `backend/` — API Node.js standalone (`/v1`, TypeScript), adapter Cloud Functions, Firestore Security Rules, trial/thuê bao, RBAC và nhật ký audit.
 - `admin-web/` — Web quản trị (React, TypeScript, Vite, Tailwind CSS). Không có quyền truy cập lịch sử giao dịch ngân hàng của người dùng.
 - `landing-web/` — Website công khai tiếng Việt (React, TypeScript, Vite, Tailwind CSS) gồm giới thiệu, giá tham khảo, FAQ, chính sách bảo mật, điều khoản và hướng dẫn xóa tài khoản.
 - `docs/` — Tài liệu kiến trúc, DB, API, bảo mật, threat model, kiểm thử và triển khai.
@@ -46,7 +46,7 @@ npm ci
 npm run build
 npm test
 
-# Admin Web
+# Admin Web (Node.js 24.12 trở lên)
 cd admin-web
 npm ci
 npm run build
@@ -59,6 +59,21 @@ npm run build
 npm test
 ```
 
-Khi chạy Admin Web và Functions Emulator trên hai origin khác nhau, đặt `PAYMENTALERT_ADMIN_WEB_ORIGINS` ở backend thành origin của web dev. Ví dụ `http://127.0.0.1:5173`. Bản web production yêu cầu URL API HTTPS. Build Android với `--offline` bỏ metadata ánh xạ stack trace riêng của Compose để dùng các gói đã có trong cache. Bản build online tạo metadata này.
+Khi chạy Admin Web và backend trên hai origin khác nhau, đặt `PAYMENTALERT_ADMIN_WEB_ORIGINS` thành origin web, ví dụ `http://127.0.0.1:5173` trong môi trường local. Bản web triển khai yêu cầu URL API HTTPS. Build Android với `--offline` bỏ metadata ánh xạ stack trace riêng của Compose để dùng các gói đã có trong cache. Bản build online tạo metadata này.
+
+## Build APK Firebase development
+
+Chủ dự án giữ cấu hình client ở thư mục riêng ngoài Git và các worktree, mỗi biến thể có `debug/google-services.json` hoặc `release/google-services.json`. Đặt `PAYMENTALERT_FIREBASE_CONFIG_DIR` thành đường dẫn tuyệt đối của thư mục đó. Gradle kiểm tra project, package, Firebase App ID, hai OAuth client và chứng thư ký, rồi sao chép đúng JSON vào thư mục tạm riêng của task Google Services. Khi chưa thiết lập thư mục ngoài, dùng `android/app/src/debug/google-services.json` hoặc file riêng của Release. Git bỏ qua các file này.
+
+```powershell
+# Phiên shell riêng cho Firebase development. Chạy từ android/.
+$env:PAYMENTALERT_FIREBASE_CONFIG_DIR = '<thu-muc-cau-hinh-da-duoc-phep>'
+$env:PAYMENTALERT_API_BASE_URL = 'https://<ten-mien-api-dev>'
+.\gradlew.bat :app:signingReport :app:processDebugGoogleServices :app:assembleDebug -PpaymentalertBuildProfile=dev -PpaymentalertRequireGoogleServices=true
+```
+
+Đối chiếu chứng thư Debug với Firebase Console. Khi build Release, cung cấp đúng biến `ANDROID_KEYSTORE_*`, `PAYMENTALERT_RELEASE_SIGNING_SHA256` và JSON riêng, rồi chạy `:app:processReleaseGoogleServices :app:assembleRelease` với các cờ trên. Xác minh chữ ký và tài nguyên trong APK trước khi bàn giao. [Quy trình xác minh APK và tài khoản thử](docs/FIREBASE_INTEGRATION.md)
+
+Khi chưa có HTTPS API, để trống `PAYMENTALERT_API_BASE_URL` và chọn `-PpaymentalertBuildProfile=firebase-only`. Ghi tên `PaymentAlert-P20-firebase-only.apk`. Khi đối chiếu giao diện, chọn `-PpaymentalertBuildProfile=preview` với URL trống. Bản Android Emulator dùng profile demo và build riêng như hướng dẫn. [Hướng dẫn triển khai](docs/HOSTING_DEPLOYMENT_GUIDE.md)
 
 Xem thêm [PROJECT_STATE.md](PROJECT_STATE.md), [TASK_BOARD.md](TASK_BOARD.md), [BLOCKERS.md](BLOCKERS.md) và [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).

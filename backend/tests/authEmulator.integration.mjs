@@ -70,6 +70,7 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     FIRESTORE_EMULATOR_HOST: firestoreHost,
     PAYMENTALERT_ACCOUNT_DELETION_QUEUE: "true",
     PAYMENTALERT_PLAY_PRODUCT_IDS: "paymentalert_monthly",
+    PAYMENTALERT_DEV_TEST_UIDS: user.uid,
   });
 
   const supportKey = randomUUID();
@@ -102,21 +103,24 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     const before = await fetch(`${base1}/v1/account`, { headers: accountHeaders });
     assert.equal(before.status, 404);
     const accounts = await Promise.all([1, 2].map(() => fetch(`${base1}/v1/account`, {
-      method: "PUT", headers: accountHeaders, body: JSON.stringify({ uid: admin.uid }),
+      method: "PUT", headers: accountHeaders, body: JSON.stringify({ uid: admin.uid, autoTrial: true }),
     })));
     assert.ok(accounts.every(res => res.status === 200));
     const [a, b] = await Promise.all(accounts.map(res => res.json()));
     assert.equal(a.uid, user.uid);
     assert.equal(a.createdAtMs, b.createdAtMs);
+    assert.equal(a.entitlement.state, "TRIAL_ACTIVE");
+    assert.equal(a.entitlement.revision, b.entitlement.revision);
     assert.equal((await firestore.doc(`users/${admin.uid}`).get()).exists, false);
 
     const activations = await Promise.all([1, 2].map(() => fetch(`${base1}/v1/trial/activate`, {
       method: "POST", headers: accountHeaders,
     })));
-    assert.deepEqual(activations.map(res => res.status).sort(), [200, 201]);
+    assert.deepEqual(activations.map(res => res.status), [200, 200]);
     const trials = await Promise.all(activations.map(res => res.json()));
     originalTrial = trials[0].trial;
     assert.deepEqual(originalTrial, trials[1].trial);
+    assert.equal(originalTrial.source, "automatic_account_sync");
     assert.equal(originalTrial.expiresAtMs - originalTrial.activatedAtMs, 7 * 86_400_000);
 
     // UID isolation against real Auth + Firestore Emulator
@@ -138,6 +142,15 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     assert.equal((await fetch(`${base1}/v1/admin/overview`, {
       headers: { authorization: `Bearer ${adminToken}` },
     })).status, 200);
+    assert.equal((await fetch(`${base1}/v1/admin/test-accounts`, { headers: accountHeaders })).status, 403);
+    const testAccounts = await fetch(`${base1}/v1/admin/test-accounts`, {
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(testAccounts.status, 200);
+    assert.deepEqual((await testAccounts.json()).items, [{
+      uid: user.uid, createdAtMs: a.createdAtMs, hasTrial: true, state: "TRIAL_ACTIVE",
+      validUntilMs: originalTrial.expiresAtMs, revision: a.entitlement.revision,
+    }]);
 
     // Safe support ticket persists to Firestore Emulator
     const supportRes = await fetch(`${base1}/v1/support`, {
@@ -166,6 +179,10 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     });
     assert.equal(revokedRes.status, 401);
     assert.equal((await revokedRes.json()).code, "INVALID_TOKEN");
+    await auth.updateUser(admin.uid, { disabled: true });
+    const disabled = await fetch(`${base1}/v1/admin/test-accounts`, { headers: adminHeaders });
+    assert.equal(disabled.status, 401);
+    await auth.updateUser(admin.uid, { disabled: false });
   } finally {
     await server1.shutdown("emulator_restart");
   }

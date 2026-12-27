@@ -1,6 +1,6 @@
 # Firebase Auth, Firestore và backend standalone
 
-Node.js standalone dùng chung router, Firebase Admin SDK, Firestore repository và nghiệp vụ xóa tài khoản với Cloud Functions adapter. Android đăng nhập Google qua Credential Manager và khôi phục phiên qua Firebase Auth. Admin Web gửi Firebase ID token từ phiên quản trị hiện có. Server xác minh token với `verifyIdToken(token, true)`, lấy UID từ token và kiểm tra vai trò theo route. Sau khi thay đổi vai trò quản trị, thu hồi refresh token để token cũ mất hiệu lực. [Quản lý phiên Firebase](https://firebase.google.com/docs/auth/admin/manage-sessions)
+Node.js standalone dùng chung router, Firebase Admin SDK, Firestore repository và nghiệp vụ xóa tài khoản với Cloud Functions adapter. Android xác thực qua Credential Manager và Firebase Auth. Admin Web dùng Google popup của Firebase Auth và lấy ID token cho từng lời gọi API. Server xác minh token với `verifyIdToken(token, true)`, lấy UID từ token và kiểm tra vai trò theo route. Sau khi thay đổi vai trò quản trị, thu hồi refresh token để token cũ mất hiệu lực. [Quản lý phiên Firebase](https://firebase.google.com/docs/auth/admin/manage-sessions)
 
 ## Phân quyền
 

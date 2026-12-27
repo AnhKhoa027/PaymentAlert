@@ -29,3 +29,6 @@ Không trả về stack trace hay thông tin nhạy cảm.
 - `GET /v1/admin/audit` (`super_admin`, `readonly_analyst`)
 - Hai endpoint `PATCH` yêu cầu `reason` có giá trị `INVESTIGATION`, `RESOLUTION` hoặc `CORRECTION`. Audit cũ trả `reason: null` nếu chưa dùng mã. Ticket cũ hiển thị nhãn chủ đề cố định.
 - Không có endpoint nào truy xuất lịch sử giao dịch ngân hàng hoặc thông báo thô của người bán.
+## Pipeline #20 · API tài khoản thử
+
+`GET /v1/admin/test-accounts` chỉ có trên standalone development/emulator khi `PAYMENTALERT_DEV_TEST_UIDS` chứa các UID tổng hợp đã được cấp phép. Yêu cầu Firebase bearer token còn hiệu lực với vai trò `super_admin`. HTTP 200 trả `items` với `uid`, `createdAtMs`, `hasTrial`, `state`, `validUntilMs` và `revision` của tài khoản đã khởi tạo. HTTP 401/403 khi không đạt xác thực/phân quyền và 404 khi route chưa bật. Tài khoản đang xóa được bỏ khỏi kết quả.

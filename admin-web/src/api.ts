@@ -18,6 +18,25 @@ export interface OverviewStats {
   bankingTransactionsAccessible: boolean;
 }
 
+export interface TestAccount {
+  uid: string;
+  hasTrial: boolean;
+  state: string;
+  validUntilMs: number | null;
+  revision: number;
+}
+
+function isTestAccount(value: unknown): value is TestAccount {
+  if (typeof value !== "object" || value === null) return false;
+  const account = value as Record<string, unknown>;
+  return typeof account.uid === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(account.uid) &&
+    typeof account.hasTrial === "boolean" && typeof account.state === "string" &&
+    /^[A-Z_]{1,40}$/.test(account.state) && typeof account.revision === "number" &&
+    Number.isSafeInteger(account.revision) && account.revision >= 0 &&
+    (account.validUntilMs === null || (typeof account.validUntilMs === "number" &&
+      Number.isSafeInteger(account.validUntilMs) && account.validUntilMs >= 0 && account.validUntilMs <= 8.64e15));
+}
+
 export const SUPPORT_STATUSES = ["OPEN", "IN_REVIEW", "CLOSED"] as const;
 export type SupportStatus = (typeof SUPPORT_STATUSES)[number];
 
@@ -146,6 +165,15 @@ export function createAdminApiClient(
     },
     getPublicConfig: () => request<{ banks: BankMetadata[] }>("/v1/config", null, undefined, false),
     getOverview: (idToken: string | null) => request<OverviewStats>("/v1/admin/overview", idToken),
+    getTestAccounts: async (idToken: string | null): Promise<AdminApiResult<{ items: TestAccount[] }>> => {
+      const result = await request<{ items: unknown }>("/v1/admin/test-accounts", idToken);
+      if (!result.ok) return result;
+      const { items } = result.data;
+      if (!Array.isArray(items) || items.length > 20 || !items.every(isTestAccount)) {
+        return { ok: false, status: 200, code: "INVALID_RESPONSE", message: "Danh sách tài khoản thử không hợp lệ." };
+      }
+      return { ok: true, data: { items } };
+    },
     getSupportTickets: (idToken: string | null) => request<{ items: SupportTicketItem[] }>("/v1/admin/support", idToken),
     updateSupportStatus: async (
       idToken: string | null,

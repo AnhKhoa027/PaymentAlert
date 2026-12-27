@@ -6,7 +6,7 @@ export function isAdminRole(value: unknown): value is AdminRole {
   return ADMIN_ROLES.some(role => role === value);
 }
 
-export type AdminTab = "overview" | "banks" | "support" | "audit";
+export type AdminTab = "overview" | "banks" | "support" | "audit" | "test-accounts";
 
 export interface BankMetadata {
   bankId: string;
@@ -28,6 +28,8 @@ export interface AuditEvent {
 
 export function canAccessTab(role: AdminRole, tab: AdminTab): boolean {
   switch (tab) {
+    case "test-accounts":
+      return role === "super_admin";
     case "overview":
       return role === "super_admin" || role === "product_admin" || role === "readonly_analyst";
     case "banks":

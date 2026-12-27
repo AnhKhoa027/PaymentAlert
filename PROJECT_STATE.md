@@ -1,5 +1,11 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #20 · Firebase development
+
+- `COMPLETED_AND_VERIFIED` · Cây mã nguồn `main` cục bộ tại `a4d8490` trùng cây `ed62cab` trong bundle #19, bao gồm 40 tệp thay đổi trên nền Pipeline #18. Chi tiết kiểm thử và APK ở [TEST_RESULTS.md](docs/TEST_RESULTS.md).
+- `LOCAL_PASS` · Phục hồi JSON Debug của `paymentalert-dfcad` và kiểm tra OAuth/chứng thư khi build. Backend standalone, Auth/Firestore Emulator và test web là bằng chứng cục bộ. Admin Web dùng Firebase Auth qua API và có danh sách các UID tổng hợp được cấp quyền xem.
+- `EXTERNAL_BLOCKED` · B02 chờ URL HTTPS dev và danh tính runtime. Google Sign-In trên thiết bị, Firebase Auth/Firestore dev, trial live và Admin Web live chờ nghiệm thu bằng tài khoản thử. [BLOCKERS.md](BLOCKERS.md)
+
 ## Pipeline #18 · nghiệm thu cục bộ
 
 QA lượt 2 đã đóng lỗi replay ticket và callback lặp khi chọn tài khoản Emulator. Cây `e7e9704` chứa cả hai ref #16/#17 cục bộ và đã được đối chiếu với worktree, gồm ba tệp Git chưa theo dõi. Quality Gate còn BLOCKED. APK Emulator dùng `vn.paymentalert.app.debug` và standalone Node.js tại `http://10.0.2.2:8787`. Bản Firebase development chờ cấu hình đúng package và HTTPS. [Kết quả #18](docs/TEST_RESULTS.md#pipeline-18--nghiệm-thu-cục-bộ)

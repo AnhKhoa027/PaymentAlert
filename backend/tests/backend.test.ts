@@ -8,7 +8,7 @@ import {
   type VerifiedPurchaseResult,
 } from "../src/index.js";
 
-function setupRouter(initialTimeMs = 1_700_000_000_000, verifierResult?: VerifiedPurchaseResult) {
+function setupRouter(initialTimeMs = 1_700_000_000_000, verifierResult?: VerifiedPurchaseResult, devTestUids?: ReadonlySet<string>) {
   let now = initialTimeMs;
   const store = new InMemoryBackendStore(now);
   const purchaseVerifier: PurchaseVerifier = {
@@ -34,6 +34,7 @@ function setupRouter(initialTimeMs = 1_700_000_000_000, verifierResult?: Verifie
     expectedPackageName: "vn.paymentalert.app",
     allowedProductIds: new Set(["paymentalert_monthly", "paymentalert_annual"]),
     nowProvider: () => now,
+    devTestUids,
   });
 
   return {
@@ -47,6 +48,35 @@ function setupRouter(initialTimeMs = 1_700_000_000_000, verifierResult?: Verifie
     },
   };
 }
+
+test("only a super admin can inspect explicitly configured test accounts and their trial", async () => {
+  const { router, store, getNow } = setupRouter(undefined, undefined, new Set(["test-uid", "missing-uid"]));
+  await store.readAccount("test-uid", getNow(), true);
+  await store.readAccount("other-uid", getNow(), true);
+  const base = { headers: {}, requestId: "test-accounts", method: "GET", path: "/v1/admin/test-accounts" };
+  const auth = { uid: "admin-uid", authTimeSeconds: 1 };
+  const superAdmin = { ...auth, role: "super_admin" } as const;
+
+  assert.equal((await router(base)).status, 401);
+  assert.equal((await router({ ...base, auth })).status, 403);
+  assert.equal((await router({ ...base, auth: { ...auth, role: "readonly_analyst" } })).status, 403);
+  assert.equal((await setupRouter().router({ ...base, auth: superAdmin })).status, 404);
+  assert.deepEqual((await router({ ...base, auth: superAdmin })).body, { items: [{
+    uid: "test-uid", createdAtMs: getNow(), hasTrial: true, state: "TRIAL_ACTIVE",
+    validUntilMs: getNow() + TRIAL_DURATION_MS, revision: 1,
+  }] });
+});
+
+test("account bootstrap rejects non-object JSON and preserves an empty PUT", async () => {
+  const { router, store } = setupRouter();
+  const base = { headers: {}, requestId: "bootstrap-input", method: "PUT", path: "/v1/account",
+    auth: { uid: "test-uid", authTimeSeconds: 1 } };
+  for (const body of [null, [], true, 5, "invalid", { autoTrial: null }]) {
+    assert.equal((await router({ ...base, body })).status, 400);
+  }
+  assert.equal(await store.readAccount("test-uid"), null);
+  assert.equal((await router(base)).status, 200);
+});
 
 test("support agents can update ticket status with an audit entry and retry safely", async () => {
   const { router, store } = setupRouter();
