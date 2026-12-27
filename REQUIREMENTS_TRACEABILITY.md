@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #18
+
+| Yêu cầu | Bằng chứng |
+| --- | --- |
+| P18-01 Mã nguồn #16 và #17 | Đối chiếu `7f5b7ee`, `cd840d8`, `6f613f2`, `341882c` và cây hợp nhất cục bộ `62ea8b7`. Cây bàn giao đã đối chiếu với `e7e9704` trong bundle QA. Ref GitHub, `f932375`, `f00716d` và bundle gốc #17 còn BLOCKED. |
+| P18-02 Ghi đặc quyền qua backend | Quy tắc 5 trong AGENTS, standalone và Cloud Functions adapter. Firestore Emulator kiểm tra client bị từ chối ghi, UID và các vai trò. |
+| P18-03 và P18-05 Firebase và APK | Cấu hình dev local khớp package cơ sở. APK Emulator đã build, kiểm chữ ký v2 và applicationId. Cấu hình dev cho APK debug, OAuth, Firestore và IAM/HTTPS còn BLOCKED. |
+| P18-04 Kiểm thử tích hợp | Auth và Firestore Emulator qua standalone với tài khoản tổng hợp, gồm replay ticket sau khi khởi động lại. Test JVM Android kiểm tra callback chọn/hủy tài khoản, phản hồi ticket, cache quyền và hủy TTS. Bằng chứng UI APK API 36 của từng lượt có trong báo cáo kiểm thử. |
+| P18-06 và P18-07 Vận hành và quality gate | [Hướng dẫn triển khai](docs/HOSTING_DEPLOYMENT_GUIDE.md), [bằng chứng](docs/TEST_RESULTS.md#pipeline-18--nghiệm-thu-cục-bộ), [blocker](BLOCKERS.md#pipeline-18). |
+
 ## Pipeline #16
 
 | Yêu cầu | Mã nguồn và bằng chứng |

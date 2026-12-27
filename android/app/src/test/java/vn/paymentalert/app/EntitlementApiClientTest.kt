@@ -50,7 +50,11 @@ class EntitlementApiClientTest {
         httpStatus = 200
         assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)
         httpStatus = 201
-        body = """{"ticketId":"$ticketId","status":"CLOSED"}"""
+        for (status in listOf("IN_REVIEW", "CLOSED")) {
+            body = """{"ticketId":"$ticketId","status":"$status"}"""
+            assertEquals(ApiResult.Success(ticketId), submit())
+        }
+        body = """{"ticketId":"$ticketId","status":"UNKNOWN"}"""
         assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)
         body = """{"ticketId":"invalid","status":"OPEN"}"""
         assertEquals("INVALID_RESPONSE", (submit() as ApiResult.Error).code)

@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+- Pipeline #18 ghép cây nguồn #16/#17, bổ sung đăng nhập Android với tài khoản tổng hợp trên Auth Emulator và xác minh standalone với Auth/Firestore Emulator.
+
+- Pipeline #18 sửa replay ticket để trả trạng thái hiện tại và xử lý callback lặp của hộp thoại chọn tài khoản Emulator.
+
 - Pipeline #17 bỏ khai báo composite index một trường của `adminAudit`, bổ sung test hồi quy và hướng dẫn tích hợp Firebase dev trên Spark.
 
 ## [0.1.0] - 2026-12-19 (Local Development Baseline)

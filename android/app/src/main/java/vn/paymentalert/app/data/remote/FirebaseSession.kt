@@ -1,7 +1,8 @@
 package vn.paymentalert.app.data.remote
 
-import android.app.Activity
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -27,12 +28,15 @@ import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import vn.paymentalert.app.BuildConfig
+import kotlin.coroutines.resume
 
 internal class FirebaseSession(context: Context) {
     private val credentials = CredentialManager.create(context)
     private val resourceOptions = FirebaseOptions.fromResource(context)
+    private val emulator = isAuthEmulatorBuild(resourceOptions != null)
     private val serverClientId = googleServerClientId(
         webClientResource(context), BuildConfig.GOOGLE_WEB_CLIENT_ID, resourceOptions != null,
     )
@@ -65,7 +69,10 @@ internal class FirebaseSession(context: Context) {
 
     suspend fun signIn(activity: Activity, beforeSwitch: suspend (AccountIdentity) -> Unit) {
         val firebaseAuth = auth ?: throw GoogleSignInConfigurationException()
-        val credential = googleCredential(activity)
+        val credential = if (emulator) {
+            val identity = selectEmulatorIdentity(activity) ?: return
+            identity.credential()
+        } else googleCredential(activity)
         currentAccount?.let { beforeSwitch(it) }
         firebaseAuth.signInWithCredential(credential).await()
         updateAccount(forceNew = true)
@@ -74,7 +81,9 @@ internal class FirebaseSession(context: Context) {
     suspend fun reauthenticate(activity: Activity, uid: String) {
         val user = checkNotNull(auth?.currentUser)
         check(user.uid == uid)
-        val credential = googleCredential(activity)
+        val credential = if (emulator) {
+            checkNotNull(EmulatorIdentity.entries.find { it.email == user.email }).credential()
+        } else googleCredential(activity)
         check(currentUid == uid)
         user.reauthenticate(credential).await()
     }
@@ -99,7 +108,7 @@ internal class FirebaseSession(context: Context) {
     }
 
     suspend fun clearCredentialState() {
-        credentials.clearCredentialState(ClearCredentialStateRequest())
+        if (!emulator) credentials.clearCredentialState(ClearCredentialStateRequest())
     }
 
     suspend fun idTokenFor(uid: String, forceRefresh: Boolean = false): String {
@@ -111,11 +120,12 @@ internal class FirebaseSession(context: Context) {
     }
 
     private fun initializeAuth(context: Context): FirebaseAuth? {
+        if (BuildConfig.AUTH_EMULATOR_ENABLED && !emulator) return null
         val options = resourceOptions ?: legacyFirebaseOptions() ?: return null
         if (options.apiKey.isNullOrBlank() || options.projectId.isNullOrBlank()) return null
         val app = FirebaseApp.initializeApp(context, options, "paymentalert")
         return FirebaseAuth.getInstance(app).apply {
-            if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_ENABLED) useEmulator("10.0.2.2", 9099)
+            if (emulator) useEmulator("10.0.2.2", 9099)
         }
     }
 
@@ -129,6 +139,60 @@ internal class FirebaseSession(context: Context) {
             .build()
     }
 }
+
+internal fun isAuthEmulatorProfile(
+    debug: Boolean,
+    enabled: Boolean,
+    projectId: String,
+    hasFirebaseResources: Boolean,
+    apiBaseUrl: String,
+): Boolean = debug && enabled && !hasFirebaseResources &&
+    projectId.matches(Regex("demo-[a-z0-9-]+")) && apiBaseUrl.trimEnd('/') == "http://10.0.2.2:8787"
+
+private fun isAuthEmulatorBuild(hasFirebaseResources: Boolean): Boolean = isAuthEmulatorProfile(
+    debug = BuildConfig.DEBUG,
+    enabled = BuildConfig.AUTH_EMULATOR_ENABLED,
+    projectId = BuildConfig.FIREBASE_PROJECT_ID,
+    hasFirebaseResources = hasFirebaseResources,
+    apiBaseUrl = BuildConfig.API_BASE_URL,
+)
+
+internal fun signInActionLabel(context: Context): String =
+    if (isAuthEmulatorBuild(FirebaseOptions.fromResource(context) != null)) "Đăng nhập thử (Emulator)"
+    else "Tiếp tục với Google"
+
+private enum class EmulatorIdentity(val id: String, val label: String) {
+    FIRST("paymentalert-demo-a", "Tài khoản thử A"),
+    SECOND("paymentalert-demo-b", "Tài khoản thử B");
+
+    val email: String get() = "$id@example.invalid"
+
+    fun credential(): AuthCredential = GoogleAuthProvider.getCredential(
+        """{"sub":"$id","email":"$email","email_verified":true,"name":"$label"}""", null,
+    )
+}
+
+private suspend fun selectEmulatorIdentity(activity: Activity): EmulatorIdentity? =
+    awaitEmulatorIdentityChoice { complete ->
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("Chọn tài khoản thử")
+            .setItems(EmulatorIdentity.entries.map { it.label }.toTypedArray()) { _, index ->
+                complete(index)
+            }
+            .setNegativeButton("Hủy") { _, _ -> complete(null) }
+            .setOnCancelListener { complete(null) }
+            .show()
+        val dismiss = { activity.runOnUiThread { dialog.dismiss() } }
+        dismiss
+    }?.let { EmulatorIdentity.entries[it] }
+
+internal suspend fun awaitEmulatorIdentityChoice(show: ((Int?) -> Unit) -> (() -> Unit)): Int? =
+    suspendCancellableCoroutine { continuation ->
+        val dismiss = show { index ->
+            if (continuation.isActive) continuation.resume(index)
+        }
+        continuation.invokeOnCancellation { dismiss() }
+    }
 
 // The plugin only generates this string for variants with an OAuth web client.
 @SuppressLint("DiscouragedApi")

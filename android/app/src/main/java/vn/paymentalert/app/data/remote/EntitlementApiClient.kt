@@ -108,7 +108,10 @@ class EntitlementApiClient(
         return request("POST", "/v1/support", idToken, body, idempotencyKey) { status, response ->
             if (status != 201) return@request null
             val ticket = parseObject(response) ?: return@request null
-            if (ticket.stringField("status") != "OPEN") return@request null
+            when (ticket.stringField("status")) {
+                "OPEN", "IN_REVIEW", "CLOSED" -> Unit
+                else -> return@request null
+            }
             val ticketId = ticket.stringField("ticketId") ?: return@request null
             if (ticketId.length != 36) return@request null
             runCatching { UUID.fromString(ticketId).toString() }.getOrNull()?.takeIf { it == ticketId }

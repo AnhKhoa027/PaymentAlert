@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #18 · nghiệm thu cục bộ
+
+QA lượt 2 đã đóng lỗi replay ticket và callback lặp khi chọn tài khoản Emulator. Cây `e7e9704` chứa cả hai ref #16/#17 cục bộ và đã được đối chiếu với worktree, gồm ba tệp Git chưa theo dõi. Quality Gate còn BLOCKED. APK Emulator dùng `vn.paymentalert.app.debug` và standalone Node.js tại `http://10.0.2.2:8787`. Bản Firebase development chờ cấu hình đúng package và HTTPS. [Kết quả #18](docs/TEST_RESULTS.md#pipeline-18--nghiệm-thu-cục-bộ)
+
 ## Pipeline #16 · `aio/job-16` từ `7f5b7ee`
 
 - Node.js standalone thực hiện nghiệp vụ tài khoản, trial, quyền thuê bao, metadata ngân hàng, ticket và audit trên Firestore. Worker xóa tài khoản dùng chung với Functions adapter. Quy tắc Firestore client giữ nguyên.
