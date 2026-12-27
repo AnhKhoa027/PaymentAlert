@@ -1,6 +1,8 @@
 import java.net.URI
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import com.google.gms.googleservices.GoogleServicesTask
 import com.google.gms.googleservices.GoogleServicesPlugin
 import groovy.json.JsonSlurper
@@ -15,13 +17,19 @@ plugins {
 
 val authEmulator = providers.environmentVariable("PAYMENTALERT_AUTH_EMULATOR").orNull == "true"
 val buildProfile = providers.gradleProperty("paymentalertBuildProfile").orNull
-require(buildProfile == null || buildProfile in setOf("dev", "firebase-only", "preview")) {
-    "paymentalertBuildProfile must be dev, firebase-only or preview."
+val devLan = buildProfile == "dev-lan"
+require(buildProfile == null || buildProfile in setOf("dev", "dev-lan", "firebase-only", "preview")) {
+    "paymentalertBuildProfile must be dev, dev-lan, firebase-only or preview."
 }
-val apiBase = providers.gradleProperty("paymentalertApiBaseUrl")
+val configuredApiBase = providers.gradleProperty("paymentalertApiBaseUrl")
     .orElse(providers.environmentVariable("PAYMENTALERT_API_BASE_URL"))
     .orNull.orEmpty().trim().trimEnd('/')
-val requireGoogleServices = buildProfile in setOf("dev", "firebase-only") ||
+val lanApiBase = "https://192.168.1.203:8443"
+require(!devLan || configuredApiBase.isEmpty() || configuredApiBase == lanApiBase) {
+    "Dev LAN only supports $lanApiBase."
+}
+val apiBase = if (devLan) lanApiBase else configuredApiBase
+val requireGoogleServices = buildProfile in setOf("dev", "dev-lan", "firebase-only") ||
     (!authEmulator && apiBase.isNotEmpty()) ||
     providers.gradleProperty("paymentalertRequireGoogleServices").orNull == "true"
 val isolatedBuild = authEmulator || buildProfile == "preview"
@@ -30,6 +38,24 @@ require(!(isolatedBuild && requireGoogleServices) && !(authEmulator && buildProf
 }
 if (isolatedBuild) {
     layout.buildDirectory.set(layout.projectDirectory.dir(if (authEmulator) "build/emulator" else "build/preview"))
+}
+val devLanRes = rootProject.file("../backend/build/dev-lan/android-res")
+if (devLan) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/dev-lan"))
+    val caFile = devLanRes.resolve("raw/dev_lan_ca.pem")
+    require(caFile.isFile) { "Missing development CA. Run backend/scripts/start-dev-lan.ps1 first." }
+    val pem = caFile.readText().trim()
+    require(pem.matches(Regex("-----BEGIN CERTIFICATE-----\\R[A-Za-z0-9+/=\\r\\n]+\\R-----END CERTIFICATE-----"))) {
+        "Dev LAN requires one PEM certificate."
+    }
+    val root = caFile.inputStream().use {
+        CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
+    }
+    root.checkValidity()
+    require(root.basicConstraints >= 0 && root.issuerX500Principal == root.subjectX500Principal) {
+        "Dev LAN requires a self-issued CA certificate."
+    }
+    root.verify(root.publicKey)
 }
 
 val firebaseConfigDir = providers.gradleProperty("paymentalertFirebaseConfigDir")
@@ -91,7 +117,11 @@ android {
                 uri.rawUserInfo == null && uri.rawQuery == null &&
                 uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65535)
         } == true
-        require(if (authEmulator) apiBase == "http://10.0.2.2:8787" else apiBase.isEmpty() || physicalEndpoint) {
+        require(when {
+            authEmulator -> apiBase == "http://10.0.2.2:8787"
+            devLan -> apiBase == lanApiBase
+            else -> apiBase.isEmpty() || physicalEndpoint
+        }) {
             "Invalid PaymentAlert API URL. Use HTTPS for phones or the isolated Auth Emulator profile."
         }
         buildConfigField("String", "API_BASE_URL", "\"${apiUri?.toASCIIString().orEmpty()}\"")
@@ -131,6 +161,10 @@ android {
         }
     }
 
+    val debugResources = sourceSets.getByName("debug").res
+    if (devLan) debugResources.srcDirs("src/devLan/res", devLanRes)
+    else debugResources.srcDir("src/debugNetwork/res")
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -150,6 +184,10 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+if (devLan) androidComponents.beforeVariants { variant ->
+    variant.enable = variant.buildType == "debug"
 }
 
 if (requireGoogleServices) androidComponents.onVariants { variant ->
