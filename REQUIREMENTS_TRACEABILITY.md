@@ -1,5 +1,16 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #20
+
+| Yêu cầu | Kiểm chứng |
+| --- | --- |
+| 01 · Bảo toàn #18 và #19 | Cây `a4d8490` trùng cây `ed62cab` trong bundle, 40 tệp trên parent #18. |
+| 02–03, 10–11 · OAuth và biến thể | `processDebugGoogleServices` kiểm project/package/App ID, Web OAuth, SHA-1 Android OAuth và SHA-256 chứng thư. `aapt2`/`apksigner` kiểm APK. [Kết quả](docs/TEST_RESULTS.md) |
+| 04, 07–08 · Account, trial, entitlement | Auth + Firestore Emulator kiểm bootstrap, trial 7 ngày, tái thử, restart, UID, token hết hạn/thu hồi/vô hiệu hóa. Unit Android kiểm fence của phiên cũ và hủy TTS khi mất quyền. |
+| 05–06 · Standalone HTTPS | `npm ci`, `build:prod`, test timeout/rate limit/CORS/log và shutdown. HTTPS live, runtime identity và B02 có trạng thái `EXTERNAL_BLOCKED`. |
+| 09 · Admin/Landing | Popup Auth, token từng request và RBAC Admin Web. Danh sách thử chỉ đọc theo allowlist ở backend. Landing giữ các trang hỗ trợ, riêng tư và xóa tài khoản. |
+| 12–13 · Nghiệm thu | [Biên bản kiểm thử](docs/TEST_RESULTS.md), [Hướng dẫn hosting](docs/HOSTING_DEPLOYMENT_GUIDE.md), [Bàn giao Firebase](docs/FIREBASE_INTEGRATION.md). |
+
 ## Pipeline #18
 
 | Yêu cầu | Bằng chứng |

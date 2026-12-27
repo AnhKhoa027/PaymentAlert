@@ -33,6 +33,7 @@ const KNOWN_EXACT_ROUTES: ReadonlySet<string> = new Set([
   "/v1/account/deletion-requests",
   "/v1/admin/session",
   "/v1/admin/overview",
+  "/v1/admin/test-accounts",
   "/v1/admin/support",
   "/v1/admin/audit",
 ]);

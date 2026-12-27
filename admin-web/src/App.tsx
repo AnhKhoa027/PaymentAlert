@@ -1,8 +1,17 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ADMIN_REASON_LABELS, createAdminApiClient, isAdminReason, SUPPORT_STATUSES, type AdminApiResult, type OverviewStats, type SupportStatus, type SupportTicketItem } from "./api";
-import { canAccessTab, type AdminRole, type AdminTab, type AuditEvent, type BankMetadata } from "./rbac";
+import { ADMIN_REASON_LABELS, createAdminApiClient, isAdminReason, SUPPORT_STATUSES, type AdminApiResult, type OverviewStats, type SupportStatus, type SupportTicketItem, type TestAccount } from "./api";
+import { isFirebaseAdminConfigured, isLocalAdminEndpoint, signInFirebaseAdmin, type AdminSession } from "./firebaseSession";
+import { canAccessTab, type AdminTab, type AuditEvent, type BankMetadata } from "./rbac";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
+const FIREBASE_CONFIG = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY as string | undefined,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined,
+};
+const LOCAL_ADMIN = isLocalAdminEndpoint(API_BASE, import.meta.env.DEV);
+const GOOGLE_ADMIN = !LOCAL_ADMIN && API_BASE.startsWith("https://") && isFirebaseAdminConfigured(FIREBASE_CONFIG);
+const SHOW_TEST_ACCOUNTS = import.meta.env.VITE_SHOW_TEST_ACCOUNTS === "true";
 const REASON_OPTIONS = Object.entries(ADMIN_REASON_LABELS).map(([value, label]) =>
   <option key={value} value={value}>{label}</option>);
 const SUPPORT_LABELS: Record<SupportStatus, string> = {
@@ -15,12 +24,21 @@ const TABS: { id: AdminTab; label: string }[] = [
   { id: "banks", label: "Ngân hàng & Parser" },
   { id: "support", label: "Yêu cầu hỗ trợ" },
   { id: "audit", label: "Nhật ký audit" },
+  ...(SHOW_TEST_ACCOUNTS ? [{ id: "test-accounts", label: "Tài khoản thử" } as const] : []),
 ];
-
-interface AdminSession {
-  token: string;
-  role: AdminRole;
-}
+const ENTITLEMENT_LABELS: Readonly<Record<string, string>> = {
+  TRIAL_ELIGIBLE: "Có thể dùng thử",
+  TRIAL_ACTIVE: "Đang dùng thử",
+  TRIAL_EXPIRED: "Hết hạn dùng thử",
+  SUBSCRIPTION_PENDING: "Thuê bao chờ xử lý",
+  SUBSCRIPTION_ACTIVE: "Thuê bao đang hoạt động",
+  SUBSCRIPTION_GRACE_PERIOD: "Thuê bao trong thời gian ân hạn",
+  SUBSCRIPTION_ON_HOLD: "Thuê bao tạm giữ",
+  SUBSCRIPTION_CANCELED: "Đã hủy gia hạn",
+  SUBSCRIPTION_EXPIRED: "Thuê bao hết hạn",
+  SUBSCRIPTION_REVOKED: "Thuê bao đã thu hồi",
+};
+const DATE_TIME = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
 
 export function App() {
   const api = useMemo(() => createAdminApiClient(API_BASE, undefined, import.meta.env.DEV), []);
@@ -31,6 +49,7 @@ export function App() {
   const [tab, setTab] = useState<AdminTab>("overview");
   const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -39,19 +58,29 @@ export function App() {
   const [banks, setBanks] = useState<BankMetadata[]>([]);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [audits, setAudits] = useState<AuditEvent[]>([]);
+  const [testAccounts, setTestAccounts] = useState<TestAccount[]>([]);
   const [bankReason, setBankReason] = useState<Record<string, string>>({});
   const [savingBank, setSavingBank] = useState(false);
   const [savingTicket, setSavingTicket] = useState<string | null>(null);
   const mutationPending = savingBank || savingTicket !== null;
 
   function clearSession(error: string | null = null) {
+    const previous = sessionRef.current;
     sessionRef.current = null;
+    if (previous) {
+      setSigningOut(true);
+      void previous.signOut().catch(() => {
+        setErrorMsg("Không thể kết thúc phiên Firebase. Hãy đóng tab trước khi đăng nhập lại.");
+        setStatusMsg(null);
+      }).finally(() => setSigningOut(false));
+    }
     setSession(null);
     setTokenInput("");
     setOverview(null);
     setBanks([]);
     setTickets([]);
     setAudits([]);
+    setTestAccounts([]);
     setBankReason({});
     setSavingBank(false);
     setSavingTicket(null);
@@ -62,11 +91,20 @@ export function App() {
   }
 
   function showError(error: { status: number; code: string; message: string }) {
-    if (error.status === 401) {
-      clearSession("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+    if (error.status === 401 || error.status === 403) {
+      clearSession(error.status === 401 ? "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+        : "Tài khoản không còn quyền truy cập chức năng quản trị này.");
     } else {
       setErrorMsg(`[${error.code}] ${error.message}`);
     }
+  }
+
+  async function authenticated<T>(identity: AdminSession, request: (token: string) => Promise<AdminApiResult<T>>) {
+    const token = await identity.getToken().catch(() => null);
+    if (!token || sessionRef.current !== identity) {
+      return { ok: false, status: 401, code: "INVALID_SESSION", message: "Phiên đăng nhập không hợp lệ." } as const;
+    }
+    return request(token);
   }
 
   useEffect(() => {
@@ -86,10 +124,11 @@ export function App() {
     }
 
     switch (tab) {
-      case "overview": void load(api.getOverview(session.token), setOverview); break;
+      case "overview": void load(authenticated(session, api.getOverview), setOverview); break;
       case "banks": void load(api.getPublicConfig(), data => setBanks(Array.isArray(data.banks) ? data.banks : [])); break;
-      case "support": void load(api.getSupportTickets(session.token), data => setTickets(Array.isArray(data.items) ? data.items : [])); break;
-      case "audit": void load(api.getAuditLogs(session.token), data => setAudits(Array.isArray(data.items) ? data.items : [])); break;
+      case "support": void load(authenticated(session, api.getSupportTickets), data => setTickets(Array.isArray(data.items) ? data.items : [])); break;
+      case "audit": void load(authenticated(session, api.getAuditLogs), data => setAudits(Array.isArray(data.items) ? data.items : [])); break;
+      case "test-accounts": void load(authenticated(session, api.getTestAccounts), data => setTestAccounts(data.items)); break;
     }
     return () => { active = false; };
   }, [api, reload, session, tab]);
@@ -105,27 +144,32 @@ export function App() {
 
   async function handleSignIn(e: FormEvent) {
     e.preventDefault();
-    if (loading || sessionRef.current) return;
-    const candidate = tokenInput.trim();
-    if (!candidate) {
-      setErrorMsg("Vui lòng nhập Firebase Admin ID Token.");
-      return;
-    }
+    if (loading || signingOut || sessionRef.current) return;
+    if (!GOOGLE_ADMIN && !LOCAL_ADMIN) return;
     setLoading(true);
     setErrorMsg(null);
     setStatusMsg(null);
-    const result = await api.getSession(candidate);
+    const result = GOOGLE_ADMIN && isFirebaseAdminConfigured(FIREBASE_CONFIG)
+      ? await signInFirebaseAdmin(FIREBASE_CONFIG, api.getSession)
+      : await signInLocalAdmin(tokenInput.trim());
     if (!result.ok) {
-      setErrorMsg(`[${result.code}] ${result.message}`);
+      if (result.code !== "AUTH_CANCELLED") setErrorMsg(`[${result.code}] ${result.message}`);
       setLoading(false);
       return;
     }
-    const nextSession = { token: candidate, role: result.data.role };
+    const nextSession = result.data;
     sessionRef.current = nextSession;
     setTab(canAccessTab(nextSession.role, "overview") ? "overview" : "support");
     setSession(nextSession);
     setTokenInput("");
     setStatusMsg("Đã xác thực với máy chủ quản trị.");
+  }
+
+  async function signInLocalAdmin(token: string): Promise<AdminApiResult<AdminSession>> {
+    const result = await api.getSession(token);
+    return result.ok ? { ok: true, data: {
+      role: result.data.role, getToken: async () => token, signOut: async () => undefined,
+    } } : result;
   }
 
   async function handleUpdateBank(bankId: string, status: "EXPERIMENTAL" | "TEMPORARILY_UNSUPPORTED") {
@@ -134,7 +178,7 @@ export function App() {
     setSavingBank(true);
     setErrorMsg(null);
     setStatusMsg(null);
-    const res = await api.updateBankMetadata(session.token, bankId, { status, reason });
+    const res = await authenticated(session, token => api.updateBankMetadata(token, bankId, { status, reason }));
     if (sessionRef.current !== session) return;
     if (!res.ok) {
       showError(res);
@@ -157,7 +201,7 @@ export function App() {
     setSavingTicket(ticket.ticketId);
     setErrorMsg(null);
     setStatusMsg(null);
-    const result = await api.updateSupportStatus(session.token, ticket.ticketId, status, reason);
+    const result = await authenticated(session, token => api.updateSupportStatus(token, ticket.ticketId, status, reason));
     if (sessionRef.current !== session) return;
     if (result.ok) {
       form.reset();
@@ -214,11 +258,13 @@ export function App() {
           <section className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-6">
             <h2 className="text-lg font-semibold">Đăng nhập quản trị</h2>
             <p className="mt-1 text-sm text-slate-600">
-              Nhập Firebase ID Token của tài khoản quản trị đã được cấp custom claim vai trò phía server. Token chỉ giữ trong bộ nhớ tab hiện tại.
+              {LOCAL_ADMIN ? "Nhập ID token quản trị từ Auth Emulator cục bộ."
+                : GOOGLE_ADMIN ? "Dùng tài khoản Google đã được cấp quyền quản trị."
+                  : "Cần cấu hình Firebase và URL HTTPS của API quản trị để đăng nhập."}
             </p>
             <form onSubmit={handleSignIn} className="mt-4 space-y-3">
-              <label htmlFor="admin-token" className="block text-sm font-medium text-slate-700">
-                Firebase Admin ID Token
+              {LOCAL_ADMIN && <><label htmlFor="admin-token" className="block text-sm font-medium text-slate-700">
+                Firebase Emulator ID Token
               </label>
               <input
                 id="admin-token"
@@ -230,13 +276,13 @@ export function App() {
                 onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="Dán ID token..."
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              /></>}
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || signingOut || (!GOOGLE_ADMIN && !LOCAL_ADMIN)}
                 className="w-full rounded-lg bg-merchant px-4 py-2 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60"
               >
-                {loading ? "Đang xác thực..." : "Đăng nhập"}
+                {signingOut ? "Đang đăng xuất..." : loading ? "Đang xác thực..." : LOCAL_ADMIN ? "Đăng nhập thử" : "Tiếp tục với Google"}
               </button>
             </form>
           </section>
@@ -273,6 +319,24 @@ export function App() {
                 <StatBox label="Thuê bao đang hoạt động" value={String(overview.activeSubscriptions)} />
                 <StatBox label="Yêu cầu hỗ trợ đang mở" value={String(overview.openSupportTickets)} />
                 <StatBox label="Yêu cầu xóa TK chờ xử lý" value={String(overview.pendingDeletionRequests)} />
+              </section>
+            ) : tab === "test-accounts" ? (
+              <section aria-label="Danh sách tài khoản thử" className="rounded-2xl border border-slate-200 bg-white p-6">
+                {testAccounts.length === 0 ? <p>Chưa có tài khoản thử đã khởi tạo.</p> : (
+                  <ul className="space-y-4">
+                    {testAccounts.map(account => (
+                      <li key={account.uid} className="break-words">
+                        <p className="font-mono text-sm">{account.uid}</p>
+                        <p>{account.hasTrial ? "Đã cấp dùng thử" : "Chưa cấp dùng thử"} · {Object.hasOwn(ENTITLEMENT_LABELS, account.state) ? ENTITLEMENT_LABELS[account.state] : "Quyền chưa xác định"}</p>
+                        <p className="text-sm text-slate-600">
+                          Phiên bản quyền {account.revision}
+                          {account.validUntilMs !== null &&
+                            ` · Có hiệu lực đến ${DATE_TIME.format(account.validUntilMs)}`}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </section>
             ) : tab === "banks" && banks.length === 0 ? (
               <p className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Chưa có dữ liệu ngân hàng.</p>

@@ -1,5 +1,12 @@
 # CHANGELOG.md
 
+## Pipeline #20
+
+- Bổ sung profile Gradle Dev, Firebase-only, Preview và cách lấy cấu hình ngoài Git theo biến thể. Build có URL HTTPS bắt buộc xác minh OAuth và chứng thư.
+- Áp dụng Firebase Google Sign-In cho Admin Web và quyền `super_admin` cho danh sách UID thử cấu hình ở standalone. Thêm kiểm thử RBAC và tích hợp emulator cho danh sách này.
+- Sửa race cache khi phản hồi 401 chồng lên lượt đồng bộ thành công mới hơn của cùng UID. Giữ kiểm tra dừng TTS ngay khi Android nhận mất quyền.
+- Bàn giao quy trình triển khai Node.js standalone qua HTTPS và hai APK kiểm chứng cục bộ. B02 chờ kiểm thử backend HTTPS development.
+
 ## Chưa phát hành
 
 - Pipeline #18 ghép cây nguồn #16/#17, bổ sung đăng nhập Android với tài khoản tổng hợp trên Auth Emulator và xác minh standalone với Auth/Firestore Emulator.

@@ -1,5 +1,16 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #20
+
+| Task | Trạng thái và bằng chứng |
+| --- | --- |
+| 01 · Git | `COMPLETED_AND_VERIFIED` cho cây nguồn và bundle. `EXTERNAL_BLOCKED` khi xác minh lại origin từ GitHub. |
+| 02–03, 10–11 · Cấu hình và APK | `LOCAL_PASS` cho Debug và quy trình build nghiêm ngặt. Firebase Console, Release Firebase và APK Dev đầy đủ `EXTERNAL_BLOCKED`. |
+| 04, 07–08 · OAuth, Firestore và trial | `LOCAL_PASS` cho Auth/Firestore Emulator, tài khoản, trial, entitlement, UID. `EXTERNAL_BLOCKED` cho Google, Firestore live và B02. |
+| 05–06 · Standalone và HTTPS | `LOCAL_PASS` cho build/test backend. `EXTERNAL_BLOCKED` cho URL HTTPS và IAM live. [Hướng dẫn hosting](docs/HOSTING_DEPLOYMENT_GUIDE.md) |
+| 09 · Web | `LOCAL_PASS` cho Admin Web và Landing Web. `EXTERNAL_BLOCKED` cho đăng nhập, CORS và hoạt động quản trị trên môi trường dev. |
+| 12–13 · Kiểm thử và bàn giao | Review độc lập hoàn tất. [Kết quả kiểm thử và manifest APK](docs/TEST_RESULTS.md) |
+
 ## Pipeline #18
 
 | Task | Trạng thái |

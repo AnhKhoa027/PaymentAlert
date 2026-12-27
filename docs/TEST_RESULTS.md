@@ -1,5 +1,34 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #20 · Nghiệm thu development
+
+| Hạng mục | Lượt chạy thực tế |
+| --- | --- |
+| Git | `COMPLETED_AND_VERIFIED` · `main` và worktree cùng base `a4d8490cd5b3812731959addbeed1c1c395101bc`. Cây mã nguồn `2637a2bf1280f8058083dbc7dead339332c3918d` trùng `ed62cabfe2828e96f129c8be2566b18dc65bf258` trong bundle đã xác minh. Commit bàn giao có 40 tệp trên parent #18 `1889771`. Ref `origin/main` trên máy ở `282099c`. Kiểm tra trực tiếp GitHub bị chặn mạng. Yêu cầu duyệt chạy lại `git ls-remote` trả `approval request failed`. |
+| Android build/lint | `LOCAL_PASS` · Gradle 8.13 đã lưu cục bộ, JDK 21, SDK 36, full `build lint`, lint Debug/Release `No issues found`. Engine 43/43, App Debug 64/64, App Release 64/64, 0 bỏ qua. Hai ca hồi quy cache cùng UID tái hiện fail trước khi sửa và pass sau khi sửa, gồm đăng nhập lại và đồng bộ thành công trong cùng phiên. Wrapper đòi tải lại distribution trong sandbox nên chạy binary Gradle đã có cùng phiên bản. Release chạy build/lint/test với cấu hình local unsigned. |
+| Google Services | `LOCAL_PASS` · JSON khớp bản Debug trong worktree #18. Gradle `signingReport`, `processDebugGoogleServices` và `assembleDebug` đạt với profile Firebase-only nghiêm ngặt. Log xác nhận plugin đọc bản JSON đã qua kiểm tra trong thư mục tạm của task. Gradle từ chối Dev thiếu URL, IPv6 loopback và build HTTPS thiếu JSON. |
+| Standalone | `LOCAL_PASS` · Node.js 22.13, `npm ci`, `npm run build:prod`, 52/52 unit tests. Dịch vụ emulator của chủ dự án trả `/health` 200 với `runtime=standalone-node` và `/ready` 200. Build Docker chưa kiểm trên máy vì thiếu CLI Docker. |
+| Auth + Firestore + Rules | `LOCAL_PASS` · Auth Emulator 1/1 và Firestore Emulator 11/11 trên project `demo-paymentalert-p20`, gồm bootstrap đồng thời, trial đúng 7 ngày, UID isolation, trạng thái thử qua Admin API, token hết hạn/thu hồi/vô hiệu hóa và dữ liệu sau restart. Các ca Rules kiểm quyền ghi đặc quyền, audit và ticket. Không skip. |
+| Admin Web và Landing Web | `LOCAL_PASS` · Admin 14/14, Landing 4/4 và hai build Vite thành công. Admin CI chuyển riêng sang Node 24 theo yêu cầu SDK. Máy hiện chạy Node 22.13 và npm cảnh báo `EBADENGINE`. Lượt duyệt tải Node 24 trả `approval request failed`. Landing kiểm các route riêng tư/xóa tài khoản và kiểm tra cấu hình email hỗ trợ. |
+| Review độc lập | Code Reviewer và Security Agent đọc credential flow, IAM, RBAC, logging, dữ liệu nhạy cảm, race trial/cache và cấu hình APK. Đã xử lý race cache cũ, điều kiện HTTPS/build và quyền xem danh sách thử. Kiểm IAM Cloud cần lượt thử live bằng runtime identity. |
+
+### APK bàn giao
+
+| APK | Kích thước (byte) | SHA-256 | Firebase và API | Đăng nhập |
+| --- | ---: | --- | --- | --- |
+| [PaymentAlert-P20-firebase-only.apk](../android/build/pipeline20/PaymentAlert-P20-firebase-only.apk) | 23965995 | `2334c5e54710bd6e14cac44ff32fe21a06345b9b86536633714fdec0a7b269d5` | `paymentalert-dfcad`, API chưa cấu hình | OAuth đóng gói, Google Sign-In live `EXTERNAL_BLOCKED` |
+| [PaymentAlert-P20-emulator.apk](../android/build/pipeline20/PaymentAlert-P20-emulator.apk) | 23963007 | `54d02da30833ac08cc74157711c73e411fbf9f1578380a07c562badc7f611957` | `demo-paymentalert-local`, `http://10.0.2.2:8787`, Firestore Emulator qua API | Auth Emulator cho dữ liệu tổng hợp |
+
+Hai APK mang application ID `vn.paymentalert.app.debug`, variant `debug` và chữ ký SHA-1 `C0:AA:86:33:9C:9A:71:6C:8A:60:1D:A3:6C:40:03:82:1E:C7:43:6E`, SHA-256 `71:8C:C8:AA:42:B2:83:4A:13:64:E2:E6:BE:BB:C1:09:67:08:1C:6D:C2:D0:DC:00:86:C2:C8:2E:B6:0E:7C:16`. Nguồn là `a4d8490cd5b3812731959addbeed1c1c395101bc` cùng bản vá Android trong worktree có SHA-256 `2b4c9cc636b2d88d38e125d3555cd176cd82213ad516acfec2220ba8ba6ea14d`. [Manifest APK](../android/build/pipeline20/APK-MANIFEST.json)
+
+`aapt2` đối chiếu giá trị `default_web_client_id`, `google_app_id`, `google_api_key`, `gcm_defaultSenderId` và `project_id` với JSON của Firebase-only. Kiểm tra từng APK xác nhận package, Firebase Init Provider, chữ ký và vắng file credential máy chủ. Bản Emulator được build khi JSON Cloud vẫn hiện diện trong worktree. Profile Emulator/Preview bỏ áp dụng plugin Google Services, và kiểm tra APK Emulator xác nhận các tài nguyên cấu hình Cloud vắng mặt.
+
+### Nghiệm thu còn mở
+
+- Google Sign-In trên thiết bị, tạo tài khoản Google trong Firebase Authentication, Firestore development, trial tự động live và Admin Web live đều `EXTERNAL_BLOCKED`. Kết quả emulator dùng tài khoản tổng hợp và API cục bộ.
+- B02 `EXTERNAL_BLOCKED`. Chưa có backend HTTPS development được cấp quyền. Vì vậy chưa có `PaymentAlert-P20-dev.apk`.
+- Cần xác nhận Google provider và cặp fingerprint trên Console, cấp backend HTTPS, origin Admin Web, danh tính runtime cùng đường dẫn cấu hình ổn định. Chủ dự án dùng tài khoản thử trên thiết bị có ADB. [Blocker](../BLOCKERS.md)
+
 ## Pipeline #18 · nghiệm thu cục bộ
 
 ### QA lượt 2 · kiểm chứng lại trên `e7e9704`
