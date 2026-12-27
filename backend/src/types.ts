@@ -55,7 +55,7 @@ export interface TrialRecord {
   uid: string;
   activatedAtMs: number;
   expiresAtMs: number;
-  source: "user_explicit_activation";
+  source: "user_explicit_activation" | "automatic_account_sync";
 }
 
 export interface EntitlementRecord {

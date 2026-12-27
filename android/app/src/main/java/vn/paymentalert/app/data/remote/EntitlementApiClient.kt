@@ -51,6 +51,7 @@ class EntitlementApiClient(
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     private val maxGetAttempts: Int = DEFAULT_MAX_GET_ATTEMPTS,
     private val retryDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
+    private val internetAvailable: () -> Boolean = { true },
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     suspend fun fetchEntitlement(idToken: String): ApiResult<EntitlementSnapshot> =
@@ -152,7 +153,7 @@ class EntitlementApiClient(
         if (rawBase.isBlank()) {
             return@withContext ApiResult.Error(
                 code = "BACKEND_UNCONFIGURED",
-                messageVi = "Chưa cấu hình máy chủ xác minh (xem BLOCKERS.md B02).",
+                messageVi = "Chưa thể kết nối máy chủ. Vui lòng thử lại.",
             )
         }
         if (idToken.isBlank()) {

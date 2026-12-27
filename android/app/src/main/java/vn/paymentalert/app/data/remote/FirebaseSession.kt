@@ -123,6 +123,7 @@ internal class FirebaseSession(context: Context) {
         if (BuildConfig.AUTH_EMULATOR_ENABLED && !emulator) return null
         val options = resourceOptions ?: legacyFirebaseOptions() ?: return null
         if (options.apiKey.isNullOrBlank() || options.projectId.isNullOrBlank()) return null
+        if (!emulator && options.projectId?.startsWith("demo-") == true) return null
         val app = FirebaseApp.initializeApp(context, options, "paymentalert")
         return FirebaseAuth.getInstance(app).apply {
             if (emulator) useEmulator("10.0.2.2", 9099)

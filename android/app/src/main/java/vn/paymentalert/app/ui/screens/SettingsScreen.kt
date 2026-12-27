@@ -37,14 +37,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -192,23 +188,6 @@ private fun SettingsDetail(
         confirmButton = { TextButton(onClick = { confirmClear = false; viewModel.clearAllHistory() }) { Text("Xóa lịch sử") } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Hủy") } },
     )
-}
-
-@Composable
-private fun SpeechSettings(state: MainUiState, viewModel: MainViewModel) {
-    var rate by remember(state.prefs.speechRate) { mutableFloatStateOf(state.prefs.speechRate) }
-    var template by remember(state.prefs.announcementTemplate) { mutableStateOf(state.prefs.announcementTemplate) }
-    SettingsItem(Icons.AutoMirrored.Outlined.VolumeUp, "Giọng đọc Android", onClick = viewModel::openTtsSettings)
-    SettingsItem(Icons.Outlined.Bluetooth, "Loa Bluetooth", onClick = viewModel::openBluetoothSettings)
-    Text("Tốc độ đọc", style = MaterialTheme.typography.titleMedium)
-    Slider(value = rate, onValueChange = { rate = it }, valueRange = 0.6f..1.8f,
-        modifier = Modifier.semantics { contentDescription = "Tốc độ đọc" })
-    OutlinedTextField(
-        value = template, onValueChange = { template = it }, modifier = Modifier.fillMaxWidth(),
-        label = { Text("Mẫu câu đọc") }, supportingText = { Text("Dùng {amount} và {bank} trong câu.") },
-    )
-    PrimaryButton("Lưu giọng đọc", { viewModel.updateSpeechSettings(rate, state.prefs.speechPitch, template) })
-    TextButton(onClick = { viewModel.triggerSafeTestAnnouncement() }) { Text("Đọc thử") }
 }
 
 @Composable

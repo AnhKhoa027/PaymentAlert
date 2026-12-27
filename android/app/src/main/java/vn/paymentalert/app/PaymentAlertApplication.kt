@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -81,6 +82,12 @@ class PaymentAlertApplication : Application() {
     private lateinit var accountEntitlement: AccountEntitlementCoordinator
     private val _entitlementChanges = MutableStateFlow(0L)
     internal val entitlementChanges = _entitlementChanges.asStateFlow()
+    internal data class AccountSync(val account: AccountIdentity? = null, val revision: Long = 0, val result: ApiResult<*>? = null)
+    private val _accountSync = MutableStateFlow(AccountSync())
+    internal val accountSync = _accountSync.asStateFlow()
+
+    private fun internetAvailable(): Boolean =
+        getSystemService(ConnectivityManager::class.java)?.activeNetwork != null
     private val speechSettings = Mutex()
     @Volatile private var speechPreferences: AppPreferences? = null
     @Volatile private var revokedConsentUids: Set<String> = emptySet()
@@ -138,18 +145,49 @@ class PaymentAlertApplication : Application() {
 
     internal suspend fun requestAccountEntitlement(
         mutation: (suspend (String) -> ApiResult<EntitlementSnapshot>)? = null,
-    ): ApiResult<EntitlementSnapshot> = accountEntitlement.refresh { account ->
+    ): ApiResult<EntitlementSnapshot> {
+        val account = session.currentAccount
+            ?: return ApiResult.Error("UNAUTHENTICATED", "Vui lòng đăng nhập Google.")
+        val pending = if (mutation == null) _accountSync.updateAndGet {
+            AccountSync(account, it.revision + 1)
+        } else null
+        try {
+            val result = accountEntitlement.refresh { current ->
+                if (current != account) return@refresh ApiResult.Error("ACCOUNT_CHANGED", "Vui lòng thử lại.")
+                fetchAccountEntitlement(account, mutation)
+            }
+            if (pending != null) _accountSync.compareAndSet(pending, pending.copy(result = result))
+            return result
+        } finally {
+            if (pending != null) {
+                val interrupted = ApiResult.Error("SYNC_INTERRUPTED", "Chưa thể kết nối máy chủ. Vui lòng thử lại.")
+                _accountSync.compareAndSet(pending, pending.copy(result = interrupted))
+            }
+        }
+    }
+
+    private suspend fun fetchAccountEntitlement(
+        account: AccountIdentity,
+        mutation: (suspend (String) -> ApiResult<EntitlementSnapshot>)?,
+    ): ApiResult<EntitlementSnapshot> {
+        if (BuildConfig.API_BASE_URL.isBlank()) {
+            return ApiResult.Error("BACKEND_UNCONFIGURED", "Chưa thể kết nối máy chủ. Vui lòng thử lại.")
+        }
+        if (!internetAvailable()) {
+            return ApiResult.Error("OFFLINE", "Không có kết nối Internet.", retryable = true)
+        }
         val token = try {
             session.idTokenFor(account.uid)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: FirebaseAuthInvalidUserException) {
-            return@refresh ApiResult.Error("UNAUTHENTICATED", "Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.", 401)
+            return ApiResult.Error("UNAUTHENTICATED", "Phiên đăng nhập đã hết hạn.", 401)
         } catch (_: Exception) {
-            return@refresh ApiResult.Error("AUTH_UNAVAILABLE", "Không thể xác thực phiên đăng nhập. Vui lòng thử lại.")
+            return if (internetAvailable()) ApiResult.Error("AUTH_UNAVAILABLE", "Chưa thể xác thực tài khoản. Vui lòng thử lại.")
+            else ApiResult.Error("OFFLINE", "Không có kết nối Internet.", retryable = true)
         }
         if (session.currentAccount != account) {
-            return@refresh ApiResult.Error("ACCOUNT_CHANGED", "Quyền sử dụng đã thay đổi. Vui lòng thử lại.")
+            return ApiResult.Error("ACCOUNT_CHANGED", "Quyền sử dụng đã thay đổi. Vui lòng thử lại.")
         }
         val mutationResult = mutation?.invoke(token)
         if (mutationResult is ApiResult.Error) return@refresh mutationResult
@@ -250,7 +288,8 @@ class PaymentAlertApplication : Application() {
         )
         entitlementApiClient = EntitlementApiClient(
             baseUrlProvider = { BuildConfig.API_BASE_URL },
-            allowLocalHttpForDebug = BuildConfig.DEBUG,
+            allowLocalHttpForDebug = BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_ENABLED,
+            internetAvailable = ::internetAvailable,
         )
         val initialAccount = session.account.value
         applicationScope.launch {

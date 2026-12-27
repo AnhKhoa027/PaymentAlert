@@ -123,3 +123,13 @@
 | TASK 02 | Kiểm tra package/OAuth từ cấu hình Android cục bộ và test hồi quy cấu hình index. Console Google provider, chứng thư và cấu hình Firestore dev còn mở. |
 | TASK 03, 06 | Build standalone, test auth/RBAC, readiness, giới hạn yêu cầu và restart. Mô hình HTTPS, ADC/WIF, biến môi trường, theo dõi và rollback trong [hồ sơ triển khai](docs/PIPELINE_17_READINESS.md). |
 | TASK 04, 05 | Firestore Emulator kiểm trial qua restart, UID, ticket, audit và yêu cầu xóa. Google Sign-In Android, Admin Web và Firestore dev cần nghiệm thu bằng tài khoản tổng hợp. |
+
+## Pipeline #19
+
+| Phạm vi | Thực hiện và bằng chứng |
+| --- | --- |
+| 01–02 · B02 và trial 7 ngày | `EntitlementApiClientTest`, `standalone.test.ts`, `firestoreEmulator.integration.mjs`. Cấp theo UID và giờ server, giữ quyền hiện có, xử lý cache và thu hồi qua coordinator. HTTPS/Firebase thật còn B02. |
+| 03, 05, 06, 08 · Giao diện | Compose cho từng bước hướng dẫn, tài khoản và Plus. Giá lấy từ Google Play, có trạng thái không khả dụng và giới hạn thời gian tải. |
+| 04 · Mẫu giọng đọc | `SpeechTemplateValidatorTest`, `SpeechCancellationIntegrationTest` và thử UI. Lọc cục bộ, hỗ trợ mẫu cũ hợp lệ và preview tổng hợp. |
+| 07 · QR cục bộ | `LocalQrImage`, QR picker, ảnh toàn màn hình và xác nhận xóa. Xem kiểm thử ảnh bên dưới trong kết quả Pipeline #19. |
+| 09–11 · Nghiệm thu và bàn giao | `docs/TEST_RESULTS.md` và `build/pipeline19/`. |

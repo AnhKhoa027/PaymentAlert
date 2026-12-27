@@ -84,3 +84,9 @@ QA lượt 2 đã đóng lỗi replay ticket và callback lặp khi chọn tài 
 - Trạng thái `PARTIALLY_COMPLETE_BLOCKED`. `main` cục bộ ở `7f5b7ee`. Pipeline #16 được kiểm tra trên cây từ commit `cd840d8`.
 - Sửa khai báo Firestore index của `adminAudit` và bổ sung test hồi quy. Hai vai trò đã review độc lập. Còn nghiệm thu Google Sign-In, IAM/Firestore dev, Docker và thiết bị thật.
 - Xem [hồ sơ sẵn sàng triển khai](docs/PIPELINE_17_READINESS.md), [kết quả kiểm thử](docs/TEST_RESULTS.md) và [blocker](BLOCKERS.md).
+
+## Pipeline #19
+
+Cây làm việc `aio/job-19` đã nhập thay đổi của Pipeline #18 tại `1889771779adab667222b408594de5aa0e2008b1`. Android đồng bộ trial qua Node.js standalone và Firestore. Các màn hình hướng dẫn, tài khoản, Plus, giọng đọc và QR dùng Compose và dữ liệu cục bộ theo luồng hiện tại.
+
+B02 **EXTERNAL_BLOCKED** với điện thoại thật. Kết quả cục bộ và bước kiểm thử thiết bị nằm trong [TEST_RESULTS.md](docs/TEST_RESULTS.md) và [BLOCKERS.md](BLOCKERS.md).

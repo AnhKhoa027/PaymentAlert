@@ -32,6 +32,36 @@ async function requestStatus(path, { uid, role, method = "GET" } = {}) {
   return response.status;
 }
 
+test("Firestore account sync grants once atomically and preserves verified Plus", async () => {
+  const store = new FirestoreBackendStore(firestore);
+  const uid = randomUUID();
+  const plusUid = randomUUID();
+  const now = 1_700_000_000_000;
+  const duration = 7 * 24 * 60 * 60 * 1000;
+  const plus = { uid: plusUid, revision: 5, state: "SUBSCRIPTION_ACTIVE", source: "google_play",
+    validUntilMs: now + duration, offlineCacheMaxAgeSec: 3600, autoRenewing: true, productId: "paymentalert_monthly",
+    updatedAtMs: now, lastEventTimeMs: now };
+  try {
+    const accounts = await Promise.all([store.readAccount(uid, now, true), store.readAccount(uid, now + 1, true)]);
+    const trial = await store.getTrial(uid);
+    assert.equal(trial.source, "automatic_account_sync");
+    assert.equal(trial.expiresAtMs - trial.activatedAtMs, duration);
+    for (const account of accounts) {
+      assert.equal(account.entitlement.revision, 1);
+      assert.equal(account.entitlement.validUntilMs, trial.expiresAtMs);
+    }
+    await firestore.doc(`entitlements/${plusUid}`).set(plus);
+    assert.deepEqual((await store.readAccount(plusUid, now, true)).entitlement, plus);
+    assert.equal(await store.getTrial(plusUid), null);
+  } finally {
+    await Promise.all([
+      firestore.doc(`users/${uid}`).delete(), firestore.doc(`users/${plusUid}`).delete(),
+      firestore.doc(`entitlements/${uid}`).delete(), firestore.doc(`entitlements/${plusUid}`).delete(),
+      firestore.doc(`trials/${uid}`).delete(),
+    ]);
+  }
+});
+
 test("Firestore rules limit entitlement reads to the owner and deny client writes", async () => {
   const owner = randomUUID();
   const path = `entitlements/${owner}`;

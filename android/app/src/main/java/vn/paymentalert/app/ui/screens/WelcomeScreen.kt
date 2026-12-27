@@ -3,7 +3,7 @@ package vn.paymentalert.app.ui.screens
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,17 +48,15 @@ internal fun PaymentAlertLogo() {
 @Composable
 internal fun WelcomeScreen(modifier: Modifier, signInBusy: Boolean, onSignIn: () -> Unit, onPreview: () -> Unit) {
     var legal by rememberSaveable { mutableStateOf<LegalTopic?>(null) }
-    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val availableHeight = maxHeight
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             Modifier.widthIn(max = 400.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .heightIn(min = availableHeight).padding(20.dp),
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PaymentAlertLogo()
             Text("PaymentAlert", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
-            Text("Nghe tiền đến, an tâm bán hàng.", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             Text("Nghe thông báo chuyển khoản bằng tiếng Việt khi đang bán hàng.", textAlign = TextAlign.Center)
             PrimaryButton(if (signInBusy) "Đang đăng nhập…" else signInActionLabel(LocalContext.current), onSignIn, !signInBusy)
             Text("Dùng thử miễn phí 7 ngày khi đủ điều kiện.", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)

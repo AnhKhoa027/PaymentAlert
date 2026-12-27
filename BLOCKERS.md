@@ -96,3 +96,9 @@ Fingerprint và các bước đối chiếu nằm trong [hồ sơ nghiệm thu P
 | P17-04 | Admin Web nhận token thủ công và thiếu quản lý theo từng tài khoản. Cách ly API theo UID có kiểm thử Emulator. Lịch sử Room theo bản cài, cần làm rõ phạm vi nghiệm thu trên thiết bị dùng chung. |
 
 [Hồ sơ cấu hình và triển khai](docs/PIPELINE_17_READINESS.md)
+
+## B02 · Pipeline #19
+
+**EXTERNAL_BLOCKED trên điện thoại thật.** Thông báo B02 trước đây phát sinh trong `EntitlementApiClient` khi `BuildConfig.API_BASE_URL` rỗng. Build Android nhận Gradle property `paymentalertApiBaseUrl` hoặc biến môi trường `PAYMENTALERT_API_BASE_URL`, với Gradle property ưu tiên. Profile điện thoại chỉ nhận HTTPS. Profile giả lập tách riêng và chỉ hỗ trợ Auth Emulator với dự án `demo-*`.
+
+Để nghiệm thu cần URL HTTPS của Node.js standalone dev, cấu hình Firebase Android dev cho `vn.paymentalert.app.debug` và OAuth Google khớp chữ ký debug. Backend cần quyền xác minh Firebase ID token và truy cập Firestore cùng dự án dev. Chuyển cấu hình qua kênh đã duyệt và giữ thông tin xác thực máy chủ tại máy chủ. Google Play sandbox cần kênh thử nghiệm, tài khoản tester và cấu hình gói tháng/năm hiện có.

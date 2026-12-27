@@ -17,6 +17,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.AddCircle
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Info
@@ -32,6 +36,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,13 +73,14 @@ import vn.paymentalert.engine.model.ParserStatus
 @Composable
 fun OnboardingScreen(onAcceptConsent: () -> Unit, onDeclineConsent: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PaymentAlertLogo()
-        Text("Bước 1 / 6", style = MaterialTheme.typography.bodySmall)
+        Text("Bước 1 / 6", style = MaterialTheme.typography.labelLarge)
+        LinearProgressIndicator(progress = { 1f / 6 }, modifier = Modifier.fillMaxWidth())
+        SettingsIcon(Icons.Outlined.Security)
         PaymentAlertTopBar("Quyền riêng tư")
-        Text("PaymentAlert chỉ nhận diện thông báo từ ngân hàng đã hỗ trợ mà bạn chọn. Lịch sử giao dịch được lưu trên điện thoại.")
+        Text("Nếu bạn đồng ý, PaymentAlert nhận diện thông báo tiền đến từ các ngân hàng bạn chọn. Nội dung thông báo và lịch sử giao dịch chỉ lưu trên điện thoại.")
         Text("Bạn có thể đổi lựa chọn trong Cài đặt.", style = MaterialTheme.typography.bodySmall)
         PrimaryButton("Đồng ý đọc thông báo", onAcceptConsent)
         OutlinedButton(onClick = onDeclineConsent, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -370,7 +376,10 @@ private fun DiagnosticRow(title: String, status: DiagnosticStatus, reason: Strin
 }
 
 @Composable
-fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit, accountOnly: Boolean = false) {
+fun SubscriptionScreen(
+    state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit,
+    accountOnly: Boolean = false, onPlan: () -> Unit = {},
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? android.app.Activity
     val signedIn by viewModel.signedIn.collectAsState()
@@ -381,6 +390,8 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var chooseSupportTopic by rememberSaveable { mutableStateOf(false) }
     var terms by rememberSaveable { mutableStateOf(false) }
+    var privacy by rememberSaveable { mutableStateOf(false) }
+    val syncing = state.backendReading?.status == DiagnosticStatus.CHECKING
     val manageSubscription = state.entitlementState in setOf(
         EntitlementState.SUBSCRIPTION_ACTIVE, EntitlementState.SUBSCRIPTION_GRACE_PERIOD,
         EntitlementState.SUBSCRIPTION_PENDING, EntitlementState.SUBSCRIPTION_ON_HOLD,
@@ -393,23 +404,27 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        PaymentAlertTopBar(if (accountOnly) "Tài khoản" else "PaymentAlert Pro", onBack)
+        PaymentAlertTopBar(if (accountOnly) "Tài khoản" else "Gói sử dụng", onBack)
         if (accountOnly && signedIn) {
             ListItem(
                 headlineContent = { Text(state.accountName?.takeIf(String::isNotBlank) ?: "Tài khoản Google") },
                 supportingContent = state.accountEmail?.let { email -> { Text(email) } },
                 leadingContent = { SettingsIcon(Icons.Outlined.AccountCircle) },
             )
-            Text(state.entitlementStatusLabel)
-            OutlinedButton(onClick = { confirmSignOut = true }, enabled = !deletionInProgress && !supportInProgress) { Text("Đăng xuất") }
-            if (activity != null) {
-                OutlinedButton(onClick = { confirmDeletion = true }, enabled = !deletionInProgress) {
-                    Text(if (deletionInProgress) "Đang gửi yêu cầu…" else "Yêu cầu xóa tài khoản")
-                }
+            SettingsItem(Icons.Outlined.AddCircle, "Gói sử dụng", state.planStatusLabel, onPlan)
+            if (!syncing) {
+                SettingsItem(Icons.Outlined.Refresh, "Trạng thái đồng bộ", state.backendReading?.reason,
+                    viewModel::syncEntitlementFromServer)
+            } else Text("Đang đồng bộ thông tin tài khoản.")
+            SettingsItem(Icons.Outlined.Security, "Chính sách quyền riêng tư") { privacy = true }
+            if (!supportInProgress && !deletionInProgress) {
+                SettingsItem(Icons.Outlined.Info, "Trợ giúp và hỗ trợ") { chooseSupportTopic = true }
+                SettingsItem(Icons.AutoMirrored.Outlined.ExitToApp, "Đăng xuất") { confirmSignOut = true }
             }
-            OutlinedButton(onClick = { chooseSupportTopic = true }, enabled = !supportInProgress && !deletionInProgress) {
-                Text(if (supportInProgress) "Đang gửi hỗ trợ…" else "Gửi yêu cầu hỗ trợ")
-            }
+            if (activity != null && !deletionInProgress) {
+                androidx.compose.material3.HorizontalDivider()
+                SettingsItem(Icons.Outlined.Delete, "Xóa tài khoản") { confirmDeletion = true }
+            } else if (deletionInProgress) Text("Đang gửi yêu cầu xóa…")
         }
         if (!accountOnly) {
             Card(
@@ -417,10 +432,24 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Gói hiện tại", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SettingsIcon(Icons.Outlined.AddCircle)
+                        Text("PaymentAlert Plus", style = MaterialTheme.typography.titleMedium)
+                    }
                     Text(state.planStatusLabel)
-                    if (state.entitlementState == EntitlementState.TRIAL_ACTIVE) {
-                        state.entitlementDaysRemaining?.let { Text("Còn $it ngày dùng thử") }
+                    state.entitlementDaysRemaining?.let { Text("Còn $it ngày sử dụng") }
+                    if (state.entitlementState != EntitlementState.ENTITLEMENT_UNKNOWN) {
+                        state.prefs.entitlement.validUntilUtcMs?.let { expiry ->
+                            val date = java.time.Instant.ofEpochMilli(expiry)
+                                .atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate()
+                                .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                            Text("Ngày hết hạn $date")
+                        }
+                    }
+                    if (signedIn) {
+                        TextButton(onClick = viewModel::syncEntitlementFromServer, enabled = !syncing) {
+                            Text(if (syncing) "Đang đồng bộ thông tin tài khoản." else "Cập nhật trạng thái gói")
+                        }
                     }
                 }
             }
@@ -428,31 +457,30 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
             if (manageSubscription) {
                 PrimaryButton("Quản lý gói trên Google Play", viewModel::openPlaySubscriptions)
             } else {
-                listOf("P1M" to "Gói tháng", "P1Y" to "Gói năm").forEach { (period, label) ->
+                val billingMessage = state.billingMessage
+                val loadingPrices = billingMessage == "Đang tải giá từ Google Play…" || billingMessage == "Đang kết nối Google Play…"
+                if (!loadingPrices) listOf("P1M" to "Gói tháng", "P1Y" to "Gói năm").forEach { (period, label) ->
                     val product = state.billingProducts.firstOrNull { it.billingPeriod == period }
                     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(label, style = MaterialTheme.typography.titleMedium)
-                            Text(product?.formattedPrice ?: "Chưa có giá từ Google Play", style = MaterialTheme.typography.bodyMedium)
+                            Text(product?.formattedPrice ?: "Gói này hiện chưa khả dụng", style = MaterialTheme.typography.bodyMedium)
+                            if (product != null) Text(if (period == "P1M") "Tự gia hạn mỗi tháng" else "Tự gia hạn mỗi năm")
                             if (signedIn && activity != null && product != null) {
                                 PrimaryButton("Đăng ký $label", { viewModel.purchaseSubscription(activity, product) })
                             }
                         }
                     }
                 }
-                val billingMessage = state.billingMessage
-                if (state.billingProducts.isEmpty() && (billingMessage == null || billingMessage == "Đang tải giá từ Google Play…")) {
+                if (loadingPrices) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(20.dp))
                         Text("Đang tải giá từ Google Play…")
                     }
                 } else if (billingMessage != null) {
-                    ErrorState("Google Play chưa hoàn tất yêu cầu.", viewModel::refreshBillingProducts)
+                    TextButton(onClick = viewModel::refreshBillingProducts) { Text("Tải lại giá gói") }
                 }
-            }
-            if (signedIn && !state.entitlementActive && state.notificationConsentGranted && !manageSubscription) {
-                PrimaryButton("Kích hoạt dùng thử 7 ngày", viewModel::activateTrialOnServer)
             }
         }
         if (!signedIn && activity != null) {
@@ -470,12 +498,12 @@ fun SubscriptionScreen(state: MainUiState, viewModel: MainViewModel, onBack: () 
             Column {
                 Text("Gói tự gia hạn qua Google Play. MoMo và phương thức khác có thể hiển thị tùy tài khoản và khu vực.")
                 TextButton(onClick = { paymentInfo = false; terms = true }) { Text("Điều khoản sử dụng") }
-                if (signedIn) TextButton(onClick = viewModel::syncEntitlementFromServer) { Text("Cập nhật trạng thái gói") }
             }
         },
         confirmButton = { TextButton(onClick = { paymentInfo = false }) { Text("Đóng") } },
     )
     if (terms) LegalDialog(LegalTopic.TERMS) { terms = false }
+    if (privacy) LegalDialog(LegalTopic.PRIVACY) { privacy = false }
     if (confirmSignOut && signedIn) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },

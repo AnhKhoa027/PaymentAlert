@@ -37,16 +37,19 @@ internal fun bankAppInstalled(enabledVerifiedBankIds: Set<String>, installedVeri
 internal fun backendReading(result: ApiResult<*>): DiagnosticReading = when (result) {
     is ApiResult.Success -> DiagnosticReading(DiagnosticStatus.READY, "Máy chủ đã trả về trạng thái quyền sử dụng.")
     is ApiResult.Error -> when {
-        result.httpStatus == 401 || result.httpStatus == 403 ->
-            DiagnosticReading(DiagnosticStatus.WARNING, "Máy chủ từ chối phiên hoặc quyền. Hãy kiểm tra tài khoản.")
+        result.httpStatus == 401 -> DiagnosticReading(DiagnosticStatus.WARNING, "Phiên đăng nhập đã hết hạn.")
+        result.code == "OFFLINE" -> DiagnosticReading(DiagnosticStatus.WARNING, "Không có kết nối Internet.")
+        result.code == "BACKEND_UNCONFIGURED" -> DiagnosticReading(DiagnosticStatus.NOT_CONFIGURED, "Chưa thể kết nối máy chủ. Vui lòng thử lại.")
+        result.httpStatus == 403 ->
+            DiagnosticReading(DiagnosticStatus.WARNING, "Không thể đồng bộ tài khoản. Vui lòng kiểm tra tài khoản.")
         result.code == "CAPABILITY_UNAVAILABLE" ->
-            DiagnosticReading(DiagnosticStatus.WARNING, "Máy chủ hiện chạy ở chế độ đọc. Thao tác ghi chưa được cấp phép.")
+            DiagnosticReading(DiagnosticStatus.WARNING, "Chưa thể đồng bộ tài khoản. Vui lòng thử lại.")
         result.code == "RATE_LIMITED" || result.httpStatus == 429 ->
-            DiagnosticReading(DiagnosticStatus.WARNING, "Máy chủ đang giới hạn tần suất yêu cầu. Vui lòng thử lại sau.")
+            DiagnosticReading(DiagnosticStatus.WARNING, "Vui lòng thử lại sau ít phút.")
         result.code == "NETWORK_TIMEOUT" ->
-            DiagnosticReading(DiagnosticStatus.WARNING, "Máy chủ phản hồi chậm (có thể đang khởi động lại). Đang giữ cache hợp lệ.")
+            DiagnosticReading(DiagnosticStatus.WARNING, "Chưa thể kết nối máy chủ. Vui lòng thử lại.")
         result.code == "BACKEND_UNAVAILABLE" || result.httpStatus?.let { it >= 500 } == true ->
-            DiagnosticReading(DiagnosticStatus.ERROR, "Máy chủ thuê bao tạm thời không khả dụng.")
-        else -> DiagnosticReading(DiagnosticStatus.WARNING, "Chưa xác minh được quyền qua máy chủ.")
+            DiagnosticReading(DiagnosticStatus.ERROR, "Chưa thể kết nối máy chủ. Vui lòng thử lại.")
+        else -> DiagnosticReading(DiagnosticStatus.WARNING, "Chưa thể kết nối máy chủ. Vui lòng thử lại.")
     }
 }

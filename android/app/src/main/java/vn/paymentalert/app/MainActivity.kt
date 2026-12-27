@@ -154,12 +154,18 @@ private fun PaymentAlertShell(
 ) {
     var route by rememberSaveable { mutableStateOf(AppRoute.HOME) }
     var previousRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
+    var planFromAccount by rememberSaveable { mutableStateOf(false) }
     val showBottomBar = route.tabLabel != null
     val navigateToDetails: (AppRoute) -> Unit = { destination ->
         previousRoute = route
         route = destination
     }
-    val goBack: () -> Unit = { route = previousRoute }
+    val goBack: () -> Unit = {
+        if (route == AppRoute.SUBSCRIPTION && planFromAccount) {
+            route = AppRoute.ACCOUNT
+            planFromAccount = false
+        } else route = previousRoute
+    }
     BackHandler(enabled = !showBottomBar, onBack = goBack)
 
     Scaffold(
@@ -199,7 +205,11 @@ private fun PaymentAlertShell(
                     viewModel = viewModel, masked = state.prefs.privacyModeEnabled, onBack = goBack,
                 )
                 AppRoute.SUBSCRIPTION -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack)
-                AppRoute.ACCOUNT -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack, accountOnly = true)
+                AppRoute.ACCOUNT -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack, accountOnly = true,
+                    onPlan = {
+                        planFromAccount = true
+                        route = AppRoute.SUBSCRIPTION
+                    })
                 AppRoute.QR -> QrScreen(state.prefs, viewModel, goBack)
             }
         }

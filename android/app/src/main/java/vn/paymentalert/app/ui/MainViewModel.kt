@@ -55,6 +55,8 @@ import vn.paymentalert.engine.model.RecordedTransaction
 import vn.paymentalert.engine.model.ParserStatus
 import vn.paymentalert.engine.speech.AnnouncementFormatter
 import vn.paymentalert.engine.speech.SpeechItem
+import vn.paymentalert.engine.speech.SpeechTemplateValidator
+import vn.paymentalert.engine.speech.SpeechVoiceSettings
 import vn.paymentalert.engine.model.EntitlementState
 import java.util.UUID
 import java.security.MessageDigest
@@ -116,7 +118,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _accessGranted = MutableStateFlow(NotificationAccessHelper.isNotificationAccessGranted(app))
     private val _volumePercent = MutableStateFlow(app.ttsEngine.getMediaVolumePercent())
     private val _deviceDiagnostics = MutableStateFlow(DeviceDiagnosticFacts())
-    private val _backendCheck = MutableStateFlow<Pair<AccountIdentity, DiagnosticReading>?>(null)
     private var returningFromTtsSettings = false
 
     private val baseFlow = combine(
@@ -173,8 +174,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    val uiState: StateFlow<MainUiState> = combine(runtimeFlow, _deviceDiagnostics, app.session.account, _backendCheck) { state, facts, account, probe ->
-        state.copy(deviceDiagnostics = facts, backendReading = probe?.takeIf { it.first == account }?.second)
+    val uiState: StateFlow<MainUiState> = combine(runtimeFlow, _deviceDiagnostics, app.session.account, app.accountSync) { state, facts, account, sync ->
+        val reading = if (account != null && sync.account == account) {
+            sync.result?.let(::backendReading) ?: DiagnosticReading(DiagnosticStatus.CHECKING, "Đang đồng bộ thông tin tài khoản.")
+        } else null
+        state.copy(deviceDiagnostics = facts, backendReading = reading)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -218,14 +222,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkBackend() {
         refreshDiagnostics()
-        if (BuildConfig.API_BASE_URL.isBlank()) return
-        val account = app.session.currentAccount ?: return
-        if (_backendCheck.value?.let { it.first == account && it.second.status == DiagnosticStatus.CHECKING } == true) return
-        _backendCheck.value = account to DiagnosticReading(DiagnosticStatus.CHECKING, "Đang đồng bộ quyền sử dụng…")
-        viewModelScope.launch {
-            val result = app.requestAccountEntitlement()
-            if (app.session.currentAccount == account) _backendCheck.value = account to backendReading(result)
-        }
+        syncEntitlementFromServer()
     }
 
     fun openTtsSettings() {
@@ -328,13 +325,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Speaks a clearly labeled synthetic announcement starting with "Thông báo thử nghiệm."
      * NEVER inserts into Room transactions, statistics, or order matching.
      */
-    fun triggerSafeTestAnnouncement(sampleAmountVnd: Long = 150_000L) {
+    fun triggerSafeTestAnnouncement(
+        sampleAmountVnd: Long = 150_000L,
+        template: String? = null,
+        voice: SpeechVoiceSettings? = null,
+    ) {
+        if (template != null && SpeechTemplateValidator.validated(template) == null) {
+            _toastMessage.value = SpeechTemplateValidator.INVALID_MESSAGE
+            return
+        }
         val ttsStatus = app.ttsEngine.status.value
         if (!ttsStatus.vietnameseAvailable) {
             _toastMessage.value = ttsStatus.lastError ?: "Giọng đọc đang khởi tạo. Vui lòng thử lại."
             return
         }
-        val message = AnnouncementFormatter.formatSafeTest(sampleAmountVnd)
+        val message = if (template == null) AnnouncementFormatter.formatSafeTest(sampleAmountVnd)
+        else AnnouncementFormatter.formatIncoming(sampleAmountVnd, "ngân hàng", template)
         val generation = app.speechQueue.generation()
         val account = app.session.currentAccount
         viewModelScope.launch {
@@ -343,7 +349,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     id = "test_${UUID.randomUUID()}",
                     text = message,
                     isTest = true,
-                    stillCurrent = { app.session.currentAccount == account },
+                    voice = voice,
+                    stillCurrent = {
+                        app.session.currentAccount == account &&
+                            (template == null || SpeechTemplateValidator.validated(template) != null)
+                    },
                 ), generation,
             )
             if (!enqueued) {
@@ -356,8 +366,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSpeechSettings(rate: Float, pitch: Float, template: String) {
+        val validated = SpeechTemplateValidator.validated(template)
+        if (validated == null) {
+            _toastMessage.value = SpeechTemplateValidator.INVALID_MESSAGE
+            return
+        }
         viewModelScope.launch {
-            app.preferencesRepository.updateSpeechSettings(rate, pitch, template)
+            app.preferencesRepository.updateSpeechSettings(rate, pitch, validated)
             _toastMessage.value = "Đã lưu cài đặt giọng đọc."
         }
     }
@@ -558,37 +573,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun activateTrialOnServer() {
-        val account = app.session.currentAccount ?: return
-        viewModelScope.launch {
-            val result = app.requestAccountEntitlement { token ->
-                val prefs = app.preferencesRepository.preferencesFlow.first()
-                if (app.session.currentAccount != account || !app.hasNotificationConsent(prefs)) {
-                    ApiResult.Error("CONSENT_REQUIRED", "Hãy xem và đồng ý quyền riêng tư trước khi kích hoạt dùng thử.")
-                } else {
-                    app.entitlementApiClient.activateTrial(token)
-                }
-            }
-            when (val res = result) {
-                is ApiResult.Success -> {
-                    _toastMessage.value = EntitlementStateMachine.statusLabelVi(
-                        app.verifiedNow(res.data)?.let { EntitlementStateMachine.effectiveState(res.data, it) }
-                            ?: vn.paymentalert.engine.model.EntitlementState.ENTITLEMENT_UNKNOWN,
-                    )
-                }
-                is ApiResult.Error -> _toastMessage.value = res.messageVi
-            }
-        }
-    }
-
     fun syncEntitlementFromServer() {
+        val account = app.session.currentAccount ?: return
+        if (app.accountSync.value.let { it.account == account && it.result == null }) return
         viewModelScope.launch {
-            when (val res = app.requestAccountEntitlement()) {
-                is ApiResult.Success -> {
-                    _toastMessage.value = "Đã đồng bộ trạng thái thuê bao."
-                }
-                is ApiResult.Error -> _toastMessage.value = res.messageVi
-            }
+            val result = app.requestAccountEntitlement()
+            if (app.session.currentAccount == account) _toastMessage.value =
+                if (result is ApiResult.Success) "Đã đồng bộ thông tin tài khoản." else backendReading(result).reason
         }
     }
 }

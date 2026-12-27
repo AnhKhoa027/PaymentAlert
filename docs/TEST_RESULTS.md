@@ -334,3 +334,36 @@ Gồm phần đã có khi tiếp quản và các thay đổi trong lượt khôi
 SHA-256 APK `1200BE7D559000DD5C2913421D4FF3555730B579E22FD83D8816B0CF74EA0A91`.
 
 Đã dùng bản Gradle, SDK và cache phụ thuộc cục bộ trong vùng ghi của worktree để khắc phục lỗi Windows khi Java đóng JAR nằm ngoài vùng ghi. Android chạy chế độ offline, dùng chứng thư debug hiện có. Ký phát hành và thử trên thiết bị còn mở. Code Reviewer và Security Agent đã kiểm tra độc lập commit #16 và phần sửa P17. Quality Gate chưa đạt. Xem [điều kiện triển khai](PIPELINE_17_READINESS.md) và [blocker](../BLOCKERS.md).
+
+## Pipeline #19
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Android | Full build đạt. Engine 43/43, App Debug 62/62, App Release 62/62. Lint Debug/Release đạt với `No issues found`. Profile điện thoại cũng đạt assemble, test Debug và lint Debug. |
+| Node.js standalone | 49/49. Test đỏ trước khi thêm quyền trial tự động, sau đó đạt gồm kiểm tra UID, đồng thời, thời hạn và không gia hạn. |
+| Firebase Emulator | 12/12 qua Auth và Firestore, gồm Security Rules, hai giao dịch cấp trial đồng thời, bảo toàn Plus và thu hồi phiên. |
+| Rà soát | Code Reviewer và Security Agent rà soát độc lập. Đã kiểm tra lại Back, cleanup đồng bộ bị hủy, backend chỉ đọc, kiểm tra mẫu và vòng thử lại sau timeout Play. Ca mất callback Play được rà soát mã. |
+| B02 | LOCAL_PASS với Node.js standalone và Firebase Emulator. EXTERNAL_BLOCKED với HTTPS/Firebase dev trên điện thoại thật. |
+
+Android dùng JDK 21, Gradle ngoại tuyến và SDK 36. APK debug ký bằng chứng thư #18 cho đường nâng cấp cùng chữ ký. Bộ ảnh `before/` dùng APK #18 làm mốc đối chiếu. Bộ `after/` ghi các lần chạy APK #19 trên emulator API 36. APK, hash, nguồn và danh sách tệp nằm trong `build/pipeline19/`. Bản điện thoại dùng cấu hình xem trước khi thiếu cấu hình Firebase dev. Chế độ giả lập chỉ dùng tài khoản tổng hợp.
+
+### Kiểm thử thủ công trên điện thoại
+
+1. Với bản tích hợp dev, đặt Gradle property `paymentalertApiBaseUrl` hoặc biến `PAYMENTALERT_API_BASE_URL` thành URL HTTPS đã cấp. Đặt `PAYMENTALERT_AUTH_EMULATOR=false`. Cung cấp `google-services.json` cho package `vn.paymentalert.app.debug` qua kênh đã duyệt, bật Google Sign-In và đăng ký SHA-1 của chứng thư debug tương ứng. Dùng `-PpaymentalertRequireGoogleServices=true` khi build tích hợp. Với APK xem trước hiện tại, chọn **Xem trước ứng dụng**.
+2. Cài cập nhật qua Android hoặc `adb install -r <apk>` khi chữ ký APK khớp bản đang cài. Trên môi trường dev, dùng tài khoản thử mới. Sau đăng nhập, đối chiếu màn trial với giờ server. Đăng xuất rồi đăng nhập lại và kiểm tra ngày hết hạn giữ nguyên.
+3. Kiểm tra đồng ý quyền riêng tư, quyền thông báo Android, ngân hàng đã xác minh và giọng Việt ngoại tuyến. Thử một mẫu có sẵn và một mẫu tự tạo. Bỏ chip số tiền để kiểm tra nút lưu bị khóa. Nghe thử rồi đối chiếu số giao dịch và thống kê.
+4. Từ Cài đặt mở Tài khoản, Gói sử dụng rồi quay lại hai lần. Thử cập nhật quyền khi bật và tắt mạng. Chỉ dùng sandbox/test double để kiểm tra trạng thái mua gói.
+5. Chọn ảnh QR tổng hợp, mở toàn màn hình, khởi động lại ứng dụng, đổi ảnh và xóa sau xác nhận. Thử ảnh lỗi hoặc vượt giới hạn. Lặp lại trên màn hình nhỏ, chữ lớn, sáng/tối và TalkBack.
+
+### Nghiệm thu trên emulator API 36
+
+- Đã mở Welcome, màn đồng ý, các bước thiết lập, Trang chủ, Cài đặt, Tài khoản và Plus. Đã xác nhận UI hiện trial 7 ngày theo server và nút Back từ Plus về Tài khoản rồi Cài đặt. Thử cập nhật khi tắt mạng, thông báo ngoại tuyến xuất hiện và quyền trong cache còn hiệu lực được giữ.
+- Đã mở bộ chọn câu, thêm/bỏ chip số tiền, lưu mẫu, mở lại Cài đặt và khôi phục mẫu mặc định. Mẫu tiếng Việt ngoại tuyến chưa được cài trên emulator. Kết quả nghe thật, tốc độ và cao độ bằng âm thanh còn chờ thiết bị có giọng phù hợp.
+- Đã chọn ảnh PNG tổng hợp, từ chối ảnh lỗi, mở QR toàn màn hình, xoay ngang, khởi động lại để kiểm tra ảnh còn lưu và xóa ảnh sau xác nhận.
+- Đã kiểm tra giao diện sáng ở khoảng 411 dp, giao diện tối và cuộn màn Giọng đọc ở 320 dp với cỡ chữ 1,4. Đã bật TalkBack và kiểm tra cây nhãn của màn Giọng đọc. Nghiệm thu nghe TalkBack và đi qua toàn bộ màn hình với trình đọc còn mở.
+- Gradle đã từ chối cấu hình `http://10.0.2.2:8787` trong profile điện thoại. Play hiển thị trạng thái gói chưa khả dụng trên emulator. Google OAuth, HTTPS dev, dữ liệu ngân hàng xác minh, giá và giao dịch Play sandbox còn chờ cấu hình bên ngoài.
+- Bộ lọc lời đọc xử lý mẫu bằng chữ Latin, gồm tiếng Việt. Các hệ chữ khác cần phiên âm. Danh sách quy tắc có giới hạn bao phủ.
+
+- Trên APK emulator cuối, đã mở màn quyền Android, cấp quyền cho app thử và quay lại màn đã cấp. Sau khi xóa dữ liệu Android và đăng nhập lại tài khoản thử B, Firestore vẫn có đúng một trial tự động với nguyên hai timestamp bắt đầu và hết hạn. Đã chụp trạng thái đang đồng bộ và thông báo máy chủ ngừng hoạt động sau khi dừng Node.js standalone cục bộ.
+- APK điện thoại đã cài đè thành công lên APK #18 cùng chứng thư trên emulator và mở Welcome, Trang chủ xem trước. SHA-256 `CE757862D1D7D6E2CD0AFA194F463F981978D3B61FCEF47D157107C0B00F0244`. APK emulator cuối có SHA-256 `9E25E46B09B82B50855D86CBE4DAB58D56F175EFD30CEC2B6497C554DC70C117`.
+- `npm run build:prod` đạt. Phê duyệt tự động trả `approval request failed` khi xin phép tích hợp ref #18 vào Git dùng chung. Cây làm việc được đối chiếu với #18 trước khi sửa. Commit bàn giao được tạo trong bản sao cục bộ và xác minh bằng Git bundle.
