@@ -36,13 +36,15 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,7 +67,6 @@ import vn.paymentalert.app.ui.MainViewModel
 import vn.paymentalert.app.ui.bankAppInstalled
 import vn.paymentalert.app.ui.enabledVerifiedBankIds
 import vn.paymentalert.app.ui.listenerStatus
-import vn.paymentalert.app.ui.theme.WarningAmber
 import vn.paymentalert.engine.model.EntitlementState
 import vn.paymentalert.engine.model.OrderMatchResult
 import vn.paymentalert.engine.model.ParserStatus
@@ -73,15 +74,20 @@ import vn.paymentalert.engine.model.ParserStatus
 @Composable
 fun OnboardingScreen(onAcceptConsent: () -> Unit, onDeclineConsent: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Bước 1 / 6", style = MaterialTheme.typography.labelLarge)
-        LinearProgressIndicator(progress = { 1f / 6 }, modifier = Modifier.fillMaxWidth())
-        SettingsIcon(Icons.Outlined.Security)
         PaymentAlertTopBar("Quyền riêng tư")
-        Text("Nếu bạn đồng ý, PaymentAlert nhận diện thông báo tiền đến từ các ngân hàng bạn chọn. Nội dung thông báo và lịch sử giao dịch chỉ lưu trên điện thoại.")
-        Text("Bạn có thể đổi lựa chọn trong Cài đặt.", style = MaterialTheme.typography.bodySmall)
+        PaSetupProgress(1)
+        Text("Nghe đúng thông báo", style = MaterialTheme.typography.headlineSmall)
+        Text("Cho phép PaymentAlert nhận thông báo tiền đến từ ứng dụng ngân hàng bạn chọn.")
+        PaSetupScene(Icons.Outlined.Notifications, "Bạn kiểm soát quyền")
+        PaCard {
+            Text("Chỉ đọc sau khi bạn đồng ý", style = MaterialTheme.typography.titleSmall)
+            Text("Chỉ nhận diện các nguồn đã xác minh và loại bỏ thông báo OTP.")
+            Text("Nội dung thông báo và lịch sử giao dịch lưu trên điện thoại.")
+        }
+        PaNotice("Bạn có thể thu hồi quyền bất cứ lúc nào trong Cài đặt.")
         PrimaryButton("Đồng ý đọc thông báo", onAcceptConsent)
         OutlinedButton(onClick = onDeclineConsent, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text("Để sau")
@@ -91,38 +97,65 @@ fun OnboardingScreen(onAcceptConsent: () -> Unit, onDeclineConsent: () -> Unit) 
 
 @Composable
 fun BanksScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -> Unit) {
-    val supported = state.banks.filter { it.status == ParserStatus.VERIFIED }
-    val inProgress = state.banks.filter { it.status == ParserStatus.EXPERIMENTAL }
-    val unsupported = state.banks.filter { it.status == ParserStatus.TEMPORARILY_UNSUPPORTED || it.status == ParserStatus.DISABLED }
+    val verified = state.banks.count { it.status == ParserStatus.VERIFIED }
+    val experimental = state.banks.count { it.status == ParserStatus.EXPERIMENTAL }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         PaymentAlertTopBar("Ngân hàng", onBack)
-        SettingsSection("Đã hỗ trợ") {
-            if (supported.isEmpty()) EmptyState("Chưa có ngân hàng được hỗ trợ.")
-            supported.forEach { bank ->
-                SettingSwitch(Icons.Outlined.AccountBalance, bank.displayName, bank.bankId in state.prefs.enabledBankIds) {
-                    viewModel.toggleBank(bank.bankId, it)
+        PaCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Nguồn thông báo", style = MaterialTheme.typography.bodySmall)
+                    Text("Ngân hàng", style = MaterialTheme.typography.headlineSmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                    state.banks.filter { bankLogoResource(it.bankId) != null }.take(3).forEach {
+                        PaBankLogo(it.bankId, 37.dp)
+                    }
                 }
             }
+            PaBadge("$verified nguồn đã xác minh", verified == 0)
+            Text("$experimental nguồn thử nghiệm", style = MaterialTheme.typography.bodySmall)
         }
-        if (inProgress.isNotEmpty()) SettingsSection("Đang hoàn thiện") {
-            inProgress.forEach { BankAvailabilityItem(it.displayName) }
-        }
-        if (unsupported.isNotEmpty()) SettingsSection("Chưa hỗ trợ") {
-            unsupported.forEach { BankAvailabilityItem(it.displayName) }
-        }
+        SettingsSection("Danh sách nguồn") { PaBankList(state, viewModel::toggleBank) }
+        PaNotice("Chỉ nguồn đã xác minh được phép đọc thông báo. Logo dùng để nhận diện ngân hàng.")
     }
 }
 
 @Composable
-private fun BankAvailabilityItem(name: String) {
-    ListItem(
-        headlineContent = { Text(name) },
-        leadingContent = { SettingsIcon(Icons.Outlined.AccountBalance) },
-    )
+internal fun PaBankList(state: MainUiState, onToggle: (String, Boolean) -> Unit) {
+    PaCard(padding = 0.dp) {
+        if (state.banks.isEmpty()) EmptyState("Chưa có nguồn ngân hàng.")
+        state.banks.forEachIndexed { index, bank ->
+            if (index > 0) androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            val verified = bank.status == ParserStatus.VERIFIED
+            val label = when (bank.status) {
+                ParserStatus.VERIFIED -> when (bank.bankId in state.deviceDiagnostics.installedVerifiedBankIds.orEmpty()) {
+                    true -> "Đã xác minh · Đã cài"
+                    false -> if (state.deviceDiagnostics.installedVerifiedBankIds == null) "Đã xác minh · Chưa kiểm tra cài đặt"
+                        else "Đã xác minh · Chưa cài"
+                }
+                ParserStatus.EXPERIMENTAL -> "Thử nghiệm"
+                ParserStatus.DISABLED -> "Chưa hỗ trợ"
+                ParserStatus.TEMPORARILY_UNSUPPORTED -> "Tạm ngừng hỗ trợ"
+            }
+            val checked = bank.bankId in state.prefs.enabledBankIds
+            ListItem(
+                headlineContent = { Text(bank.displayName, style = MaterialTheme.typography.titleSmall) },
+                supportingContent = if (verified) { { Text(label) } } else null,
+                leadingContent = { PaBankLogo(bank.bankId) },
+                trailingContent = {
+                    if (verified) Switch(checked, { onToggle(bank.bankId, it) },
+                        modifier = Modifier.semantics { contentDescription = bank.displayName })
+                    else PaBadge(label, warning = bank.status == ParserStatus.EXPERIMENTAL)
+                },
+            )
+        }
+    }
 }
+
 
 @Composable
 fun OrderMatchScreen(viewModel: MainViewModel, masked: Boolean, onBack: () -> Unit) {
@@ -134,7 +167,8 @@ fun OrderMatchScreen(viewModel: MainViewModel, masked: Boolean, onBack: () -> Un
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Đối soát số tiền đơn hàng", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        PaymentAlertTopBar("Đối soát", onBack)
+        Text("Kiểm tra số tiền", style = MaterialTheme.typography.headlineSmall)
         Text("So khớp số tiền dự kiến với thông báo tiền đến nhận được trong 30 phút gần đây. Không thay thế xác nhận quyết toán từ ngân hàng.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(
             value = input,
@@ -161,13 +195,13 @@ fun OrderMatchScreen(viewModel: MainViewModel, masked: Boolean, onBack: () -> Un
             Text("Kiểm tra khớp tiền")
         }
         when (val r = result) {
-            is OrderMatchResult.Matched -> Text("Phát hiện 1 thông báo trùng khớp số tiền: ${CurrencyFormat.formatVnd(r.transaction.amountVnd, masked)} (${r.transaction.bankId.uppercase()}).")
-            is OrderMatchResult.MultipleMatches -> Text("Phát hiện ${r.matches.size} thông báo cùng số tiền — vui lòng kiểm tra thủ công để tránh nhầm đơn.")
-            is OrderMatchResult.DifferentAmount -> Text("Chưa khớp đúng. Giao dịch gần nhất lệch ${CurrencyFormat.formatVnd(r.differenceVnd, masked)}.")
-            OrderMatchResult.NoMatch -> Text("Chưa phát hiện thông báo phù hợp trong 30 phút qua.")
+            is OrderMatchResult.Matched -> PaNotice("Phát hiện 1 thông báo trùng khớp số tiền: ${CurrencyFormat.formatVnd(r.transaction.amountVnd, masked)} (${r.transaction.bankId.uppercase()}).")
+            is OrderMatchResult.MultipleMatches -> PaNotice("Phát hiện ${r.matches.size} thông báo cùng số tiền — vui lòng kiểm tra thủ công để tránh nhầm đơn.")
+            is OrderMatchResult.DifferentAmount -> PaNotice("Chưa khớp đúng. Giao dịch gần nhất lệch ${CurrencyFormat.formatVnd(r.differenceVnd, masked)}.")
+            OrderMatchResult.NoMatch -> EmptyState("Chưa phát hiện thông báo phù hợp trong 30 phút qua.")
             null -> Unit
         }
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Quay lại") }
+        PaNotice("Đối soát dựa trên thông báo. Kiểm tra ứng dụng ngân hàng khi cần xác nhận giao dịch.", warning = true)
     }
 }
 
@@ -211,11 +245,21 @@ fun DiagnosticsScreen(state: MainUiState, viewModel: MainViewModel, onBack: () -
                 Icon(Icons.Outlined.Refresh, contentDescription = "Kiểm tra lại")
             }
         }
-        sections.forEach { (group, icon, items) ->
-            val summary = items.firstOrNull { it.status == DiagnosticStatus.ERROR }
-                ?: items.firstOrNull { it.status.needsAttention || it.status == DiagnosticStatus.NOT_CONFIGURED }
-                ?: items.first()
-            SettingsItem(icon, group.label, "${summary.status.label} · ${summary.reason}") { selectedGroup = group }
+        val attentionCount = checks.count { it.status.needsAttention || it.status == DiagnosticStatus.NOT_CONFIGURED }
+        PaCard {
+            PaIconTile(Icons.Outlined.MonitorHeart, PaTone.GOLD, 64.dp)
+            Text(if (attentionCount > 0) "Cần kiểm tra $attentionCount mục" else "Kết quả kiểm tra",
+                style = MaterialTheme.typography.titleLarge)
+            PaBadge(if (state.listeningReady) "Sẵn sàng lắng nghe" else "Chưa sẵn sàng", !state.listeningReady)
+        }
+        Text("Kết quả kiểm tra", style = MaterialTheme.typography.titleMedium)
+        PaCard(padding = 0.dp) {
+            sections.forEach { (group, icon, items) ->
+                val summary = items.firstOrNull { it.status == DiagnosticStatus.ERROR }
+                    ?: items.firstOrNull { it.status.needsAttention || it.status == DiagnosticStatus.NOT_CONFIGURED }
+                    ?: items.first()
+                SettingsItem(icon, group.label, "${summary.status.label} · ${summary.reason}") { selectedGroup = group }
+            }
         }
         if (backLabel != "Quay lại") PrimaryButton(backLabel, onBack)
         TextButton(onClick = {
@@ -362,7 +406,7 @@ private fun DiagnosticRow(title: String, status: DiagnosticStatus, reason: Strin
         } else {
             val (icon, color) = when (status) {
                 DiagnosticStatus.READY -> Icons.Outlined.CheckCircle to MaterialTheme.colorScheme.primary
-                DiagnosticStatus.WARNING -> Icons.Outlined.Warning to WarningAmber
+                DiagnosticStatus.WARNING -> Icons.Outlined.Warning to MaterialTheme.colorScheme.tertiary
                 DiagnosticStatus.ERROR -> Icons.Outlined.Error to MaterialTheme.colorScheme.error
                 else -> Icons.Outlined.Info to MaterialTheme.colorScheme.onSurfaceVariant
             }
@@ -386,7 +430,7 @@ fun SubscriptionScreen(
     val signInBusy by viewModel.signInBusy.collectAsState()
     val deletionInProgress by viewModel.deletionInProgress.collectAsState()
     val supportInProgress by viewModel.supportInProgress.collectAsState()
-    var confirmDeletion by remember { mutableStateOf(false) }
+    var confirmDeletion by rememberSaveable { mutableStateOf(false) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var chooseSupportTopic by rememberSaveable { mutableStateOf(false) }
     var terms by rememberSaveable { mutableStateOf(false) }
@@ -406,12 +450,18 @@ fun SubscriptionScreen(
     ) {
         PaymentAlertTopBar(if (accountOnly) "Tài khoản" else "Gói sử dụng", onBack)
         if (accountOnly && signedIn) {
-            ListItem(
+            PaCard(padding = 0.dp) { ListItem(
                 headlineContent = { Text(state.accountName?.takeIf(String::isNotBlank) ?: "Tài khoản Google") },
                 supportingContent = state.accountEmail?.let { email -> { Text(email) } },
                 leadingContent = { SettingsIcon(Icons.Outlined.AccountCircle) },
             )
-            SettingsItem(Icons.Outlined.AddCircle, "Gói sử dụng", state.planStatusLabel, onPlan)
+            }
+            PaHero {
+                Text(state.planStatusLabel, style = MaterialTheme.typography.titleLarge)
+                if (state.entitlementActive) state.entitlementDaysRemaining?.let { Text("Còn $it ngày sử dụng") }
+                state.currentPlanExpiry?.let { Text("Có hiệu lực đến $it") }
+                Button(onClick = onPlan) { Text("Xem gói sử dụng") }
+            }
             if (!syncing) {
                 SettingsItem(Icons.Outlined.Refresh, "Trạng thái đồng bộ", state.backendReading?.reason,
                     viewModel::syncEntitlementFromServer)
@@ -427,18 +477,14 @@ fun SubscriptionScreen(
             } else if (deletionInProgress) Text("Đang gửi yêu cầu xóa…")
         }
         if (!accountOnly) {
-            Card(
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            PaHero {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         SettingsIcon(Icons.Outlined.AddCircle)
                         Text("PaymentAlert Plus", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(state.planStatusLabel)
-                    state.entitlementDaysRemaining?.let { Text("Còn $it ngày sử dụng") }
-                    if (state.entitlementState != EntitlementState.ENTITLEMENT_UNKNOWN) {
+                    if (state.entitlementActive) state.entitlementDaysRemaining?.let { Text("Còn $it ngày sử dụng") }
+                    if (state.entitlementActive) {
                         state.prefs.entitlement.validUntilUtcMs?.let { expiry ->
                             val date = java.time.Instant.ofEpochMilli(expiry)
                                 .atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate()
@@ -451,7 +497,6 @@ fun SubscriptionScreen(
                             Text(if (syncing) "Đang đồng bộ thông tin tài khoản." else "Cập nhật trạng thái gói")
                         }
                     }
-                }
             }
             Text("Đọc thông báo tiền đến bằng giọng Việt ngoại tuyến từ ngân hàng đã hỗ trợ.")
             if (manageSubscription) {

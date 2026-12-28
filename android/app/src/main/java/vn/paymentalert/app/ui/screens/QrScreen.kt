@@ -8,7 +8,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,12 +22,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.ContentScale
@@ -70,12 +70,14 @@ internal fun QrScreen(prefs: AppPreferences, viewModel: MainViewModel, onBack: (
     BackHandler(fullScreen && bitmap != null) { fullScreen = false }
     if (fullScreen && bitmap != null) {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
-            PaymentAlertTopBar("Mã QR nhận tiền", { fullScreen = false })
+            PaymentAlertTopBar("Hiển thị mã QR", { fullScreen = false })
+            PaWordmark(Modifier.align(Alignment.CenterHorizontally))
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Image(bitmap.asImageBitmap(), "Mã QR nhận tiền toàn màn hình",
+                Image(bitmap.asImageBitmap(), "Quét mã QR nhận tiền",
                     Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(16.dp)).padding(16.dp),
                     contentScale = ContentScale.Fit)
             }
+            OutlinedButton(onClick = { fullScreen = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Đóng") }
         }
         return
     }
@@ -93,8 +95,10 @@ internal fun QrScreen(prefs: AppPreferences, viewModel: MainViewModel, onBack: (
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PaymentAlertTopBar("Mã QR nhận tiền", onBack)
+        PaymentAlertTopBar("Mã QR", onBack)
         if (bitmap != null) {
+            Text("Mã QR của bạn", style = MaterialTheme.typography.headlineSmall)
+            PaBadge("Đã lưu")
             if (prefs.qrLabel.isNotBlank()) Text(prefs.qrLabel)
             if (prefs.qrAccountHint.isNotBlank()) Text(prefs.qrAccountHint)
             Image(
@@ -109,27 +113,46 @@ internal fun QrScreen(prefs: AppPreferences, viewModel: MainViewModel, onBack: (
                 Text("Đổi ảnh QR")
             }
         } else if (!image.busy) {
-            val border = MaterialTheme.colorScheme.outline
+            Text("Mã QR nhận tiền", style = MaterialTheme.typography.headlineSmall)
+            Text("Thêm ảnh QR do ngân hàng của bạn cung cấp.")
+            val cornerColor = MaterialTheme.colorScheme.primary
+            val shape = RoundedCornerShape(25.dp)
             Box(
-                Modifier.align(Alignment.CenterHorizontally).widthIn(max = 232.dp).fillMaxWidth()
-                    .aspectRatio(1f).clickable(role = Role.Button, onClick = openPicker),
+                Modifier.fillMaxWidth().heightIn(min = 286.dp).clip(shape)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+                    .clickable(role = Role.Button, onClick = openPicker),
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(Modifier.matchParentSize()) {
-                    val inset = 1.dp.toPx()
-                    drawRoundRect(border, topLeft = Offset(inset, inset),
-                        size = Size(size.width - 2 * inset, size.height - 2 * inset),
-                        cornerRadius = CornerRadius(16.dp.toPx()),
-                        style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))))
+                    val inset = 19.dp.toPx()
+                    val length = 28.dp.toPx()
+                    for (left in listOf(true, false)) for (top in listOf(true, false)) {
+                        val x = if (left) inset else size.width - inset
+                        val y = if (top) inset else size.height - inset
+                        val start = Offset(x, y)
+                        drawLine(cornerColor, start, Offset(x + if (left) length else -length, y), 3.dp.toPx(), StrokeCap.Round)
+                        drawLine(cornerColor, start, Offset(x, y + if (top) length else -length), 3.dp.toPx(), StrokeCap.Round)
+                    }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(12.dp)) {
-                    Icon(Icons.Outlined.QrCode, null, tint = MaterialTheme.colorScheme.primary)
-                    Icon(Icons.Outlined.Add, null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Thêm mã QR nhận tiền", style = MaterialTheme.typography.titleMedium,
+                Column(
+                    Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(Modifier.size(91.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(24.dp)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.QrCode, null, Modifier.size(52.dp), tint = cornerColor)
+                        Icon(Icons.Outlined.Add, null, Modifier.align(Alignment.BottomEnd).size(31.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape).padding(4.dp),
+                            tint = MaterialTheme.colorScheme.onPrimary)
+                    }
+                    Text("Thêm mã QR", style = MaterialTheme.typography.titleLarge)
+                    Text("Chạm để chọn ảnh từ điện thoại", style = MaterialTheme.typography.bodySmall,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
+            PaNotice("Ảnh QR được lưu trên thiết bị.")
+            PrimaryButton("Chọn ảnh QR", openPicker)
         }
         if (image.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         image.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

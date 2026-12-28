@@ -1,5 +1,14 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #23
+
+| Yêu cầu | Kiểm chứng |
+|---|---|
+| 24 mẫu Emerald Studio V2 | [Ma trận route](docs/UI_SCREEN_MATRIX.md) khớp toàn bộ ID HTML. Chưa duyệt hình ảnh. |
+| Compose native, PA Brand và chế độ sáng/tối | Kotlin Compose, AAPT2 và đối chiếu SHA-256 năm PNG trong bộ thiết kế. |
+| Lắng nghe và quyền thật | Unit test trình bày yêu cầu consent, quyền Android, kết nối listener, entitlement, nguồn đã xác minh được cài và giọng Việt. |
+| Build/lint, APK và ảnh | `BLOCKED`. [Nghiệm thu chi tiết](docs/PIPELINE_23_UI_ACCEPTANCE.md) |
+
 ## Pipeline #20
 
 | Yêu cầu | Kiểm chứng |
