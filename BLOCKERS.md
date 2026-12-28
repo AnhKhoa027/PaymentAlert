@@ -1,5 +1,12 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #23 · Blocker nghiệm thu UI
+
+| Mục | Bằng chứng còn thiếu |
+|---|---|
+| Android Gradle | AGP 8.13.2 chưa phân giải. Cơ chế phê duyệt trả `approval request failed` khi xin quyền tải. Build, lint và APK còn thiếu. |
+| Ảnh Before/After | ADB không liệt kê thiết bị. Phiên trình duyệt không có cửa sổ khả dụng. Các yêu cầu khởi động emulator và render HTML bị cơ chế phê duyệt từ chối. |
+
 ## Pipeline #20 · Blocker đang mở
 
 | Mục | Bằng chứng còn thiếu |

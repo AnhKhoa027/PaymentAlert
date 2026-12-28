@@ -1,5 +1,18 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #23 · Emerald Studio V2
+
+| Hạng mục | Lượt chạy thực tế |
+| --- | --- |
+| Tài nguyên Android | AAPT2 Android Build Tools 35.0.0 compile và link với SDK 36, exit 0. Xác minh cả 5 PNG khớp SHA-256 và kích thước byte trong manifest bộ thiết kế. |
+| Compose / JVM | Kotlin Compiler 2.3.21 với Compose compiler, JDK 21, SDK 36 và thư viện từ cache. Dùng lớp R thật từ AAPT2 và BuildConfig cho kiểm thử JVM cục bộ. JUnit 4.13.2 chạy 110 test Engine và App, tất cả đạt, gồm ba test trình bày mới. Compiler báo cảnh báo API Material3 cũ và hai cảnh báo nullability có sẵn. |
+| Gradle / lint / APK | Lệnh Gradle 8.13 với `:engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:lintDebug :app:lintRelease build` thoát 1 khi phân giải plugin `com.android.application:8.13.2`. Yêu cầu tải đủ phụ thuộc ngoài sandbox trả `approval request failed`. Chưa có APK mới, SHA-256, xác minh chữ ký hoặc biến thể có Google Services. |
+| Kiểm tra tĩnh | `git diff --check` và `node --check android/tools/ui-smoke.cjs` chạy thành công. Ma trận tài liệu khớp 24/24 ID trong HTML. |
+| Smoke và hình ảnh | ADB không thấy thiết bị. Chưa chạy smoke, chụp ảnh hoặc duyệt mẫu trên Android. [Bảng nghiệm thu](PIPELINE_23_UI_ACCEPTANCE.md) |
+
+Lượt kiểm tra tích hợp đã biên dịch lại tài nguyên bằng AAPT2, biên dịch toàn bộ mã Compose cùng test bằng JDK 21 và chạy lại 110/110 test JUnit. Không phát hiện xung đột Git hoặc dấu hiệu bí mật trong các tệp thay đổi. Gradle 8.13 thoát 1 khi `javac` đóng `gradle-core-8.13.jar` trong cache hệ thống vì `AccessDeniedException`. Lượt xin quyền chạy wrapper trả `approval request failed`. Build Gradle, lint, APK và đối chiếu hình ảnh vẫn chờ xác minh.
+
+
 ## Pipeline #20 · Nghiệm thu development
 
 | Hạng mục | Lượt chạy thực tế |

@@ -1,5 +1,5 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/brand_emerald" />
+    <item android:drawable="@color/pa_brand_forest" />
     <item android:width="144dp" android:height="144dp" android:gravity="center"
-        android:drawable="@drawable/ic_launcher_legacy" />
+        android:drawable="@drawable/pa_brand_mark" />
 </layer-list>

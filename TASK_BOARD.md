@@ -1,5 +1,13 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #23
+
+| Công việc | Trạng thái |
+|---|---|
+| CP0 · Tài liệu và map route | Đọc HTML và prompt, xác nhận 24 ID. Ảnh Before còn thiếu. |
+| CP1–CP5 · UI Android | Có thay đổi mã nguồn, resource và test trình bày. Độ khớp UI chờ kiểm tra hình ảnh. |
+| CP6 · Build, APK và nghiệm thu | `BLOCKED` bởi AGP và môi trường hình ảnh. [Báo cáo](docs/PIPELINE_23_UI_ACCEPTANCE.md) |
+
 ## Pipeline #20
 
 | Task | Trạng thái và bằng chứng |
