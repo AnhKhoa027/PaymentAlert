@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -86,7 +87,12 @@ private fun PeriodOptions(options: List<TransactionPeriod>, selected: Transactio
 }
 
 @Composable
-internal fun TransactionsScreen(state: MainUiState, viewModel: MainViewModel) {
+internal fun TransactionsScreen(
+    state: MainUiState,
+    viewModel: MainViewModel,
+    sessionId: String? = null,
+    onBack: (() -> Unit)? = null,
+) {
     var query by rememberSaveable { mutableStateOf("") }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var showBanks by rememberSaveable { mutableStateOf(false) }
@@ -94,14 +100,18 @@ internal fun TransactionsScreen(state: MainUiState, viewModel: MainViewModel) {
     var period by rememberSaveable { mutableStateOf(TransactionPeriod.ALL) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var confirmExport by rememberSaveable { mutableStateOf(false) }
     val masked = state.prefs.privacyModeEnabled
     val today = LocalDate.now(vietnamZone)
-    val banks = remember(state.transactions, state.banks) {
-        state.transactions.map { it.bankId }.distinct().sortedBy(state::bankName)
+    val records = remember(state.transactions, sessionId) {
+        if (sessionId == null) state.transactions else state.transactions.forMerchantSession(sessionId)
     }
-    val groups = remember(state.transactions, state.banks, today, period, bankId, query, masked) {
+    val banks = remember(records, state.banks) {
+        records.map { it.bankId }.distinct().sortedBy(state::bankName)
+    }
+    val groups = remember(records, state.banks, today, period, bankId, query, masked) {
         val term = query.trim()
-        state.transactions.filter { tx ->
+        records.filter { tx ->
             (bankId == null || tx.bankId == bankId) && period.includes(tx.day(), today) &&
                 (term.isBlank() || state.bankName(tx.bankId).contains(term, ignoreCase = true) ||
                     tx.bankId.contains(term, ignoreCase = true) ||
@@ -111,11 +121,12 @@ internal fun TransactionsScreen(state: MainUiState, viewModel: MainViewModel) {
     }
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            PaymentAlertTopBar("Lịch sử") {
+            PaymentAlertTopBar(if (sessionId == null) "Lịch sử" else "Giao dịch của ca", onBack) {
+                PaIconButton(Icons.Outlined.Download, "Xuất lịch sử CSV") { confirmExport = true }
                 IconButton(onClick = {
                     showSearch = !showSearch
                     if (!showSearch) query = ""
@@ -125,9 +136,21 @@ internal fun TransactionsScreen(state: MainUiState, viewModel: MainViewModel) {
                 }
             }
         }
+        item {
+            PaCard {
+                val amount = if (sessionId == null) state.stats.today.totalAmountVnd else records.sumOf { it.amountVnd }
+                val count = if (sessionId == null) state.stats.today.transactionCount else records.size
+                Text(if (sessionId == null) "Hôm nay" else "Tổng của ca", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(CurrencyFormat.formatVnd(amount, masked), Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge)
+                    PaBadge("$count giao dịch")
+                }
+            }
+        }
         if (showSearch) item {
             OutlinedTextField(
-                query, { query = it }, Modifier.fillMaxWidth(),
+                query, { query = it.take(120) }, Modifier.fillMaxWidth(),
                 label = { Text("Tìm giao dịch") }, singleLine = true,
             )
         }
@@ -152,7 +175,8 @@ internal fun TransactionsScreen(state: MainUiState, viewModel: MainViewModel) {
             }
         }
     }
-    state.transactions.firstOrNull { it.id == selectedId }?.let { tx ->
+    if (confirmExport) ConfirmHistoryExport({ confirmExport = false }, viewModel::shareCsvExport)
+    records.firstOrNull { it.id == selectedId }?.let { tx ->
         AlertDialog(
             onDismissRequest = { selectedId = null; confirmDelete = false },
             title = { Text(if (confirmDelete) "Xóa giao dịch?" else state.bankName(tx.bankId)) },
@@ -198,26 +222,39 @@ internal fun StatisticsScreen(state: MainUiState) {
         else -> stats.last7Days
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         PaymentAlertTopBar("Thống kê")
         PeriodOptions(listOf(TransactionPeriod.TODAY, TransactionPeriod.YESTERDAY, TransactionPeriod.WEEK, TransactionPeriod.MONTH), period) { period = it }
-        BalanceSummaryCard(CurrencyFormat.formatVnd(total.totalAmountVnd, masked), total.transactionCount, "Tổng tiền ghi nhận")
-        Text("Xu hướng", style = MaterialTheme.typography.titleMedium)
+        BalanceSummaryCard(CurrencyFormat.formatVnd(total.totalAmountVnd, masked), total.transactionCount,
+            "Tổng thông báo tiền đến · ${period.label}")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PaCard(Modifier.weight(1f), padding = 13.dp) {
+                Text("Số giao dịch", style = MaterialTheme.typography.bodySmall)
+                Text(total.transactionCount.toString(), style = MaterialTheme.typography.titleLarge)
+            }
+            PaCard(Modifier.weight(1f), padding = 13.dp) {
+                Text("Trung bình/ngày", style = MaterialTheme.typography.bodySmall)
+                Text(CurrencyFormat.formatVnd(total.totalAmountVnd / period.days(today).size.coerceAtLeast(1), masked),
+                    style = MaterialTheme.typography.titleLarge)
+            }
+        }
+        Text("Theo ngày", style = MaterialTheme.typography.titleMedium)
         when {
             masked -> EmptyState("Số tiền đang được ẩn.")
             transactions.isEmpty() -> EmptyState("Chưa có dữ liệu.")
             else -> {
                 val amounts = remember(transactions) { transactions.groupBy { it.day() }.mapValues { (_, items) -> items.sumOf { it.amountVnd } } }
                 val points = period.days(today).map { it to (amounts[it] ?: 0L) }
-                IncomeTrend(points)
+                PaCard { IncomeTrend(points) }
             }
         }
         Text("Theo ngân hàng", style = MaterialTheme.typography.titleMedium)
         if (stats.byBank.isEmpty()) EmptyState("Chưa có dữ liệu.")
         stats.byBank.forEach { bank ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                PaBankLogo(bank.bankId, 37.dp)
                 Text(state.bankName(bank.bankId), Modifier.weight(1f))
                 Text(CurrencyFormat.formatVnd(bank.totalAmountVnd, masked), style = MaterialTheme.typography.titleMedium)
             }

@@ -1,5 +1,23 @@
 package vn.paymentalert.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,9 +34,6 @@ import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -50,6 +65,7 @@ import vn.paymentalert.app.ui.screens.GuidedSetupScreen
 import vn.paymentalert.app.ui.screens.OrderMatchScreen
 import vn.paymentalert.app.ui.screens.QrScreen
 import vn.paymentalert.app.ui.screens.SettingsScreen
+import vn.paymentalert.app.ui.screens.SettingsPage
 import vn.paymentalert.app.ui.screens.StatisticsScreen
 import vn.paymentalert.app.ui.screens.SubscriptionScreen
 import vn.paymentalert.app.ui.screens.TransactionsScreen
@@ -63,6 +79,7 @@ private enum class AppRoute(val tabLabel: String? = null, val tabIcon: ImageVect
     BANKS,
     DIAGNOSTICS,
     ORDER_MATCH,
+    SHIFT_HISTORY,
     SUBSCRIPTION,
     ACCOUNT,
     QR,
@@ -155,7 +172,10 @@ private fun PaymentAlertShell(
     var route by rememberSaveable { mutableStateOf(AppRoute.HOME) }
     var previousRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
     var planFromAccount by rememberSaveable { mutableStateOf(false) }
-    val showBottomBar = route.tabLabel != null
+    val holder = rememberSaveableStateHolder()
+    var shiftHistoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    val showBottomBar = route.tabLabel != null && (route != AppRoute.SETTINGS || settingsPage == null)
     val navigateToDetails: (AppRoute) -> Unit = { destination ->
         previousRoute = route
         route = destination
@@ -166,7 +186,7 @@ private fun PaymentAlertShell(
             planFromAccount = false
         } else route = previousRoute
     }
-    BackHandler(enabled = !showBottomBar, onBack = goBack)
+    BackHandler(enabled = route.tabLabel == null, onBack = goBack)
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -175,42 +195,54 @@ private fun PaymentAlertShell(
         },
     ) { padding ->
         Box(modifier = Modifier.padding(padding)) {
-            when (route) {
-                AppRoute.HOME -> HomeScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    onSetup = { navigateToDetails(if (state.onboardingAccount) AppRoute.DIAGNOSTICS else AppRoute.ACCOUNT) },
-                    onOrderMatch = { navigateToDetails(AppRoute.ORDER_MATCH) },
-                    onSubscription = { navigateToDetails(AppRoute.SUBSCRIPTION) },
-                    onQr = { navigateToDetails(AppRoute.QR) },
-                    onHistory = { route = AppRoute.TRANSACTIONS },
-                    onAccount = { navigateToDetails(AppRoute.ACCOUNT) },
-                )
-                AppRoute.TRANSACTIONS -> TransactionsScreen(state = state, viewModel = viewModel)
-                AppRoute.STATISTICS -> StatisticsScreen(state = state)
-                AppRoute.SETTINGS -> SettingsScreen(
-                    state = state,
-                    viewModel = viewModel,
-                    onNavigateBanks = { navigateToDetails(AppRoute.BANKS) },
-                    onNavigateDiagnostics = { navigateToDetails(AppRoute.DIAGNOSTICS) },
-                    onNavigateSubscription = { navigateToDetails(AppRoute.SUBSCRIPTION) },
-                    onNavigateQr = { navigateToDetails(AppRoute.QR) },
-                    onNavigateAccount = { navigateToDetails(AppRoute.ACCOUNT) },
-                    onNavigateHome = { route = AppRoute.HOME },
-                    onNavigateTransactions = { route = AppRoute.TRANSACTIONS },
-                )
-                AppRoute.BANKS -> BanksScreen(state = state, viewModel = viewModel, onBack = goBack)
-                AppRoute.DIAGNOSTICS -> DiagnosticsScreen(state = state, viewModel = viewModel, onBack = goBack)
-                AppRoute.ORDER_MATCH -> OrderMatchScreen(
-                    viewModel = viewModel, masked = state.prefs.privacyModeEnabled, onBack = goBack,
-                )
-                AppRoute.SUBSCRIPTION -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack)
-                AppRoute.ACCOUNT -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack, accountOnly = true,
-                    onPlan = {
-                        planFromAccount = true
-                        route = AppRoute.SUBSCRIPTION
-                    })
-                AppRoute.QR -> QrScreen(state.prefs, viewModel, goBack)
+            holder.SaveableStateProvider(route.name) {
+                when (route) {
+                    AppRoute.HOME -> HomeScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        onSetup = { navigateToDetails(if (state.onboardingAccount) AppRoute.DIAGNOSTICS else AppRoute.ACCOUNT) },
+                        onOrderMatch = { navigateToDetails(AppRoute.ORDER_MATCH) },
+                        onSubscription = { navigateToDetails(AppRoute.SUBSCRIPTION) },
+                        onQr = { navigateToDetails(AppRoute.QR) },
+                        onHistory = { route = AppRoute.TRANSACTIONS },
+                        onAccount = { navigateToDetails(AppRoute.ACCOUNT) },
+                    )
+                    AppRoute.TRANSACTIONS -> TransactionsScreen(state = state, viewModel = viewModel)
+                    AppRoute.STATISTICS -> StatisticsScreen(state = state)
+                    AppRoute.SETTINGS -> SettingsScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        page = settingsPage,
+                        onPage = { settingsPage = it },
+                        onNavigateBanks = { navigateToDetails(AppRoute.BANKS) },
+                        onNavigateDiagnostics = { navigateToDetails(AppRoute.DIAGNOSTICS) },
+                        onNavigateSubscription = { navigateToDetails(AppRoute.SUBSCRIPTION) },
+                        onNavigateQr = { navigateToDetails(AppRoute.QR) },
+                        onNavigateAccount = { navigateToDetails(AppRoute.ACCOUNT) },
+                        onNavigateMatch = { navigateToDetails(AppRoute.ORDER_MATCH) },
+                        onNavigateShiftHistory = { sessionId ->
+                            shiftHistoryId = sessionId
+                            navigateToDetails(AppRoute.SHIFT_HISTORY)
+                        },
+                        onNavigateHome = { route = AppRoute.HOME },
+                        onNavigateTransactions = { route = AppRoute.TRANSACTIONS },
+                    )
+                    AppRoute.BANKS -> BanksScreen(state = state, viewModel = viewModel, onBack = goBack)
+                    AppRoute.DIAGNOSTICS -> DiagnosticsScreen(state = state, viewModel = viewModel, onBack = goBack)
+                    AppRoute.ORDER_MATCH -> OrderMatchScreen(
+                        viewModel = viewModel, masked = state.prefs.privacyModeEnabled, onBack = goBack,
+                    )
+                    AppRoute.SHIFT_HISTORY -> shiftHistoryId?.let {
+                        TransactionsScreen(state, viewModel, sessionId = it, onBack = goBack)
+                    }
+                    AppRoute.SUBSCRIPTION -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack)
+                    AppRoute.ACCOUNT -> SubscriptionScreen(state = state, viewModel = viewModel, onBack = goBack, accountOnly = true,
+                        onPlan = {
+                            planFromAccount = true
+                            route = AppRoute.SUBSCRIPTION
+                        })
+                    AppRoute.QR -> QrScreen(state.prefs, viewModel, goBack)
+                }
             }
         }
     }
@@ -218,17 +250,34 @@ private fun PaymentAlertShell(
 
 @Composable
 private fun PaymentAlertBottomNavigation(current: AppRoute, onSelect: (AppRoute) -> Unit) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-        AppRoute.entries.forEach { tab ->
-            val label = tab.tabLabel ?: return@forEach
-            val icon = checkNotNull(tab.tabIcon)
-            NavigationBarItem(
-                selected = current == tab,
-                onClick = { onSelect(tab) },
-                icon = { Icon(icon, contentDescription = null) },
-                label = { Text(label, maxLines = 2) },
-                colors = NavigationBarItemDefaults.colors(selectedTextColor = MaterialTheme.colorScheme.primary),
-            )
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(colors.surface).windowInsetsPadding(WindowInsets.navigationBars)) {
+        HorizontalDivider(color = colors.outlineVariant)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 69.dp).padding(horizontal = 14.dp).selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppRoute.entries.forEach { tab ->
+                val label = tab.tabLabel ?: return@forEach
+                val icon = checkNotNull(tab.tabIcon)
+                val selected = current == tab
+                val tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
+                Column(
+                    Modifier.weight(1f).heightIn(min = 68.dp).selectable(
+                        selected = selected, onClick = { onSelect(tab) }, role = Role.Tab,
+                    ).padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+                ) {
+                    Box(
+                        Modifier.size(52.dp, 32.dp).then(
+                            if (selected) Modifier.background(colors.secondaryContainer, RoundedCornerShape(13.dp)) else Modifier,
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(icon, null, Modifier.size(22.dp), tint = tint) }
+                    Text(label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, color = tint)
+                }
+            }
         }
     }
 }

@@ -1,5 +1,10 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #23 · Emerald Studio V2
+
+- `PARTIALLY_COMPLETE_BLOCKED` trên `aio/job-23`, baseline `c76e29d`. Đã cập nhật Android Compose, theme sáng/tối, logo PA, splash và ảnh ngân hàng cục bộ.
+- Chưa có APK mới hoặc nghiệm thu hình ảnh. [Nghiệm thu UI](docs/PIPELINE_23_UI_ACCEPTANCE.md)
+
 ## Pipeline #20 · Firebase development
 
 - `COMPLETED_AND_VERIFIED` · Cây mã nguồn `main` cục bộ tại `a4d8490` trùng cây `ed62cab` trong bundle #19, bao gồm 40 tệp thay đổi trên nền Pipeline #18. Chi tiết kiểm thử và APK ở [TEST_RESULTS.md](docs/TEST_RESULTS.md).
