@@ -1,6 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.PaymentAlert.Starting" parent="Theme.PaymentAlert">
-        <item name="android:windowSplashScreenBackground">@color/pa_brand_forest</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/pa_launcher_foreground</item>
+        <item name="android:windowSplashScreenBackground">@color/paymentalert_logo_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/paymentalert_logo_foreground</item>
     </style>
 </resources>

@@ -1,0 +1,72 @@
+Payment Alert · Pipeline #24
+Android thay đổi so với 6df1b17
+A thêm · M sửa · D xóa
+
+M	android/app/src/main/AndroidManifest.xml
+A	android/app/src/main/java/vn/paymentalert/app/AcceptedEventSignal.kt
+M	android/app/src/main/java/vn/paymentalert/app/MainActivity.kt
+M	android/app/src/main/java/vn/paymentalert/app/PaymentAlertApplication.kt
+M	android/app/src/main/java/vn/paymentalert/app/data/remote/FirebaseSession.kt
+M	android/app/src/main/java/vn/paymentalert/app/service/PaymentNotificationListenerService.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/MainViewModel.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/ActivityScreens.kt
+A	android/app/src/main/java/vn/paymentalert/app/ui/screens/CounterMotion.kt
+A	android/app/src/main/java/vn/paymentalert/app/ui/screens/GoogleAvatar.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/GuidedSetupScreen.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/HomeScreen.kt
+A	android/app/src/main/java/vn/paymentalert/app/ui/screens/HomeTransferMotion.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/MainScreens.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/PaymentAlertComponents.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/PaymentAlertPreviews.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/QrScreen.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/SettingsScreen.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/SpeechSettings.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/screens/WelcomeScreen.kt
+M	android/app/src/main/java/vn/paymentalert/app/ui/theme/PaymentAlertTheme.kt
+A	android/app/src/main/res/drawable-nodpi/payment_alert_logo.png
+M	android/app/src/main/res/drawable/launch_background.xml
+D	android/app/src/main/res/drawable/pa_brand_mark.xml
+D	android/app/src/main/res/drawable/pa_launcher_foreground.xml
+D	android/app/src/main/res/drawable/pa_launcher_monochrome.xml
+A	android/app/src/main/res/drawable/paymentalert_logo_foreground.xml
+D	android/app/src/main/res/mipmap-anydpi-v26/pa_launcher.xml
+D	android/app/src/main/res/mipmap-anydpi-v26/pa_launcher_round.xml
+A	android/app/src/main/res/mipmap-anydpi-v26/paymentalert_launcher.xml
+A	android/app/src/main/res/mipmap-anydpi-v26/paymentalert_launcher_round.xml
+D	android/app/src/main/res/mipmap-anydpi-v33/pa_launcher.xml
+D	android/app/src/main/res/mipmap-anydpi-v33/pa_launcher_round.xml
+D	android/app/src/main/res/mipmap-hdpi/pa_launcher.png
+D	android/app/src/main/res/mipmap-hdpi/pa_launcher_round.png
+A	android/app/src/main/res/mipmap-hdpi/paymentalert_launcher.png
+A	android/app/src/main/res/mipmap-hdpi/paymentalert_launcher_round.png
+D	android/app/src/main/res/mipmap-mdpi/pa_launcher.png
+D	android/app/src/main/res/mipmap-mdpi/pa_launcher_round.png
+A	android/app/src/main/res/mipmap-mdpi/paymentalert_launcher.png
+A	android/app/src/main/res/mipmap-mdpi/paymentalert_launcher_round.png
+D	android/app/src/main/res/mipmap-xhdpi/pa_launcher.png
+D	android/app/src/main/res/mipmap-xhdpi/pa_launcher_round.png
+A	android/app/src/main/res/mipmap-xhdpi/paymentalert_launcher.png
+A	android/app/src/main/res/mipmap-xhdpi/paymentalert_launcher_round.png
+D	android/app/src/main/res/mipmap-xxhdpi/pa_launcher.png
+D	android/app/src/main/res/mipmap-xxhdpi/pa_launcher_round.png
+A	android/app/src/main/res/mipmap-xxhdpi/paymentalert_launcher.png
+A	android/app/src/main/res/mipmap-xxhdpi/paymentalert_launcher_round.png
+D	android/app/src/main/res/mipmap-xxxhdpi/pa_launcher.png
+D	android/app/src/main/res/mipmap-xxxhdpi/pa_launcher_round.png
+A	android/app/src/main/res/mipmap-xxxhdpi/paymentalert_launcher.png
+A	android/app/src/main/res/mipmap-xxxhdpi/paymentalert_launcher_round.png
+M	android/app/src/main/res/values-v31/themes.xml
+D	android/app/src/main/res/values/pa_brand_colors.xml
+A	android/app/src/main/res/values/paymentalert_logo_colors.xml
+M	android/app/src/main/res/values/strings.xml
+A	android/app/src/test/java/vn/paymentalert/app/BrandAssetTest.kt
+A	android/app/src/test/java/vn/paymentalert/app/CounterMotionPresentationTest.kt
+A	android/app/src/test/java/vn/paymentalert/app/HomeTransferMotionTest.kt
+
+Báo cáo và bằng chứng bàn giao
+artifacts/p24/TEST_RESULTS.md
+artifacts/p24/UI_ACCEPTANCE.md
+artifacts/p24/UI_SCREEN_MATRIX.md
+artifacts/p24/PaymentAlert-P24-android.patch
+artifacts/p24/PaymentAlert-P24-motion-fix-preview-debug.apk
+artifacts/p24/retest/

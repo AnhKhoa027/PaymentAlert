@@ -67,6 +67,8 @@ data class MainUiState(
     val notificationConsentGranted: Boolean = false,
     val accountName: String? = null,
     val accountEmail: String? = null,
+    val accountPhotoUrl: String? = null,
+    val accountUid: String? = null,
     val setupStep: SetupStep? = null,
     val prefs: AppPreferences = AppPreferences(),
     val transactions: List<RecordedTransaction> = emptyList(),
@@ -110,6 +112,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val deletionInProgress = _deletionInProgress.asStateFlow()
     private val _supportInProgress = MutableStateFlow(false)
     val supportInProgress = _supportInProgress.asStateFlow()
+    internal val acceptedEvents = app.acceptedEvents
     private val localQrImage = LocalQrImage(app)
     private val qrImageLock = Mutex()
     private val _qrImage = MutableStateFlow(QrImageState())
@@ -140,6 +143,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             notificationConsentGranted = prefs.notificationConsentFor(uid),
             accountName = accountName,
             accountEmail = accountEmail,
+            accountPhotoUrl = app.session.accountPhotoUrl(uid),
+            accountUid = uid,
             setupStep = uid?.let(prefs.setupByAccount::get),
             prefs = prefs,
             transactions = txs,

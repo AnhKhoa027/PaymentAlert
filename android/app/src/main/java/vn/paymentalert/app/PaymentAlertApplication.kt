@@ -16,8 +16,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -43,6 +46,7 @@ import vn.paymentalert.app.data.remote.EntitlementApiClient
 import vn.paymentalert.app.data.remote.FirebaseSession
 import vn.paymentalert.engine.model.EntitlementSnapshot
 import vn.paymentalert.engine.model.AnnouncementStatus
+import vn.paymentalert.engine.model.PipelineResult
 import vn.paymentalert.app.service.AndroidVietnameseTtsEngine
 import vn.paymentalert.app.service.GooglePlayBillingManager
 import vn.paymentalert.app.service.NotificationAccessHelper
@@ -82,6 +86,19 @@ class PaymentAlertApplication : Application() {
     private lateinit var accountEntitlement: AccountEntitlementCoordinator
     private val _entitlementChanges = MutableStateFlow(0L)
     internal val entitlementChanges = _entitlementChanges.asStateFlow()
+    private val _acceptedEvents = MutableSharedFlow<AcceptedEventSignal>(
+        replay = 0,
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    internal val acceptedEvents = _acceptedEvents.asSharedFlow()
+
+    internal fun notifyTransactionResult(result: PipelineResult, accountUid: String) {
+        if (session.currentUid != accountUid) return
+        val signal = result.acceptedEventSignal(accountUid) ?: return
+        _acceptedEvents.tryEmit(signal)
+    }
+
     internal data class AccountSync(val account: AccountIdentity? = null, val revision: Long = 0, val result: ApiResult<*>? = null)
     private val _accountSync = MutableStateFlow(AccountSync())
     internal val accountSync = _accountSync.asStateFlow()
