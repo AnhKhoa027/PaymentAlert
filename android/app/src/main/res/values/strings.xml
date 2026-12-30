@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PaymentAlert</string>
-    <string name="notification_listener_label">PaymentAlert – Nghe thông báo tiền đến</string>
+    <string name="app_name">Payment Alert</string>
+    <string name="notification_listener_label">Payment Alert – Nghe thông báo tiền đến</string>
 </resources>

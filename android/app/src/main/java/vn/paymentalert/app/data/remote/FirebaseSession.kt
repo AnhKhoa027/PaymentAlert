@@ -53,6 +53,11 @@ internal class FirebaseSession(context: Context) {
         return user.displayName to user.email?.takeIf { user.isEmailVerified }
     }
 
+    fun accountPhotoUrl(uid: String?): String? {
+        val user = auth?.currentUser?.takeIf { it.uid == uid } ?: return null
+        return user.photoUrl?.toString()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+    }
+
     init {
         auth?.addAuthStateListener { updateAccount() }
     }

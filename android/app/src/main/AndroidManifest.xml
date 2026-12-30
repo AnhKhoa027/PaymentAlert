@@ -16,8 +16,8 @@
     </queries>
 
     <application
-        android:icon="@mipmap/pa_launcher"
-        android:roundIcon="@mipmap/pa_launcher_round"
+        android:icon="@mipmap/paymentalert_launcher"
+        android:roundIcon="@mipmap/paymentalert_launcher_round"
         android:name=".PaymentAlertApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

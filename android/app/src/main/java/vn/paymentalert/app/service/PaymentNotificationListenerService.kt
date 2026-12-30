@@ -104,6 +104,9 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                     bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
                 )
             }
+            if (app.session.currentAccount == account) {
+                app.notifyTransactionResult(result, account.uid)
+            }
             when (result) {
                 is PipelineResult.Accepted -> {
                     val textToSpeak = result.announcementText
