@@ -1,21 +1,27 @@
 package vn.paymentalert.app.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,147 +30,182 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import vn.paymentalert.app.R
+import androidx.compose.ui.unit.sp
 import vn.paymentalert.app.data.remote.signInActionLabel
-import androidx.compose.foundation.Canvas
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
-import vn.paymentalert.app.ui.theme.LocalPaDark
-import vn.paymentalert.app.ui.theme.PaForest
-import vn.paymentalert.app.ui.theme.PaLime
+import vn.paymentalert.app.ui.theme.LocalPaColors
 
+/**
+ * P24 screen `welcome`:
+ * - Top Payment Alert brand header (40dp transparent logo + 9dp + "Payment Alert")
+ * - Centered 210dp (200dp compact) transparent logo inside 244dp (232dp compact) transparent space
+ *   NO white card, NO border, NO shadow, NO phone mockup
+ * - Headline "Tiền về,\nnghe là biết."
+ * - Two clean inline benefits (volume + shield)
+ * - Sticky bottom footer with Google Sign-In primary button + legal links + subtle preview link
+ */
 @Composable
-internal fun PaymentAlertLogo(size: androidx.compose.ui.unit.Dp = 90.dp) {
-    Image(
-        painter = painterResource(R.drawable.pa_brand_mark),
-        contentDescription = null,
-        modifier = Modifier.size(size).background(PaForest, RoundedCornerShape(if (size > 50.dp) 24.dp else 13.dp))
-            .padding(if (size > 50.dp) 11.dp else 6.dp),
-    )
-}
-
-@Composable
-internal fun PaWordmark(modifier: Modifier = Modifier) {
-    val accent = if (LocalPaDark.current) PaLime else MaterialTheme.colorScheme.primary
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-        PaymentAlertLogo(42.dp)
-        Text(
-            buildAnnotatedString {
-                append("Payment")
-                withStyle(SpanStyle(color = accent)) {
-                    append("Alert")
-                }
-            },
-            style = MaterialTheme.typography.titleLarge,
-        )
-    }
-}
-
-@Composable
-internal fun WelcomeScreen(modifier: Modifier, signInBusy: Boolean, onSignIn: () -> Unit, onPreview: () -> Unit) {
+internal fun WelcomeScreen(
+    modifier: Modifier = Modifier,
+    signInBusy: Boolean,
+    onSignIn: () -> Unit,
+    onPreview: () -> Unit,
+) {
     var legal by rememberSaveable { mutableStateOf<LegalTopic?>(null) }
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    val compact = isCompactWidth()
+    val hPad = screenHorizontalPadding()
+    val colors = MaterialTheme.colorScheme
+    val paColors = LocalPaColors.current
+    val logoSize = if (compact) 200.dp else 210.dp
+    val artHeight = if (compact) 232.dp else 244.dp
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.background),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Column(
-            Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
+            Modifier
+                .weight(1f)
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = hPad, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            PaWordmark()
+            PaWordmark(logoSize = 40.dp, compact = compact)
             Box(
-                Modifier.fillMaxWidth().heightIn(min = 280.dp).clip(RoundedCornerShape(30.dp)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(artHeight),
+                contentAlignment = Alignment.Center,
             ) {
-                Canvas(Modifier.matchParentSize()) {
-                    val center = Offset(size.width * .52f, size.height * .37f)
-                    drawRect(Brush.radialGradient(
-                        listOf(Color(0xFF268E74), Color(0xFF12604E), Color(0xFF0C3B34)), center, size.width * .73f,
-                    ))
-                    drawCircle(PaLime.copy(alpha = .38f), 100.dp.toPx(), style = Stroke(1.dp.toPx()))
-                    drawCircle(PaLime.copy(alpha = .20f), 133.5.dp.toPx(), style = Stroke(1.dp.toPx()))
-                }
-                Text("Giọng Việt", Modifier.align(Alignment.TopEnd).padding(18.dp),
-                    style = MaterialTheme.typography.labelMedium, color = PaLime)
-                Box(Modifier.align(Alignment.TopCenter).padding(top = 70.dp).rotate(-8f)) { PaymentAlertLogo() }
-                PaWave(Modifier.align(Alignment.TopCenter).padding(top = 83.dp).size(230.dp, 71.dp).alpha(.45f))
-                Surface(
-                    Modifier.align(Alignment.BottomStart).padding(start = 28.dp, bottom = 29.dp, end = 16.dp),
-                    color = Color(0xFFFAFFF9), contentColor = Color(0xFF0B7658), shape = RoundedCornerShape(18.dp),
+                PaymentAlertLogo(size = logoSize)
+            }
+            Text(
+                text = "Tiền về,\nnghe là biết.",
+                modifier = Modifier.semantics { heading() },
+                fontSize = if (compact) 35.sp else 39.sp,
+                lineHeight = if (compact) 38.sp else 42.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1.4).sp,
+                color = colors.onBackground,
+            )
+            Text(
+                text = "Nghe thông báo chuyển khoản bằng tiếng Việt, không cần mở điện thoại liên tục.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                lineHeight = 22.sp,
+            )
+            Spacer(Modifier.height(4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                WelcomeBenefit(Icons.AutoMirrored.Outlined.VolumeUp, "Thông báo bằng giọng đọc")
+                WelcomeBenefit(Icons.Outlined.Shield, "Lịch sử lưu trên điện thoại")
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(colors.background),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+            Column(
+                Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = hPad, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PrimaryButton(
+                    label = if (signInBusy) "Đang đăng nhập…" else signInActionLabel(LocalContext.current),
+                    onClick = onSignIn,
+                    enabled = !signInBusy,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Outlined.CheckCircle, null, Modifier.size(24.dp))
-                        Column {
-                            Text("Tiền đến · Minh họa", style = MaterialTheme.typography.bodySmall)
-                            Text("Thông báo tiền đến", style = MaterialTheme.typography.titleMedium)
-                        }
-                    }
+                    Text(
+                        "Điều khoản",
+                        modifier = Modifier
+                            .clickable(role = Role.Button) { legal = LegalTopic.TERMS }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        fontSize = 11.sp,
+                        color = colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text("·", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                    Text(
+                        "Chính sách quyền riêng tư",
+                        modifier = Modifier
+                            .clickable(role = Role.Button) { legal = LegalTopic.PRIVACY }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        fontSize = 11.sp,
+                        color = colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
                 }
-            }
-            Column(Modifier.semantics(mergeDescendants = true) { heading() }) {
-                val headline = MaterialTheme.typography.headlineLarge
-                Text("Tiền về.", style = headline)
-                Text("Nghe là biết.", style = headline, color = MaterialTheme.colorScheme.primary)
-            }
-            Text("Rảnh tay bán hàng, nghe thông báo tiền đến rõ ràng bằng tiếng Việt.",
-                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            WelcomeBenefit(Icons.AutoMirrored.Outlined.VolumeUp, "Nghe ngay thông báo", "Không cần nhìn điện thoại liên tục.")
-            WelcomeBenefit(Icons.Outlined.Security, "Dữ liệu trên thiết bị", "Bạn kiểm soát nguồn và quyền truy cập.")
-            PrimaryButton(if (signInBusy) "Đang đăng nhập…" else signInActionLabel(LocalContext.current), onSignIn, !signInBusy)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                TextButton(onClick = { legal = LegalTopic.TERMS }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Điều khoản", textAlign = TextAlign.Center)
+                TextButton(
+                    onClick = onPreview,
+                    enabled = !signInBusy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        "Xem trước ứng dụng",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = paColors.accentGreen,
+                    )
                 }
-                TextButton(onClick = { legal = LegalTopic.PRIVACY }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text("Quyền riêng tư", textAlign = TextAlign.Center)
-                }
-            }
-            TextButton(onClick = onPreview, enabled = !signInBusy, modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
-                Text("Xem trước ứng dụng")
             }
         }
     }
+
     legal?.let { LegalDialog(it) { legal = null } }
 }
 
 @Composable
-private fun WelcomeBenefit(icon: ImageVector, title: String, description: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically) {
-        PaIconTile(icon)
-        Column {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+private fun WelcomeBenefit(icon: ImageVector, label: String) {
+    val paColors = LocalPaColors.current
+    val colors = MaterialTheme.colorScheme
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(19.dp), tint = paColors.accentGreen)
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            color = colors.onBackground,
+            fontWeight = FontWeight.Normal,
+        )
     }
 }
 
 internal enum class LegalTopic(val title: String, val summary: String) {
-    TERMS("Điều khoản sử dụng",
-        "PaymentAlert hỗ trợ theo dõi thông báo chuyển khoản. Hãy đối chiếu giao dịch trong ứng dụng ngân hàng."),
-    PRIVACY("Chính sách quyền riêng tư",
-        "Thông báo ngân hàng và lịch sử giao dịch được xử lý trên thiết bị. Bạn chủ động cấp quyền và có thể thu hồi trong Cài đặt."),
+    TERMS(
+        "Điều khoản sử dụng",
+        "Payment Alert hỗ trợ theo dõi thông báo chuyển khoản. Hãy đối chiếu giao dịch trong ứng dụng ngân hàng.",
+    ),
+    PRIVACY(
+        "Chính sách quyền riêng tư",
+        "Thông báo ngân hàng và lịch sử giao dịch được xử lý trên thiết bị. Bạn chủ động cấp quyền và có thể thu hồi trong Cài đặt.",
+    ),
 }
 
 @Composable
