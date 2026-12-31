@@ -28,7 +28,7 @@ data class AppPreferences(
     val privacyModeEnabled: Boolean = false,
     val darkThemeEnabled: Boolean = false,
     val announcementsPaused: Boolean = false,
-    val activeSessionId: String? = null,
+    val announcementsPausedByUid: Map<String, Boolean> = emptyMap(),
     val entitlement: EntitlementSnapshot = EntitlementSnapshot(
         state = EntitlementState.TRIAL_ELIGIBLE,
         validUntilUtcMs = null,
@@ -39,6 +39,8 @@ data class AppPreferences(
     val qrAccountHint: String = "",
 ) {
     fun notificationConsentFor(uid: String?): Boolean = uid != null && uid in notificationConsentUids
+
+    fun announcementsPausedFor(uid: String?): Boolean = announcementsPausedByUid[uid] ?: announcementsPaused
 
     fun entitlementFor(uid: String?): EntitlementSnapshot =
         if (uid != null && uid == entitlementOwnerUid) entitlement
@@ -59,7 +61,7 @@ class PreferencesRepository(private val context: Context) {
         val PRIVACY_MODE = booleanPreferencesKey("privacy_mode_enabled")
         val DARK_THEME = booleanPreferencesKey("dark_theme_enabled")
         val ANNOUNCEMENTS_PAUSED = booleanPreferencesKey("announcements_paused")
-        val ACTIVE_SESSION_ID = stringPreferencesKey("active_session_id")
+        const val PAUSE_PREFIX = "announcements_paused_uid_"
         val ENTITLEMENT_OWNER = stringPreferencesKey("entitlement_owner_uid")
         val ENTITLEMENT_STATE = stringPreferencesKey("entitlement_state")
         val ENTITLEMENT_VALID_UNTIL = longPreferencesKey("entitlement_valid_until")
@@ -92,7 +94,11 @@ class PreferencesRepository(private val context: Context) {
             privacyModeEnabled = prefs[Keys.PRIVACY_MODE] ?: false,
             darkThemeEnabled = prefs[Keys.DARK_THEME] ?: false,
             announcementsPaused = prefs[Keys.ANNOUNCEMENTS_PAUSED] ?: false,
-            activeSessionId = prefs[Keys.ACTIVE_SESSION_ID],
+            announcementsPausedByUid = prefs.asMap().mapNotNull { (key, value) ->
+                if (key.name.startsWith(Keys.PAUSE_PREFIX) && value is Boolean) {
+                    key.name.removePrefix(Keys.PAUSE_PREFIX) to value
+                } else null
+            }.toMap(),
             entitlement = EntitlementSnapshot(
                 state = parsedState,
                 validUntilUtcMs = prefs[Keys.ENTITLEMENT_VALID_UNTIL],
@@ -156,15 +162,8 @@ class PreferencesRepository(private val context: Context) {
         context.appPreferencesDataStore.edit { it[Keys.DARK_THEME] = enabled }
     }
 
-    suspend fun setAnnouncementsPaused(paused: Boolean) {
-        context.appPreferencesDataStore.edit { it[Keys.ANNOUNCEMENTS_PAUSED] = paused }
-    }
-
-    suspend fun setActiveSessionId(sessionId: String?) {
-        context.appPreferencesDataStore.edit {
-            if (sessionId == null) it.remove(Keys.ACTIVE_SESSION_ID)
-            else it[Keys.ACTIVE_SESSION_ID] = sessionId
-        }
+    suspend fun setAnnouncementsPaused(uid: String, paused: Boolean) {
+        context.appPreferencesDataStore.edit { it[booleanPreferencesKey("${Keys.PAUSE_PREFIX}$uid")] = paused }
     }
 
     suspend fun updateEntitlementCache(uid: String, snapshot: EntitlementSnapshot, isCurrent: () -> Boolean) {

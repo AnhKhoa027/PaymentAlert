@@ -1,5 +1,27 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #27 · Notification Engine
+
+**`IMPLEMENTATION_COMPLETE_EXTERNAL_VALIDATION_REQUIRED`**
+
+Cây làm việc bắt đầu tại `05335dc` trên `aio/job-27`. Môi trường kiểm thử dùng Gradle 8.13 ngoại tuyến, JDK 21, SDK 36, Node 22 và Firestore Emulator 1.22.0.
+
+| Hạng mục | Kết quả |
+| --- | --- |
+| Android Full Build | `build :engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest --continue` thành công. Lint 0 lỗi, giữ số cảnh báo baseline (28 Debug, 30 Release). |
+| Android Engine | 51/51. Có kiểm tra nguồn trước nội dung, mất quyền giữa chừng, số nguyên VND, danh tính giao dịch, cạnh tranh, lỗi ghi và ranh giới nửa đêm, tháng và năm theo giờ Việt Nam. |
+| App Debug và Release JVM | 78/78 mỗi biến thể. Gồm hủy câu và bỏ callback cũ, kiểm lại nguồn trước câu chờ, tạm dừng theo UID và Motion theo thế hệ phiên và vòng đời. |
+| Android API 36, Room và luồng tích hợp | 3/3 trên AVD cô lập. Migration v1→v2, phục hồi khi mở lại Room, cạnh tranh ghi, rollback khi mất quyền, tách UID, vòng đời ca và từ fixture qua Room tới TTS test double và Accepted Event. |
+| Backend | `npm run build:prod` đạt. `npm test` đạt 54/54. |
+| Firestore Emulator và Rules | 11/11 trên project demo, gồm giới hạn đọc theo UID, từ chối client ghi entitlement và quyền với support/audit. |
+| Review mã và bảo mật độc lập | Đã rà soát và sửa điểm chặn. [Chi tiết](NOTIFICATION_ENGINE_VALIDATION.md) |
+
+Lượt AVD đầu không ghi khoản fixture vì regex hậu tố chạy khác trên Android. Probe cùng biểu thức trên JDK 21 và Android 36 cho thấy khác biệt của `\G` khi bắt đầu từ offset. Lượt sau dùng `matchAt`, ghi đúng một hàng, phát đúng một câu qua test double và đúng một Accepted Event sau hai lần gửi fixture.
+
+APK Debug preview `vn.paymentalert.app.debug`, 25.182.084 byte, chữ ký APK v2 đã xác minh. SHA-256 `38216A991C2C90632E3DCEA962E3925B45E4F373E521747D3D7BC0D0CBD66473`. Sandbox từ chối thư mục bàn giao ổ D. APK lưu ngoài worktree bằng Checkpoint Artifacts trong thư mục `PaymentAlert-Pipeline27` thuộc `%TEMP%`. Bản preview dùng cho kiểm thử cục bộ khi thiếu cấu hình Firebase development.
+
+Nghiệm thu quá trình cấp quyền, khởi động lại thiết bị thật, giọng Việt ngoại tuyến, Motion với nguồn ngân hàng được cấp phép và Firebase live tiếp tục theo [checklist](EXTERNAL_VALIDATION_CHECKLIST.md). B01 và B02 vẫn độc lập.
+
 ## Pipeline #25 · Backend development
 
 **`PARTIALLY_COMPLETE_BLOCKED`** trên `aio/job-26`, baseline `19b0560828672f81a809ecb45388267510ac15e1`. `origin/main` cục bộ là `282099c` và là tổ tiên của baseline. GitHub từ xa bị chặn kết nối, nên PR #19 và ref live chưa được xác minh. Cây `android/` và `artifacts/p24/` của baseline khớp `6d110fe`. APK Motion Fix #24 ở kho bàn giao có SHA-256 `66BF36C2BD8A7759C4733D68F1A43069D7824544AE35A609D5183BEBBA38087D`. Logo PNG khớp SHA-256 trong hồ sơ #24. [Ma trận 24 màn](../artifacts/p24/UI_SCREEN_MATRIX.md)

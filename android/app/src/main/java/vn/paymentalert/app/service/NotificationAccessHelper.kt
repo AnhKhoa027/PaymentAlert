@@ -55,17 +55,12 @@ object NotificationAccessHelper {
             val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
                 val signingInfo = info.signingInfo ?: return null
-                val signatures = if (signingInfo.hasMultipleSigners()) {
-                    signingInfo.apkContentsSigners
-                } else {
-                    signingInfo.signingCertificateHistory
-                }
-                signatures?.firstOrNull()?.toByteArray()
+                signingInfo.apkContentsSigners?.singleOrNull()?.toByteArray()
             } else {
                 @Suppress("DEPRECATION")
                 val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
                 @Suppress("DEPRECATION")
-                info.signatures?.firstOrNull()?.toByteArray()
+                info.signatures?.singleOrNull()?.toByteArray()
             }
             certBytes?.let { bytes ->
                 MessageDigest.getInstance("SHA-256").digest(bytes)

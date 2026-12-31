@@ -1,5 +1,14 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #27
+
+| Mã | Trạng thái | Bằng chứng còn thiếu |
+| --- | --- | --- |
+| B01 | EXTERNAL_VALIDATION_REQUIRED | 12 nguồn chưa có mẫu được cấp phép và cặp package–signer đã xác minh. [Theo dõi từng nguồn](docs/BANK_VERIFICATION_MATRIX.md) |
+| B02 | EXTERNAL_VALIDATION_REQUIRED | Chưa nghiệm thu Firebase development, HTTPS LAN, Caddy, ADC/IAM và Google Sign-In trên thiết bị thật. |
+| Baseline từ xa | EXTERNAL_VALIDATION_REQUIRED | GitHub bị chặn và yêu cầu mở quyền thất bại. Kho Git thiếu object `29c4552` và `a68024b`. [Đối chiếu cục bộ](docs/NOTIFICATION_ENGINE_VALIDATION.md) |
+| Thiết bị và Play | EXTERNAL_VALIDATION_REQUIRED | Quyền Android, TTS tiếng Việt ngoại tuyến, Motion và Play Billing trên thiết bị thật. [Checklist](docs/EXTERNAL_VALIDATION_CHECKLIST.md) |
+
 ## Pipeline #25 · B02 và nghiệm thu
 
 | Mục | Bằng chứng còn thiếu |

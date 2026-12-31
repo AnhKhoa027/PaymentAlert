@@ -17,13 +17,12 @@ import java.util.UUID
 
 data class PipelineContext(
     val consentGranted: Boolean,
+    val accountUid: String,
     val entitlement: EntitlementSnapshot,
     val enabledBankIds: Set<String>,
-    val activeSessionId: String?,
     val announcementsPaused: Boolean,
     val listenerConnectedAtUtcMs: Long,
     val announcementTemplate: String = AnnouncementFormatter.DEFAULT_TEMPLATE,
-    val allowExperimentalPackageOverride: Boolean = false,
     val entitlementNowUtcMs: Long? = null,
     val stillAuthorized: () -> Boolean = { true },
 )
@@ -32,10 +31,21 @@ data class NotificationText(val title: String, val text: String, val bigText: St
 
 interface TransactionStore {
     /**
-     * Atomically checks [dedupKey], inserts [transaction] + [dedupKey] + optional announcement row.
-     * Returns true if inserted, false if [dedupKey] already exists.
+     * Checks all keys and inserts the transaction and announcement atomically for the account.
      */
-    suspend fun recordIfNew(transaction: RecordedTransaction, dedupKey: String): Boolean
+    suspend fun recordIfNew(
+        accountUid: String,
+        transaction: RecordedTransaction,
+        dedupKeys: List<String>,
+        stillAuthorized: () -> Boolean,
+    ): RecordResult
+}
+
+sealed interface RecordResult {
+    data class Inserted(val transaction: RecordedTransaction) : RecordResult
+    data object Duplicate : RecordResult
+    data object Unauthorized : RecordResult
+    data object WriteFailed : RecordResult
 }
 
 /**
@@ -53,13 +63,18 @@ class NotificationProcessingPipeline(
     suspend fun process(
         payload: NotificationPayload,
         context: PipelineContext,
-        readText: (() -> NotificationText)? = null,
+        readText: (() -> NotificationText?)? = null,
     ): PipelineResult {
         val nowMs = nowProvider()
 
         // 1. Explicit informed consent gate (fail-closed before reading content).
         if (!context.consentGranted) {
             return PipelineResult.Ignored("consent_not_granted")
+        }
+        if (context.accountUid.isBlank()) return PipelineResult.Ignored("account_unavailable")
+        if (context.announcementsPaused) return PipelineResult.Ignored("announcements_paused")
+        if (payload.notificationKey.isBlank() || payload.postTimeMs <= 0) {
+            return PipelineResult.Ignored("missing_notification_identity")
         }
 
         // 2. Server-verified entitlement gate with bounded offline TTL (fail-closed before reading content).
@@ -79,7 +94,6 @@ class NotificationProcessingPipeline(
         val bank = bankRegistry.findVerifiedBank(
             packageName = payload.packageName,
             signingCertSha256 = payload.signingCertSha256,
-            allowExperimentalPackageOverride = context.allowExperimentalPackageOverride,
         ) ?: return PipelineResult.Ignored("untrusted_or_unverified_source")
 
         if (!context.enabledBankIds.contains(bank.bankId)) {
@@ -93,12 +107,21 @@ class NotificationProcessingPipeline(
             return PipelineResult.Ignored("parser_identity_mismatch")
         }
         if (!context.stillAuthorized()) return PipelineResult.Ignored("authorization_changed")
-        val notification = readText?.invoke()?.let {
-            payload.copy(title = it.title, text = it.text, bigText = it.bigText)
-        } ?: payload
+        val notification = if (readText == null) {
+            payload
+        } else {
+            val fields = readText() ?: return PipelineResult.Ignored("notification_content_unavailable")
+            payload.copy(title = fields.title, text = fields.text, bigText = fields.bigText)
+        }
+        if (listOf(notification.title, notification.text, notification.bigText.orEmpty()).any { it.length > 4_096 }) {
+            return PipelineResult.Ignored("notification_text_too_long")
+        }
         val parsed = when (val result = parser.parse(notification)) {
             is ParseResult.Ignored -> return PipelineResult.Ignored(result.reason)
             is ParseResult.Incoming -> result.transaction
+        }
+        if (parsed.bankId != bank.bankId || parsed.parserVersion != parser.parserVersion) {
+            return PipelineResult.Ignored("parser_identity_mismatch")
         }
 
         // 6. Validate strictly as confident incoming integer-VND transaction.
@@ -108,42 +131,44 @@ class NotificationProcessingPipeline(
         }
 
         // 7. Compute deterministic dedup key (never merges separate transactions solely by amount).
-        val dedupKey = DeduplicationKeyBuilder.build(validated, payload.notificationKey)
-        val shouldAnnounce = !context.announcementsPaused
+        if (validated.transactionReference.isNullOrBlank() && !bank.notificationKeyIdentifiesTransaction) {
+            return PipelineResult.Ignored("ambiguous_transaction_identity")
+        }
+        val dedupKeys = DeduplicationKeyBuilder.keys(
+            validated, payload.notificationKey, bank.notificationKeyIdentifiesTransaction,
+        )
         val record = RecordedTransaction(
             id = idProvider(),
             bankId = validated.bankId,
             amountVnd = validated.amountVnd,
             eventAtUtcMs = validated.eventAtUtcMs,
             recordedAtUtcMs = nowMs,
-            sessionId = context.activeSessionId,
+            sessionId = null,
             transactionReference = validated.transactionReference,
             maskedAccountIdentifier = validated.maskedAccountIdentifier,
             parserVersion = validated.parserVersion,
-            announcementStatus = if (shouldAnnounce) AnnouncementStatus.QUEUED else AnnouncementStatus.SKIPPED,
+            announcementStatus = AnnouncementStatus.QUEUED,
         )
 
         // 8. Atomic deduplicated persistence.
         if (!context.stillAuthorized()) return PipelineResult.Ignored("authorization_changed")
-        val inserted = store.recordIfNew(record, dedupKey)
-        if (!inserted) {
-            return PipelineResult.Duplicate(dedupKey)
+        val recorded = when (val write = store.recordIfNew(context.accountUid, record, dedupKeys, context.stillAuthorized)) {
+            is RecordResult.Inserted -> write.transaction
+            RecordResult.Duplicate -> return PipelineResult.Duplicate(dedupKeys.first())
+            RecordResult.Unauthorized -> return PipelineResult.Ignored("authorization_changed")
+            RecordResult.WriteFailed -> return PipelineResult.Ignored("transaction_write_failed")
         }
 
         // 9. Prepare speech text only if merchant announcements are active.
-        val announcementText = if (shouldAnnounce) {
-            AnnouncementFormatter.formatIncoming(
-                amountVnd = record.amountVnd,
-                bankDisplayName = bank.displayName,
-                template = context.announcementTemplate,
-            )
-        } else {
-            null
-        }
+        val announcementText = AnnouncementFormatter.formatIncoming(
+            amountVnd = recorded.amountVnd,
+            bankDisplayName = bank.displayName,
+            template = context.announcementTemplate,
+        )
 
         return PipelineResult.Accepted(
-            transaction = record,
-            dedupKey = dedupKey,
+            transaction = recorded,
+            dedupKey = dedupKeys.first(),
             announcementText = announcementText,
         )
     }

@@ -1,5 +1,14 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #27
+
+- [x] Đối chiếu baseline cục bộ #24 và #26, ghi nhận giới hạn nguồn #25 và GitHub.
+- [x] Kiểm kê 12 nguồn, kiểm tra quyền trước khi đọc nội dung và sửa nhận diện khoản giao dịch VND.
+- [x] Ghi chống trùng và phân ca theo UID, kiểm lại nguồn trước TTS, giữ thiết kế Counter Motion #24.
+- [x] Chạy build, lint, JVM, Room/Notification Engine trên AVD và hồi quy backend/Rules. Sửa các phát hiện review độc lập.
+- [x] Lưu APK Debug có SHA-256 và patch ngoài worktree.
+- [ ] Nghiệm thu ngân hàng, thiết bị thật, Firebase dev và Play Billing. [Checklist](docs/EXTERNAL_VALIDATION_CHECKLIST.md)
+
 ## Pipeline #25
 
 | Công việc | Trạng thái |
