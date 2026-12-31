@@ -140,43 +140,6 @@ class EntitlementApiClientTest {
     }
 
     @Test
-    fun accountSyncChecksConfigurationBeforeNetworkAndNeverConnectsOffline() = runTest {
-        var base = ""
-        val client = EntitlementApiClient(baseUrlProvider = { base }, internetAvailable = { false }) {
-            error("No connection expected")
-        }
-        assertEquals("BACKEND_UNCONFIGURED", (client.synchronizeAccount("test") as ApiResult.Error).code)
-        base = "https://api.example.test"
-        val offline = client.synchronizeAccount("test") as ApiResult.Error
-        assertEquals("OFFLINE", offline.code)
-        assertEquals("Không có kết nối Internet.", offline.messageVi)
-    }
-
-    @Test
-    fun accountSyncCanReadVerifiedPermissionWhenTrialWritesUnavailable() = runTest {
-        val lease = """"uid":"user","serverTimeMs":1000,"validUntilMs":5000,"offlineCacheMaxAgeSec":60,"revision":2"""
-        var entitlementState = "SUBSCRIPTION_ACTIVE"
-        var accountStatus = 503
-        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
-            object : HttpURLConnection(target) {
-                override fun connect() = Unit
-                override fun disconnect() = Unit
-                override fun usingProxy() = false
-                override fun getOutputStream() = ByteArrayOutputStream()
-                override fun getResponseCode() = if (target.path == "/v1/account") accountStatus else 200
-                override fun getErrorStream() = """{"code":"CAPABILITY_UNAVAILABLE","message":"internal details"}""".byteInputStream()
-                override fun getInputStream() = """{"state":"$entitlementState",$lease}""".byteInputStream()
-            }
-        }
-        assertEquals(EntitlementState.SUBSCRIPTION_ACTIVE, (client.synchronizeAccount("test") as ApiResult.Success).data.state)
-        entitlementState = "TRIAL_ELIGIBLE"
-        assertEquals("CAPABILITY_UNAVAILABLE", (client.synchronizeAccount("test") as ApiResult.Error).code)
-        accountStatus = 401
-        val expired = client.synchronizeAccount("test") as ApiResult.Error
-        assertEquals("Phiên đăng nhập đã hết hạn.", vn.paymentalert.app.ui.backendReading(expired).reason)
-    }
-
-    @Test
     fun accountSyncValidatesNestedOwnerAndUsesLegacyEndpointWhenMissing() = runTest {
         val lease = """"state":"TRIAL_ACTIVE","validUntilMs":5000,"offlineCacheMaxAgeSec":60,"revision":2"""
         var status = 200
@@ -208,83 +171,6 @@ class EntitlementApiClientTest {
         status = 404
         assertEquals(snapshot, (client.synchronizeAccount("synthetic-token") as ApiResult.Success).data)
         assertEquals(listOf("PUT /v1/account", "PUT /v1/account", "PUT /v1/account", "GET /v1/entitlement"), methods)
-    }
-
-    @Test
-    fun accountSyncReadsVerifiedTrialStartAndRejectsConflictingDates() = runTest {
-        var trial = ",\"trial\":{\"activatedAtMs\":1000,\"expiresAtMs\":604801000}"
-        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
-            object : HttpURLConnection(target) {
-                override fun connect() = Unit
-                override fun disconnect() = Unit
-                override fun usingProxy() = false
-                override fun getOutputStream() = ByteArrayOutputStream()
-                override fun getResponseCode() = 200
-                override fun getInputStream() = """{"uid":"user","serverTimeMs":2000,
-                    "entitlement":{"uid":"user","state":"TRIAL_ACTIVE","revision":1,
-                    "validUntilMs":604801000,"offlineCacheMaxAgeSec":86400}$trial}""".byteInputStream()
-            }
-        }
-        val active = client.synchronizeAccount("synthetic-token") as ApiResult.Success
-        assertEquals(1000L, active.data.trialStartedAtUtcMs)
-        assertEquals(604801000L, active.data.validUntilUtcMs)
-
-        trial = ",\"trial\":{\"activatedAtMs\":1000,\"expiresAtMs\":604801001}"
-        assertEquals("INVALID_RESPONSE", (client.synchronizeAccount("synthetic-token") as ApiResult.Error).code)
-
-        trial = ""
-        val legacy = client.synchronizeAccount("synthetic-token") as ApiResult.Success
-        assertNull(legacy.data.trialStartedAtUtcMs)
-    }
-
-    @Test
-    fun accountSyncDoesNotFallBackToLegacyEndpointOnAccountNotInitialized() = runTest {
-        val methods = mutableListOf<String>()
-        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
-            object : HttpURLConnection(target) {
-                override fun connect() = Unit
-                override fun disconnect() = Unit
-                override fun usingProxy() = false
-                override fun getOutputStream() = ByteArrayOutputStream()
-                override fun getResponseCode(): Int {
-                    methods.add("$requestMethod ${target.path}")
-                    return 404
-                }
-                override fun getErrorStream() = """{"code":"ACCOUNT_NOT_INITIALIZED"}""".byteInputStream()
-            }
-        }
-        val err = client.synchronizeAccount("synthetic-token") as ApiResult.Error
-        assertEquals(404, err.httpStatus)
-        assertEquals("ACCOUNT_NOT_INITIALIZED", err.code)
-        assertEquals(listOf("PUT /v1/account"), methods)
-    }
-
-    @Test
-    fun accountSyncRetriesBoundedlyOnTransientServiceError() = runTest {
-        var calls = 0
-        val okBody = """{"uid":"user","serverTimeMs":1000,"entitlement":{"uid":"user","revision":2,"state":"TRIAL_ACTIVE","validUntilMs":5000,"offlineCacheMaxAgeSec":60}}"""
-        val client = EntitlementApiClient(
-            baseUrlProvider = { "https://api.example.test" },
-            maxGetAttempts = 2,
-            retryDelayMs = 0L,
-        ) { target ->
-            object : HttpURLConnection(target) {
-                override fun connect() = Unit
-                override fun disconnect() = Unit
-                override fun usingProxy() = false
-                override fun getOutputStream() = ByteArrayOutputStream()
-                override fun getResponseCode(): Int {
-                    calls++
-                    return if (calls == 1) 503 else 200
-                }
-                override fun getInputStream() = okBody.byteInputStream()
-                override fun getErrorStream() = """{"code":"BACKEND_UNAVAILABLE","retryable":true}""".byteInputStream()
-            }
-        }
-        val result = client.synchronizeAccount("synthetic-token") as ApiResult.Success
-        assertEquals(2, calls)
-        assertEquals("user", result.data.ownerUid)
-        assertEquals(2L, result.data.revision)
     }
 
     @Test

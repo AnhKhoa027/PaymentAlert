@@ -170,7 +170,7 @@ export interface AccountRead extends EntitlementRead {
 
 export interface BackendStore {
   readEntitlement(uid: string): Promise<EntitlementRead>;
-  readAccount(uid: string, initializeAtMs?: number, autoTrial?: boolean): Promise<AccountRead | null>;
+  readAccount(uid: string, initializeAtMs?: number): Promise<(EntitlementRead & { createdAtMs: number }) | null>;
   getTrial(uid: string): Promise<TrialRecord | null>;
   activateTrial(record: TrialRecord): Promise<{
     trial: TrialRecord;
