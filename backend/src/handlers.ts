@@ -128,6 +128,7 @@ export function createApiRouter(deps: RouterDependencies) {
         body: {
           uid, createdAtMs: account.createdAtMs, serverTimeMs: t,
           entitlement: { ...resolveEffectiveEntitlement(account.entitlement, t, account.hasTrial), uid },
+          trial: account.trial ? { activatedAtMs: account.trial.activatedAtMs, expiresAtMs: account.trial.expiresAtMs } : null,
         },
       };
     }

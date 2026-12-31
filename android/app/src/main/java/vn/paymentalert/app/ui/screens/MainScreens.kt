@@ -831,6 +831,11 @@ fun SubscriptionScreen(
                                 color = PaHeroText,
                             )
                         }
+                        if (state.entitlementActive && state.entitlementState == EntitlementState.TRIAL_ACTIVE) {
+                            state.prefs.entitlement.trialStartedAtUtcMs?.let {
+                                Text("Bắt đầu ${CurrencyFormat.formatTimeVn(it)}", fontSize = 12.sp, color = PaHeroMuted)
+                            }
+                        }
                         state.currentPlanExpiry?.let { Text("Hết hạn $it", fontSize = 12.sp, color = PaHeroMuted) }
                         PaHeroButton(
                             label = "Xem gói sử dụng",

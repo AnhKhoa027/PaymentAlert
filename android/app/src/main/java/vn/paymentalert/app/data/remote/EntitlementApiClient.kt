@@ -77,7 +77,17 @@ class EntitlementApiClient(
             if (entitlement.stringField("uid") != uid) return@request null
             val revision = entitlement.longField("revision")?.takeIf { it in 0..9_007_199_254_740_991L }
                 ?: return@request null
-            parseEntitlementJson(body)?.copy(ownerUid = uid, revision = revision)
+            val snapshot = parseEntitlementJson(body) ?: return@request null
+            val trial = response.get("trial")
+            val trialStart = if (snapshot.state == EntitlementState.TRIAL_ACTIVE && trial != null && !trial.isJsonNull) {
+                val period = trial.takeIf { it.isJsonObject }?.asJsonObject ?: return@request null
+                val serverTime = snapshot.lastSyncedAtUtcMs ?: return@request null
+                val start = period.longField("activatedAtMs")?.takeIf { it in 1..serverTime } ?: return@request null
+                val end = period.longField("expiresAtMs") ?: return@request null
+                if (end <= serverTime || end != snapshot.validUntilUtcMs) return@request null
+                start
+            } else null
+            snapshot.copy(ownerUid = uid, revision = revision, trialStartedAtUtcMs = trialStart)
         }
         if (result is ApiResult.Error) {
             if (result.httpStatus == 404 && result.code == "NOT_FOUND") return fetchEntitlement(idToken)

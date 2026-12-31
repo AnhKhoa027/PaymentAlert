@@ -1,5 +1,15 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #25
+
+| Công việc | Trạng thái |
+|---|---|
+| Baseline sau #24 | Đã đối chiếu merge cục bộ, APK Motion Fix ngoài Git, hash logo và ma trận 24 màn. Đối chiếu PR #19 và `main` live đang bị chặn. |
+| B02 Dev LAN | Đã đồng bộ địa chỉ IPv4 riêng giữa Caddy, probe, API URL và tài nguyên TLS Android. Caddy gặp `Access is denied` trên máy chạy tác vụ. |
+| Tài khoản và trial | Đã kiểm chứng ngày bắt đầu và hết hạn từ server, cấp đồng thời một lần theo UID và giữ nguyên hạn sau đăng nhập lại bằng Auth/Firestore Emulator. Nghiệm thu Firebase dev thật còn mở. |
+| Admin Web | Build và 14 test đạt. Phiên HTTPS, OAuth và tài khoản quản trị dev còn mở. |
+| APK, ảnh và review | 7 ảnh AVD fixture đã chụp. APK Development, ảnh nghiệm thu live, review code độc lập và review bảo mật độc lập còn mở. [Quality Gate](docs/TEST_RESULTS.md) |
+
 ## Pipeline #23
 
 | Công việc | Trạng thái |

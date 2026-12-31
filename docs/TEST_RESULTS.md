@@ -1,5 +1,32 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #25 · Backend development
+
+**`PARTIALLY_COMPLETE_BLOCKED`** trên `aio/job-26`, baseline `19b0560828672f81a809ecb45388267510ac15e1`. `origin/main` cục bộ là `282099c` và là tổ tiên của baseline. GitHub từ xa bị chặn kết nối, nên PR #19 và ref live chưa được xác minh. Cây `android/` và `artifacts/p24/` của baseline khớp `6d110fe`. APK Motion Fix #24 ở kho bàn giao có SHA-256 `66BF36C2BD8A7759C4733D68F1A43069D7824544AE35A609D5183BEBBA38087D`. Logo PNG khớp SHA-256 trong hồ sơ #24. [Ma trận 24 màn](../artifacts/p24/UI_SCREEN_MATRIX.md)
+
+| Hạng mục | Lượt chạy thực tế trên thay đổi P25 |
+|---|---|
+| Android Gradle 8.13 và JDK 21 | `build :engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug` đạt. Engine 43/43, App Debug 75/75 và App Release 75/75. Lint 0 lỗi, Debug 28 cảnh báo, Release 30 cảnh báo. APK Debug cục bộ dùng để kiểm tra build. |
+| Profile Dev LAN | Với CA fixture cô lập, Gradle kiểm signer, sinh và xử lý được XML TLS, BuildConfig và tài nguyên Google Services. JSON P20 đúng project `paymentalert-dfcad`, có Android OAuth cho `vn.paymentalert.app.debug` và Web OAuth khớp `default_web_client_id`. Signer Debug SHA-1 `C0AA86339C9A716C8A601DA36C4003821EC7436E` và SHA-256 `718CC8AA42B2834A1364E2E6BEBBC10967081C6DC2D0DC0086C2C82EB60E7C16` khớp APK Motion Fix. Console Firebase chưa kiểm tra live. Biến thể Release có ID `vn.paymentalert.app` và bản build cục bộ chạy chưa cấu hình ký Release. |
+| Backend | `npm run build:prod` và `npm test` đạt 54/54. Ca mới kiểm IPv4 riêng và từ chối public, loopback, wildcard, IPv4 sai định dạng. Ca trial kiểm đồng thời, khoảng thời gian 604.800.000 ms và mốc không đổi sau hết hạn. |
+| Firebase Auth, Firestore và Rules Emulator | Auth 1/1, Firestore 11/11. Kiểm tra token hết hạn/thu hồi, 401/403, UID isolation, Rules, trial đồng thời và thời gian giữ nguyên qua lần đọc lại. Standalone trên project `demo-paymentalert-p25` trả `/health` 200 và `/ready` 200. |
+| Android E2E với AVD | APK Auth Emulator cài và mở trên API 36. Đăng nhập hai tài khoản tổng hợp, khôi phục phiên sau khi mở lại, đăng xuất và đổi tài khoản. AVD hiện ngày bắt đầu và hết hạn đúng. Firestore Emulator xác nhận đúng 2 `users`, 2 `trials` và 2 `entitlements` theo UID, đúng 7 ngày mỗi trial. SHA-256 APK fixture `C304FCE9285ED253D07481A7F95EDD2B8EE36B9407EED86164A72355743CD45F`. |
+| Admin Web | Vite trả HTTP 200 ở loopback. Build và 14/14 test đạt. Máy có Node 22.13 và npm báo `EBADENGINE` vì SDK Web yêu cầu Node ≥24.12. Phiên với Firebase dev chưa kiểm. |
+| AI Office Checkpoint Artifacts | Bản cài `V18.3-CHECKPOINT-ARTIFACTS-1` đạt 7/8 test, gồm lưu APK/video 25 MiB ngoài worktree và giữ artifact khi restore. Ca orchestrator bị `EPERM` khi ghi `D:\AIManager\AICode\data`. Cùng bộ test và mã từ bản cài đạt 8/8 trong thư mục cô lập có quyền ghi. |
+| HTTPS và Firebase development | IP Wi‑Fi `192.168.1.203`. Caddy bị `Access is denied` khi validate, và yêu cầu ngoài sandbox trả `approval request failed`. Chưa đo probe HTTPS, kiểm ADC/IAM live, xác nhận ghi Firestore dev hoặc Google Sign-In trên điện thoại. |
+| Nghiệm thu và bàn giao | Chưa có `PaymentAlert-P25-Dev.apk`, SHA-256 P25 hoặc review độc lập hoàn tất. B01 giữ ở Pipeline #26. Màn Home đang lắng nghe và sự kiện tiền đến thật còn thiếu nguồn ngân hàng đã xác minh. [Blockers](../BLOCKERS.md) · [Hướng dẫn chạy](PIPELINE_21_DEV_LAN.md) |
+
+Đã chụp 7 ảnh từ AVD cho chào mừng, consent, trial, chọn ngân hàng, giọng đọc, hoàn tất và tài khoản có entitlement. Ảnh lưu tại `C:\Users\phama\AppData\Local\Temp\PaymentAlert-P25-EmulatorEvidence`. Ghi sang `D:\PaymentAlert-Deliverables\Pipeline25\emulator-evidence` bị từ chối, và yêu cầu ghi ngoài sandbox trả `approval request failed`.
+
+Các lượt kiểm thử dùng baseline `19b0560` cùng thay đổi P25 trong worktree. Git không tạo được `index.lock` tại `D:\PaymentAlert\.git\worktrees\PaymentAlert-job26` và yêu cầu phê duyệt bị từ chối. Chưa có commit bàn giao mới.
+
+### Kiểm tra tích hợp lại ngày 2026-12-31
+
+- `aio/job-26` và `main` cục bộ cùng tại `19b0560`. Cây Android và hồ sơ #24 tại commit này khớp `6d110fe`. SHA-256 và hai fingerprint của APK #24 khớp hồ sơ. `git diff --check` đạt, Git không có mục xung đột và không phát hiện mẫu khóa hoặc token trong thay đổi P25. GitHub chặn kết nối và cơ chế phê duyệt từ chối truy vấn ref từ xa.
+- Backend `build:prod` và `npm test` đạt 54/54. Auth Emulator đạt 1/1, Firestore Emulator và Rules đạt 11/11 trên `demo-paymentalert-p25-integrator`. Các kiểm tra gồm trial đồng thời, thời hạn đúng 7 ngày, cách ly UID, thu hồi token và RBAC. Admin Web build và 14/14 test đạt trên Node 22.13.0. Profile Admin Web khai báo Node từ 24.12.0.
+- Android Gradle 8.13 và JDK 21 chạy `build`, `:engine:test`, `:app:testDebugUnitTest`, `:app:testReleaseUnitTest`, `:app:lintDebug`, `:app:lintRelease` và `:app:assembleDebug` cho profile `preview`. Engine đạt 43/43, App Debug và Release mỗi biến thể đạt 75/75. Lint có 0 lỗi, với 28 cảnh báo Debug và 30 cảnh báo Release. APK Debug cục bộ qua `apksigner verify`. Lượt chạy chuẩn vướng quyền mở JAR cache của Javac. Lượt hoàn tất dùng init script tạm đặt classpath trống chỉ cho tệp Java sinh tự động `BuildConfig.java`. Android Gradle Plugin giữ thư viện native khi sandbox chặn `llvm-strip`.
+- Caddy vẫn báo `Access is denied` ngay ở lệnh `version`. Đã đối chiếu JSON Debug của Pipeline #18 với project `paymentalert-dfcad`, package `vn.paymentalert.app.debug`, Android OAuth SHA-1 và sự hiện diện của Web OAuth. ADB chưa thấy điện thoại. APK Development, HTTPS/Firebase dev thật và hai review độc lập vẫn đang chờ.
+
 ## Pipeline #23 · Emerald Studio V2
 
 | Hạng mục | Lượt chạy thực tế |

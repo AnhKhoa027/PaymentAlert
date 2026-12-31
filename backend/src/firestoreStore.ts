@@ -105,12 +105,13 @@ export class FirestoreBackendStore implements BackendStore {
         const result = planAutomaticTrial(uid, initializeAtMs);
         tx.set(trialRef, { ...result.trial });
         tx.set(entitlementRef, { ...result.entitlement });
-        return { createdAtMs, entitlement: result.entitlement, hasTrial: true };
+        return { createdAtMs, entitlement: result.entitlement, hasTrial: true, trial: result.trial };
       }
       return {
         createdAtMs,
         entitlement: entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
         hasTrial: trial.exists,
+        trial: trial.exists ? trial.data() as unknown as TrialRecord : null,
       };
     });
   }

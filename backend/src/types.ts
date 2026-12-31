@@ -163,9 +163,14 @@ export interface EntitlementRead {
   hasTrial: boolean;
 }
 
+export interface AccountRead extends EntitlementRead {
+  createdAtMs: number;
+  trial: Pick<TrialRecord, "activatedAtMs" | "expiresAtMs"> | null;
+}
+
 export interface BackendStore {
   readEntitlement(uid: string): Promise<EntitlementRead>;
-  readAccount(uid: string, initializeAtMs?: number, autoTrial?: boolean): Promise<(EntitlementRead & { createdAtMs: number }) | null>;
+  readAccount(uid: string, initializeAtMs?: number, autoTrial?: boolean): Promise<AccountRead | null>;
   getTrial(uid: string): Promise<TrialRecord | null>;
   activateTrial(record: TrialRecord): Promise<{
     trial: TrialRecord;
