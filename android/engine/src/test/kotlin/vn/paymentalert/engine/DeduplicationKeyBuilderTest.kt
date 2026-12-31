@@ -29,7 +29,7 @@ class DeduplicationKeyBuilderTest {
     @Test
     fun sameReferenceProducesSameKeyAcrossUpdatedNotifications() {
         val k1 = DeduplicationKeyBuilder.build(sampleTx(ref = "FT123456", eventAt = 1000L), "key-a")
-        val k2 = DeduplicationKeyBuilder.build(sampleTx(ref = "ft123456", eventAt = 2000L), "key-b")
+        val k2 = DeduplicationKeyBuilder.build(sampleTx(ref = "ft123456", eventAt = 2000L, account = null), "key-b")
         assertEquals(k1, k2)
     }
 

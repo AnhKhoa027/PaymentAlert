@@ -1,0 +1,204 @@
+package vn.paymentalert.app
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.database.sqlite.SQLiteDatabase
+import android.os.Bundle
+import androidx.room.Room
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import vn.paymentalert.app.data.PaymentAlertRepository
+import vn.paymentalert.app.data.local.PaymentAlertDatabase
+import vn.paymentalert.engine.model.AnnouncementStatus
+import vn.paymentalert.engine.model.BankDefinition
+import vn.paymentalert.engine.model.EntitlementSnapshot
+import vn.paymentalert.engine.model.EntitlementState
+import vn.paymentalert.engine.model.MerchantSessionStatus
+import vn.paymentalert.engine.model.NotificationPayload
+import vn.paymentalert.engine.model.ParserStatus
+import vn.paymentalert.engine.model.PipelineResult
+import vn.paymentalert.engine.model.RecordedTransaction
+import vn.paymentalert.engine.parser.BankRegistry
+import vn.paymentalert.engine.parser.ExperimentalVietnameseBankParser
+import vn.paymentalert.engine.pipeline.NotificationProcessingPipeline
+import vn.paymentalert.engine.pipeline.NotificationText
+import vn.paymentalert.engine.pipeline.PipelineContext
+import vn.paymentalert.engine.pipeline.RecordResult
+import vn.paymentalert.engine.speech.SpeechItem
+import vn.paymentalert.engine.speech.SpeechQueueCoordinator
+import vn.paymentalert.engine.speech.SpeechSink
+import java.util.UUID
+
+class LocalDatabaseTestRunner : Instrumentation() {
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        start()
+    }
+
+    override fun onStart() {
+        val summary = Bundle()
+        val tests = listOf(::migratesExistingDatabase, ::isolatesAccountsAndSerializesWrites, ::processesSyntheticPayment)
+        val failures = tests.mapNotNull { test ->
+            runCatching { test() }.exceptionOrNull()?.let { "${test.name}: ${it.stackTraceToString()}" }
+        }
+        summary.putString("stream", "\nTests: ${tests.size}; failures: ${failures.size}\n${failures.joinToString("\n")}")
+        finish(if (failures.isEmpty()) Activity.RESULT_OK else Activity.RESULT_CANCELED, summary)
+    }
+
+    private fun migratesExistingDatabase() = runBlocking {
+        val name = "p27-migration-${UUID.randomUUID()}.db"
+        try {
+            targetContext.openOrCreateDatabase(name, 0, null).use { db -> createLegacySchema(db) }
+            fun open() = Room.databaseBuilder(targetContext, PaymentAlertDatabase::class.java, name)
+                .addMigrations(PaymentAlertDatabase.migration1To2)
+                .build()
+            open().useRoom { db ->
+                val repository = PaymentAlertRepository(db)
+                check(repository.transactionsFlow("synthetic-a").first().isEmpty())
+                check(repository.latestSessionFlow("synthetic-a").first() == null)
+                db.openHelper.readableDatabase.query(
+                    "SELECT amountVnd, accountUid FROM transactions WHERE id = 'legacy'",
+                ).use { row ->
+                    check(row.moveToFirst() && row.getLong(0) == 100_000L && row.isNull(1))
+                }
+                repository.startMerchantSession("synthetic-a")
+                check(repository.recordIfNew("synthetic-a", record("new"), listOf("key")) { true } is RecordResult.Inserted)
+            }
+            open().useRoom { db ->
+                val repository = PaymentAlertRepository(db)
+                check(repository.latestSessionFlow("synthetic-a").first()?.status == MerchantSessionStatus.ACTIVE.name)
+                check(repository.transactionsFlow("synthetic-a").first().single().id == "new")
+                check(repository.recordIfNew("synthetic-a", record("replay"), listOf("key")) { true } == RecordResult.Duplicate)
+            }
+        } finally {
+            targetContext.deleteDatabase(name)
+        }
+    }
+
+    private fun isolatesAccountsAndSerializesWrites() = runBlocking {
+        Room.inMemoryDatabaseBuilder(targetContext, PaymentAlertDatabase::class.java).build().useRoom { db ->
+            val repository = PaymentAlertRepository(db)
+            val first = "synthetic-a"
+            val second = "synthetic-b"
+            repository.startMerchantSession(first)
+            val shift = checkNotNull(repository.latestSessionFlow(first).first())
+            val writes = List(8) { index ->
+                async(Dispatchers.IO) { repository.recordIfNew(first, record("id-$index"), listOf("event", "ref")) { true } }
+            }.awaitAll()
+            check(writes.count { it is RecordResult.Inserted } == 1)
+            check(repository.transactionsFlow(first).first().single().sessionId == shift.sessionId)
+            check(repository.recordIfNew(first, record("ref-updated"), listOf("event", "updated-ref")) { true } == RecordResult.Duplicate)
+            check(repository.recordIfNew(first, record("ref-reposted"), listOf("new-event", "updated-ref")) { true } == RecordResult.Duplicate)
+            check(repository.recordIfNew(first, record("repost-no-ref"), listOf("new-event")) { true } == RecordResult.Duplicate)
+            check(repository.recordIfNew(second, record("other"), listOf("event", "ref")) { true } is RecordResult.Inserted)
+            repository.updateMerchantSessionStatus(first, shift.sessionId, MerchantSessionStatus.PAUSED)
+            var authorizations = 0
+            check(repository.recordIfNew(first, record("final-check"), listOf("retry")) {
+                ++authorizations == 1
+            } == RecordResult.Unauthorized)
+            check(repository.recordIfNew(first, record("retry"), listOf("retry")) { true } is RecordResult.Inserted)
+            check(repository.transactionsFlow(first).first().single { it.id == "retry" }.sessionId == null)
+            repository.updateMerchantSessionStatus(first, shift.sessionId, MerchantSessionStatus.ACTIVE)
+            repository.updateMerchantSessionStatus(first, shift.sessionId, MerchantSessionStatus.ENDED)
+            repository.updateMerchantSessionStatus(first, shift.sessionId, MerchantSessionStatus.ACTIVE)
+            check(repository.latestSessionFlow(first).first()?.status == MerchantSessionStatus.ENDED.name)
+            repository.deleteTransaction(second, "retry")
+            check(repository.transactionsFlow(first).first().size == 2)
+            repository.clearAllHistory(first)
+            check(repository.transactionsFlow(first).first().isEmpty())
+            check(repository.transactionsFlow(second).first().single().id == "other")
+        }
+    }
+
+    private fun record(id: String) = RecordedTransaction(
+        id = id,
+        bankId = "synthetic",
+        amountVnd = 100_000L,
+        eventAtUtcMs = 1_700_000_000_000L,
+        recordedAtUtcMs = 1_700_000_000_000L,
+        parserVersion = "fixture",
+        announcementStatus = AnnouncementStatus.QUEUED,
+    )
+
+    private fun processesSyntheticPayment() = runBlocking {
+        Room.inMemoryDatabaseBuilder(targetContext, PaymentAlertDatabase::class.java).build().useRoom { db ->
+            val uid = "synthetic-a"
+            val source = "example.synthetic.bank"
+            val cert = "AB".repeat(32)
+            val bank = BankDefinition("synthetic", "Ngân hàng thử", "TH", "fixture", ParserStatus.VERIFIED,
+                mapOf(source to setOf(cert)), "", notificationKeyIdentifiesTransaction = true)
+            val now = 1_700_000_000_000L
+            val repository = PaymentAlertRepository(db)
+            val pipeline = NotificationProcessingPipeline(
+                BankRegistry(listOf(bank)), { ExperimentalVietnameseBankParser(bank) }, repository, { now },
+            )
+            val context = PipelineContext(
+                consentGranted = true,
+                accountUid = uid,
+                entitlement = EntitlementSnapshot(
+                    state = EntitlementState.TRIAL_ACTIVE,
+                    validUntilUtcMs = now + 1_000L,
+                    lastSyncedAtUtcMs = now,
+                ),
+                enabledBankIds = setOf(bank.bankId),
+                announcementsPaused = false,
+                listenerConnectedAtUtcMs = now - 1,
+            )
+            val payload = NotificationPayload(source, cert, "test-event", "", "", postTimeMs = now)
+            val phrases = mutableListOf<String>()
+            val sink = object : SpeechSink {
+                override fun start(utteranceId: String, text: String) = CompletableDeferred(true).also { phrases.add(text) }
+                override fun stop() = Unit
+            }
+            val queue = SpeechQueueCoordinator()
+            val signals = mutableListOf<AcceptedEventSignal>()
+            suspend fun post(notification: NotificationPayload, input: PipelineContext, read: () -> NotificationText): PipelineResult {
+                val result = pipeline.process(notification, input, read)
+                if (result is PipelineResult.Accepted) {
+                    signals.add(checkNotNull(result.acceptedEventSignal(uid, 1)))
+                    queue.enqueue(SpeechItem(result.transaction.id, checkNotNull(result.announcementText), false))
+                }
+                queue.drain(sink)
+                return result
+            }
+            post(payload.copy(signingCertSha256 = "11".repeat(32)), context) { error("Untrusted source read") }
+            post(payload, context.copy(consentGranted = false)) { error("Consent gate read") }
+            post(payload, context.copy(announcementsPaused = true)) { error("Pause gate read") }
+            post(payload, context) { NotificationText("Thông báo", "Mã OTP: 000000", null) }
+            val payment = { NotificationText("Thông báo", "Nhận được +100.000 VND", null) }
+            val accepted = post(payload, context, payment)
+            check(accepted is PipelineResult.Accepted) { accepted.toString() }
+            check(post(payload, context, payment) is PipelineResult.Duplicate)
+            val row = repository.transactionsFlow(uid).first().single()
+            check(signals.single() == AcceptedEventSignal(row.id, uid, 1))
+            check(phrases.single() == "Thông báo nhận một trăm nghìn đồng.")
+        }
+    }
+
+    private fun createLegacySchema(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE transactions (id TEXT NOT NULL PRIMARY KEY, bankId TEXT NOT NULL, amountVnd INTEGER NOT NULL, eventAtUtcMs INTEGER NOT NULL, recordedAtUtcMs INTEGER NOT NULL, sessionId TEXT, transactionReference TEXT, maskedAccountIdentifier TEXT, parserVersion TEXT NOT NULL, announcementStatus TEXT NOT NULL)")
+        for (column in listOf("bankId", "eventAtUtcMs", "sessionId")) {
+            db.execSQL("CREATE INDEX index_transactions_$column ON transactions ($column)")
+        }
+        db.execSQL("CREATE TABLE dedup_keys (dedupKey TEXT NOT NULL PRIMARY KEY, transactionId TEXT NOT NULL, bankId TEXT NOT NULL, createdAtUtcMs INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX index_dedup_keys_transactionId ON dedup_keys (transactionId)")
+        db.execSQL("CREATE TABLE announcements (announcementId TEXT NOT NULL PRIMARY KEY, transactionId TEXT NOT NULL, status TEXT NOT NULL, attemptCount INTEGER NOT NULL, createdAtUtcMs INTEGER NOT NULL, completedAtUtcMs INTEGER)")
+        db.execSQL("CREATE INDEX index_announcements_transactionId ON announcements (transactionId)")
+        db.execSQL("CREATE TABLE merchant_sessions (sessionId TEXT NOT NULL PRIMARY KEY, startedAtUtcMs INTEGER NOT NULL, endedAtUtcMs INTEGER, status TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE bank_preferences (bankId TEXT NOT NULL PRIMARY KEY, enabled INTEGER NOT NULL, configVersion TEXT NOT NULL)")
+        db.execSQL("INSERT INTO merchant_sessions VALUES ('legacy-shift', 1, NULL, 'ACTIVE')")
+        db.execSQL("INSERT INTO transactions VALUES ('legacy', 'synthetic', 100000, 2, 3, 'legacy-shift', NULL, NULL, 'fixture', 'QUEUED')")
+        db.version = 1
+    }
+
+    private inline fun <T> PaymentAlertDatabase.useRoom(block: (PaymentAlertDatabase) -> T): T =
+        try {
+            block(this)
+        } finally {
+            close()
+        }
+}

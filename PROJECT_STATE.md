@@ -1,5 +1,13 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #27 · Notification Engine
+
+**`IMPLEMENTATION_COMPLETE_EXTERNAL_VALIDATION_REQUIRED`**. Android build/lint, các bộ test JVM, ba ca instrumentation và hồi quy backend/Firestore Emulator đạt. Nghiệm thu nguồn và thiết bị thật còn mở.
+
+- Nhánh `aio/job-27`, baseline `05335dc`. Listener xác minh nguồn và quyền trước khi mở nội dung. Room ghi chống trùng theo UID, gán ca tại lúc ghi. TTS và Motion kiểm lại phiên trước khi sử dụng sự kiện.
+- Room v2 bảo toàn hàng v1 chưa xác định chủ sở hữu. Lịch sử, ca và trạng thái tạm dừng mới gắn với UID.
+- B01 ngân hàng và B02 Firebase development theo dõi riêng. [Kết quả kiểm thử](docs/TEST_RESULTS.md) · [Ma trận nguồn](docs/BANK_VERIFICATION_MATRIX.md)
+
 ## Pipeline #25 · Backend development
 
 - `PARTIALLY_COMPLETE_BLOCKED` trên `aio/job-26`. Baseline `19b0560828672f81a809ecb45388267510ac15e1` chứa cây Android và hồ sơ Counter Motion Final của `6d110fe`. Đã đối chiếu APK Motion Fix trong kho bàn giao #24. PR #19 và `main` từ xa chờ đối chiếu khi GitHub truy cập được.

@@ -130,7 +130,7 @@ android {
         }
         buildConfigField("boolean", "AUTH_EMULATOR_ENABLED", (System.getenv("PAYMENTALERT_AUTH_EMULATOR") == "true").toString())
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "vn.paymentalert.app.LocalDatabaseTestRunner"
         val apiUri = runCatching { URI(apiBase) }.getOrNull()
         val physicalEndpoint = apiUri?.let { uri ->
             val host = uri.host?.trimEnd('.')?.lowercase()

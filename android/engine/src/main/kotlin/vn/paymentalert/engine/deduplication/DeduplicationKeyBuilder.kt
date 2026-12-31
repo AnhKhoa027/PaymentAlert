@@ -7,32 +7,34 @@ import java.security.MessageDigest
  * Generates deterministic SHA-256 deduplication keys.
  *
  * Priority:
- * 1. Bank ID + masked account + trusted transaction reference (handles duplicate/updated notifications).
- * 2. Bank ID + notificationKey + eventAtUtcMs + amountVnd (never collapses two separate
- *    notifications merely because they carry the same amount).
+ * 1. Bank ID + trusted canonical transaction reference (handles duplicate/updated notifications).
+ * 2. Bank ID + notification key + event timestamp (independent of changes to the amount).
  */
 object DeduplicationKeyBuilder {
     fun build(
         transaction: ParsedTransaction,
         notificationKey: String,
-    ): String {
-        val material = if (!transaction.transactionReference.isNullOrBlank()) {
-            listOf(
+    ): String = keys(transaction, notificationKey).first()
+
+    fun keys(
+        transaction: ParsedTransaction,
+        notificationKey: String,
+        stableNotificationKey: Boolean = false,
+    ): List<String> = buildList {
+        if (!transaction.transactionReference.isNullOrBlank()) {
+            add(sha256Hex(listOf(
                 "REF",
                 transaction.bankId.lowercase().trim(),
-                transaction.maskedAccountIdentifier.orEmpty().trim(),
                 transaction.transactionReference.uppercase().trim(),
-            ).joinToString("|")
-        } else {
-            listOf(
+            ).joinToString("|")))
+        }
+        val event = listOf(
                 "EVT",
                 transaction.bankId.lowercase().trim(),
                 notificationKey.trim(),
-                transaction.eventAtUtcMs.toString(),
-                transaction.amountVnd.toString(),
-            ).joinToString("|")
-        }
-        return sha256Hex(material)
+        )
+        val identity = if (stableNotificationKey) event else event + transaction.eventAtUtcMs.toString()
+        add(sha256Hex(identity.joinToString("|")))
     }
 
     private fun sha256Hex(input: String): String {

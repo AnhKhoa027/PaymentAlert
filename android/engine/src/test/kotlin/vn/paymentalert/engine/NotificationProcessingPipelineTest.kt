@@ -1,8 +1,10 @@
 package vn.paymentalert.engine
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import vn.paymentalert.engine.model.BankDefinition
@@ -16,29 +18,47 @@ import vn.paymentalert.engine.parser.BankRegistry
 import vn.paymentalert.engine.parser.ExperimentalVietnameseBankParser
 import vn.paymentalert.engine.pipeline.NotificationProcessingPipeline
 import vn.paymentalert.engine.pipeline.PipelineContext
+import vn.paymentalert.engine.pipeline.RecordResult
 import vn.paymentalert.engine.pipeline.NotificationText
 import vn.paymentalert.engine.pipeline.TransactionStore
 
 class NotificationProcessingPipelineTest {
     private val now = 1_700_000_010_000L
+    private val syntheticCert = "AB".repeat(32)
     private val syntheticBank = BankDefinition(
         bankId = "synthetic_test_bank",
         displayName = "Synthetic Bank",
         shortName = "SYN",
         parserVersion = "1.0.0-test",
         status = ParserStatus.VERIFIED,
-        verifiedPackageNames = setOf("com.example.synthetic.bank"),
-        verifiedSigningCertSha256 = setOf("ABCDEF123456"),
+        verifiedSources = mapOf("com.example.synthetic.bank" to setOf(syntheticCert)),
         troubleshootingHintVi = "Chỉ dùng trong kiểm thử đơn vị.",
+        notificationKeyIdentifiesTransaction = true,
     )
 
     private class FakeStore : TransactionStore {
         val seenKeys = mutableSetOf<String>()
         val records = mutableListOf<RecordedTransaction>()
-        override suspend fun recordIfNew(transaction: RecordedTransaction, dedupKey: String): Boolean {
-            if (!seenKeys.add(dedupKey)) return false
+        var failWrites = false
+
+        @Synchronized
+        private fun insert(accountUid: String, transaction: RecordedTransaction, dedupKeys: List<String>): RecordResult {
+            if (failWrites) return RecordResult.WriteFailed
+            val scopedKeys = dedupKeys.map { "$accountUid:$it" }
+            if (scopedKeys.any(seenKeys::contains)) return RecordResult.Duplicate
+            seenKeys.addAll(scopedKeys)
             records.add(transaction)
-            return true
+            return RecordResult.Inserted(transaction)
+        }
+
+        override suspend fun recordIfNew(
+            accountUid: String,
+            transaction: RecordedTransaction,
+            dedupKeys: List<String>,
+            stillAuthorized: () -> Boolean,
+        ): RecordResult {
+            if (!stillAuthorized()) return RecordResult.Unauthorized
+            return insert(accountUid, transaction, dedupKeys)
         }
     }
 
@@ -48,13 +68,13 @@ class NotificationProcessingPipelineTest {
         paused: Boolean = false,
     ) = PipelineContext(
         consentGranted = consentGranted,
+        accountUid = "synthetic-uid",
         entitlement = EntitlementSnapshot(
             state = entitlementState,
             validUntilUtcMs = now + 86_400_000L,
             lastSyncedAtUtcMs = now,
         ),
         enabledBankIds = setOf(syntheticBank.bankId),
-        activeSessionId = "sess-1",
         announcementsPaused = paused,
         listenerConnectedAtUtcMs = now - 5_000L,
     )
@@ -62,7 +82,7 @@ class NotificationProcessingPipelineTest {
     private fun validPayload(
         postTimeMs: Long = now,
         notifKey: String = "k1",
-        cert: String = "AB:CD:EF:12:34:56",
+        cert: String = syntheticCert.chunked(2).joinToString(":"),
         text: String = "TK 1234567890 +250,000 VND. Ma GD: FT998877",
         summary: Boolean = false,
     ) = NotificationPayload(
@@ -165,7 +185,21 @@ class NotificationProcessingPipelineTest {
     }
 
     @Test
-    fun pausedMerchantModeStillRecordsButSkipsAnnouncementText() = runTest {
+    fun sourceRequiresAnApprovedPackageSignerPairAndVerifiedStatus() {
+        val otherCert = "CD".repeat(32)
+        val bank = syntheticBank.copy(
+            verifiedSources = syntheticBank.verifiedSources + ("com.example.other" to setOf(otherCert)),
+        )
+        assertEquals(bank, BankRegistry(listOf(bank)).findVerifiedBank("com.example.other", otherCert))
+        assertEquals(null, BankRegistry(listOf(bank)).findVerifiedBank("com.example.other", syntheticCert))
+        for (status in listOf(ParserStatus.EXPERIMENTAL, ParserStatus.DISABLED)) {
+            val registry = BankRegistry(listOf(bank.copy(status = status)))
+            assertEquals(null, registry.findVerifiedBank("com.example.other", otherCert))
+        }
+    }
+
+    @Test
+    fun pausedMerchantModeRejectsBeforeReadingAndRecording() = runTest {
         val store = FakeStore()
         val pipeline = NotificationProcessingPipeline(
             bankRegistry = BankRegistry(listOf(syntheticBank)),
@@ -174,9 +208,104 @@ class NotificationProcessingPipelineTest {
             nowProvider = { now },
         )
 
-        val result = pipeline.process(validPayload(), baseContext(paused = true))
-        assertTrue(result is PipelineResult.Accepted)
-        assertNull((result as PipelineResult.Accepted).announcementText)
-        assertEquals(1, store.records.size)
+        var reads = 0
+        val result = pipeline.process(validPayload(), baseContext(paused = true)) {
+            reads++
+            NotificationText("", "Nhận được +250000 VND", null)
+        }
+        assertEquals(PipelineResult.Ignored("announcements_paused"), result)
+        assertEquals(0, reads)
+        assertTrue(store.records.isEmpty())
+    }
+
+    @Test
+    fun authorizationLostAfterReadingPreventsPersistence() = runTest {
+        val store = FakeStore()
+        val pipeline = NotificationProcessingPipeline(
+            bankRegistry = BankRegistry(listOf(syntheticBank)),
+            parserFactory = { ExperimentalVietnameseBankParser(syntheticBank) },
+            store = store,
+            nowProvider = { now },
+        )
+        var authorized = true
+        val result = pipeline.process(validPayload(), baseContext().copy(stillAuthorized = { authorized })) {
+            authorized = false
+            NotificationText("", "Nhận được +250000 VND", null)
+        }
+        assertEquals(PipelineResult.Ignored("authorization_changed"), result)
+        assertTrue(store.records.isEmpty())
+    }
+
+    @Test
+    fun changedAmountInSameNotificationDoesNotCreateAnotherTransaction() = runTest {
+        val store = FakeStore()
+        val pipeline = NotificationProcessingPipeline(
+            bankRegistry = BankRegistry(listOf(syntheticBank)),
+            parserFactory = { ExperimentalVietnameseBankParser(syntheticBank) },
+            store = store,
+            nowProvider = { now },
+        )
+        val alert = validPayload(text = "Nhận được +250000 VND")
+        assertTrue(pipeline.process(alert, baseContext()) is PipelineResult.Accepted)
+        val edit = alert.copy(text = "Nhận được +260000 VND", postTimeMs = now + 1)
+        assertTrue(pipeline.process(edit, baseContext()) is PipelineResult.Duplicate)
+        assertEquals(listOf(250_000L), store.records.map { it.amountVnd })
+    }
+
+    @Test
+    fun requiresReferenceWhenTheBankDoesNotGuaranteeStableNotificationKeys() = runTest {
+        val bank = syntheticBank.copy(notificationKeyIdentifiesTransaction = false)
+        val store = FakeStore()
+        val pipeline = NotificationProcessingPipeline(
+            bankRegistry = BankRegistry(listOf(bank)),
+            parserFactory = { ExperimentalVietnameseBankParser(bank) },
+            store = store,
+            nowProvider = { now },
+        )
+        val alert = validPayload(text = "Nhận được +250000 VND")
+        assertEquals(PipelineResult.Ignored("ambiguous_transaction_identity"), pipeline.process(alert, baseContext()))
+        assertTrue(store.records.isEmpty())
+        assertTrue(pipeline.process(validPayload(), baseContext()) is PipelineResult.Accepted)
+    }
+
+    @Test
+    fun concurrentCopiesWriteOnceAndFailedWriteCanBeRetried() = runTest {
+        val store = FakeStore()
+        val pipeline = NotificationProcessingPipeline(
+            bankRegistry = BankRegistry(listOf(syntheticBank)),
+            parserFactory = { ExperimentalVietnameseBankParser(syntheticBank) },
+            store = store,
+            nowProvider = { now },
+        )
+        val alert = validPayload()
+        store.failWrites = true
+        assertEquals(PipelineResult.Ignored("transaction_write_failed"), pipeline.process(alert, baseContext()))
+        assertTrue(store.records.isEmpty())
+        store.failWrites = false
+
+        val results = List(8) {
+            async(Dispatchers.Default) { pipeline.process(alert, baseContext()) }
+        }.awaitAll()
+        assertEquals(1, results.count { it is PipelineResult.Accepted })
+        assertEquals(7, results.count { it is PipelineResult.Duplicate })
+        assertTrue(pipeline.process(alert, baseContext().copy(accountUid = "another-uid")) is PipelineResult.Accepted)
+        assertEquals(2, store.records.size)
+    }
+
+    @Test
+    fun expandedAndCompactCopiesCountOnceAndOversizedTextIsRejected() = runTest {
+        val store = FakeStore()
+        val pipeline = NotificationProcessingPipeline(
+            bankRegistry = BankRegistry(listOf(syntheticBank)),
+            parserFactory = { ExperimentalVietnameseBankParser(syntheticBank) },
+            store = store,
+            nowProvider = { now },
+        )
+        val alert = validPayload()
+        assertEquals(
+            PipelineResult.Ignored("notification_text_too_long"),
+            pipeline.process(alert.copy(text = alert.text + "X".repeat(4096)), baseContext()),
+        )
+        assertTrue(pipeline.process(alert.copy(bigText = alert.text), baseContext()) is PipelineResult.Accepted)
     }
 }

@@ -35,13 +35,16 @@ object TransactionClassifier {
     private val CURRENCY_CODES = java.util.Currency.getAvailableCurrencies()
         .mapTo(mutableSetOf()) { it.currencyCode.lowercase(java.util.Locale.ROOT) }
     private val BALANCE_AMOUNT = Regex(
-        """\b(?:so du|sd|balance)\s*[:=-]?\s*[+-]?\s*[\p{Sc}]?\s*\d[\d.,]*(?:\s*(?:vnd|dong|d)\b)?""",
+        """\b(?:so du(?: hien tai| kha dung)?|sd|balance)\s*[:=-]?\s*[+-]?\s*[\p{Sc}]?\s*\d[\d.,]*(?:\s*(?:(?:vnd|dong|d)\b|₫))?""",
     )
     private val AMOUNT_TOKEN = Regex(
         """(?:(?<sign>[+-])\s*|(?<![\p{L}\p{N}.,]))(?:(?<symbol>\p{Sc})\s*)?(?<num>\d[\d.,]*(?: \d[\d.,]*)*)""",
     )
-    private val AMOUNT_SUFFIX = Regex("""\G\s*(?:[\p{L}\p{N}_]+|\p{Sc})""")
+    private val AMOUNT_SUFFIX = Regex("""\s*(?:[\p{L}\p{N}_]+|\p{Sc})""")
     private val CURRENCY_PREFIX = Regex("""(?<![\p{L}\p{N}_])([a-z]{3})\s*[+-]?\s*$""")
+    private val INCOMING_AMOUNT_LABEL = Regex(
+        """\b(?:nhan duoc|nhan tien|chuyen den|cong tien|ghi co|credit)\s*[:=]?\s*$""",
+    )
     // Accepts plain digits or properly grouped thousands using ONE consistent separator (',' or '.').
     private val STRICT_INTEGER_VND_REGEX = Regex("""^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+)$""")
 
@@ -50,6 +53,8 @@ object TransactionClassifier {
         return decomposed
             .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
             .replace('đ', 'd')
+            .replace('−', '-')
+            .replace('－', '-')
             .replace(Regex("""[\s\p{Z}]+"""), " ")
             .trim()
     }
@@ -92,9 +97,10 @@ object TransactionClassifier {
             val symbol = match.groups["symbol"]?.value
             val number = match.groups["num"]!!.value
             val numberEnd = match.range.last + 1
-            val suffix = AMOUNT_SUFFIX.find(scrubbed, numberEnd)?.value?.trim()
+            val suffix = AMOUNT_SUFFIX.matchAt(scrubbed, numberEnd)?.value?.trim()
             val hasVndUnit = suffix in VND_UNITS || suffix == "₫" || symbol == "₫"
-            val prefix = CURRENCY_PREFIX.find(scrubbed.substring(0, match.range.first))?.groupValues?.get(1)
+            val preceding = scrubbed.substring(0, match.range.first)
+            val prefix = CURRENCY_PREFIX.find(preceding)?.groupValues?.get(1)
             val hasForeignUnit = (symbol != null && symbol != "₫") ||
                 (prefix in CURRENCY_CODES && prefix !in VND_UNITS) ||
                 (suffix in CURRENCY_CODES && suffix !in VND_UNITS) ||
@@ -103,6 +109,7 @@ object TransactionClassifier {
             if (hasForeignUnit) return null
             if (sign == null && !hasVndUnit) continue
             if (sign == "-") return null
+            if (sign == null && !INCOMING_AMOUNT_LABEL.containsMatchIn(preceding)) return null
 
             val digits = if (hasVndUnit) {
                 number

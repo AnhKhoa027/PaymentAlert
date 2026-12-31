@@ -58,9 +58,9 @@ data class BankDefinition(
     val shortName: String,
     val parserVersion: String,
     val status: ParserStatus,
-    val verifiedPackageNames: Set<String> = emptySet(),
-    val verifiedSigningCertSha256: Set<String> = emptySet(),
+    val verifiedSources: Map<String, Set<String>> = emptyMap(),
     val troubleshootingHintVi: String,
+    val notificationKeyIdentifiesTransaction: Boolean = false,
 )
 
 /**
@@ -78,7 +78,9 @@ data class NotificationPayload(
     val isGroupSummary: Boolean = false,
 ) {
     fun combinedText(): String = listOf(title, bigText.orEmpty(), text)
-        .filter { it.isNotBlank() }
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .distinct()
         .joinToString(" ")
         .trim()
 }

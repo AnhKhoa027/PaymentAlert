@@ -22,29 +22,24 @@ class BankRegistry(
 
     /**
      * Strict fail-closed identity check.
-     * In production mode ([allowExperimentalPackageOverride] = false), a notification
-     * is accepted ONLY when the bank is [ParserStatus.VERIFIED] AND both packageName and
-     * SHA-256 signing certificate match the verified bank entry.
+     * A package and its current signer must be approved together for exactly one verified bank.
      */
     fun findVerifiedBank(
         packageName: String,
         signingCertSha256: String?,
-        allowExperimentalPackageOverride: Boolean = false,
     ): BankDefinition? {
         if (packageName.isBlank() || signingCertSha256.isNullOrBlank()) return null
         val normalizedCert = signingCertSha256.replace(":", "").uppercase()
-        return banks.firstOrNull { bank ->
-            val allowedStatus = bank.status == ParserStatus.VERIFIED ||
-                (allowExperimentalPackageOverride && bank.status == ParserStatus.EXPERIMENTAL)
-            val packageMatches = bank.verifiedPackageNames.contains(packageName)
-            val certMatches = bank.verifiedSigningCertSha256
-                .map { it.replace(":", "").uppercase() }
-                .contains(normalizedCert)
-            allowedStatus && packageMatches && certMatches
+        if (!SHA256_HEX.matches(normalizedCert)) return null
+        return banks.singleOrNull { bank ->
+            bank.status == ParserStatus.VERIFIED &&
+                bank.verifiedSources[packageName]?.any { it.replace(":", "").uppercase() == normalizedCert } == true
         }
     }
 
     companion object {
+        private val SHA256_HEX = Regex("[0-9A-F]{64}")
+
         fun defaultBanks(): List<BankDefinition> = listOf(
             BankDefinition(
                 bankId = "mbbank",

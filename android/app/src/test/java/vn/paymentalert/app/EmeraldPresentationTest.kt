@@ -17,6 +17,7 @@ import vn.paymentalert.engine.model.AnnouncementStatus
 import vn.paymentalert.engine.model.RecordedTransaction
 import vn.paymentalert.app.ui.screens.listeningReady
 import vn.paymentalert.app.ui.screens.listeningActive
+import vn.paymentalert.app.ui.screens.transferMotionActive
 import vn.paymentalert.engine.model.ParserStatus
 import vn.paymentalert.engine.parser.BankRegistry
 
@@ -50,6 +51,7 @@ class EmeraldPresentationTest {
             deviceDiagnostics = DeviceDiagnosticFacts(installedVerifiedBankIds = setOf(bank.bankId)),
         )
         assertTrue(ready.listeningActive)
+        assertTrue(ready.copy(ttsStatus = vn.paymentalert.app.service.TtsStatus()).transferMotionActive)
         assertFalse(ready.copy(prefs = ready.prefs.copy(announcementsPaused = true)).listeningActive)
         listOf(
             ready.copy(notificationConsentGranted = false),

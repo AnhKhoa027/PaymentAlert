@@ -56,4 +56,24 @@ class OrderAmountMatcherAndAnalyticsTest {
         assertEquals(350_000L, stats.last7Days.totalAmountVnd)
         assertEquals("mbbank", stats.byBank.first().bankId)
     }
+
+    @Test
+    fun rollingPeriodsCrossVietnameseMonthAndYearBoundaries() {
+        val vn = StatisticsCalculator.VIETNAM_ZONE
+        val midnight = ZonedDateTime.of(2027, 1, 1, 0, 0, 0, 0, vn)
+        val stats = StatisticsCalculator.calculate(
+            transactions = listOf(
+                tx("today", "fixture", 100_000L, midnight.toInstant().toEpochMilli()),
+                tx("last-year", "fixture", 200_000L, midnight.toInstant().toEpochMilli() - 1),
+                tx("week-start", "fixture", 300_000L, midnight.minusDays(6).toInstant().toEpochMilli()),
+                tx("month-start", "fixture", 400_000L, midnight.minusDays(29).toInstant().toEpochMilli()),
+                tx("before-window", "fixture", 500_000L, midnight.minusDays(29).toInstant().toEpochMilli() - 1),
+            ),
+            nowUtcMs = midnight.toInstant().toEpochMilli(),
+        )
+        assertEquals(100_000L, stats.today.totalAmountVnd)
+        assertEquals(200_000L, stats.yesterday.totalAmountVnd)
+        assertEquals(600_000L, stats.last7Days.totalAmountVnd)
+        assertEquals(1_000_000L, stats.last30Days.totalAmountVnd)
+    }
 }

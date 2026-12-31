@@ -1,6 +1,9 @@
 package vn.paymentalert.app.service
 
 import android.app.Notification
+import android.os.BadParcelableException
+import android.os.Build
+import android.os.Process
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.CoroutineScope
@@ -13,7 +16,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import vn.paymentalert.app.PaymentAlertApplication
-import vn.paymentalert.engine.entitlement.EntitlementStateMachine
 import vn.paymentalert.engine.model.NotificationPayload
 import vn.paymentalert.engine.model.PipelineResult
 import vn.paymentalert.engine.pipeline.PipelineContext
@@ -49,24 +51,34 @@ class PaymentNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
         val pkg = sbn.packageName ?: return
-        if (pkg == packageName) return
+        if (pkg == packageName || sbn.user != Process.myUserHandle()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sbn.opPkg != pkg) return
 
         val app = application as? PaymentAlertApplication ?: return
         val account = app.session.currentAccount ?: return
+        val connectedAt = connectedAtUtcMs
         val speechGeneration = app.speechQueue.generation()
         serviceScope.launch {
             val prefs = app.preferencesRepository.preferencesFlow.first()
             // Fail closed BEFORE extracting or inspecting notification extras.
             if (app.session.currentAccount != account || !_isConnected.value || !app.hasNotificationConsent(prefs) ||
+                app.announcementsPaused(prefs, account.uid) ||
                 !NotificationAccessHelper.isNotificationAccessGranted(this@PaymentNotificationListenerService)) return@launch
 
             val certSha256 = NotificationAccessHelper.getSigningCertSha256(this@PaymentNotificationListenerService, pkg)
+            val bank = app.bankRegistry.findVerifiedBank(pkg, certSha256) ?: return@launch
+            val sourceAllowed = {
+                app.canProcessBank(account, bank.bankId) &&
+                    app.bankRegistry.findVerifiedBank(
+                        pkg, NotificationAccessHelper.getSigningCertSha256(app, pkg),
+                    )?.bankId == bank.bankId
+            }
             val isSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
 
             val payload = NotificationPayload(
                 packageName = pkg,
                 signingCertSha256 = certSha256,
-                notificationKey = sbn.key ?: "$pkg:${sbn.id}:${sbn.postTime}",
+                notificationKey = sbn.key ?: return@launch,
                 title = "",
                 text = "",
                 bigText = null,
@@ -78,56 +90,50 @@ class PaymentNotificationListenerService : NotificationListenerService() {
             val entitlementNow = app.verifiedNow(entitlement) ?: return@launch
             val context = PipelineContext(
                 consentGranted = app.hasNotificationConsent(prefs),
+                accountUid = account.uid,
                 entitlement = entitlement,
                 entitlementNowUtcMs = entitlementNow,
                 enabledBankIds = prefs.enabledBankIds,
-                activeSessionId = prefs.activeSessionId,
-                announcementsPaused = prefs.announcementsPaused,
-                listenerConnectedAtUtcMs = connectedAtUtcMs,
+                announcementsPaused = app.announcementsPaused(prefs, account.uid),
+                listenerConnectedAtUtcMs = connectedAt,
                 announcementTemplate = prefs.announcementTemplate,
-                allowExperimentalPackageOverride = false,
                 stillAuthorized = {
-                    app.session.currentAccount == account && _isConnected.value &&
-                        app.hasNotificationConsent(prefs) &&
-                        NotificationAccessHelper.isNotificationAccessGranted(this@PaymentNotificationListenerService) &&
-                        app.verifiedNow(entitlement)?.let {
-                            EntitlementStateMachine.canProcessNotifications(entitlement, it)
-                        } == true
+                    connectedAtUtcMs == connectedAt && app.speechQueue.generation() == speechGeneration && sourceAllowed()
                 },
             )
 
-            val result = app.pipeline.process(payload, context) {
-                val extras = notification.extras
-                NotificationText(
-                    title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
-                    text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
-                    bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+            val result = app.pipeline.process(payload, context) { readNotificationText(notification) }
+            if (result !is PipelineResult.Accepted) return@launch
+            if (!context.stillAuthorized()) {
+                app.updateAnnouncementSkipped(result.transaction.id)
+                return@launch
+            }
+            result.announcementText?.let { text ->
+                app.speechQueue.enqueue(
+                    SpeechItem(
+                        id = result.transaction.id,
+                        text = text,
+                        isTest = false,
+                        stillCurrent = {
+                            sourceAllowed() && SpeechTemplateValidator.validated(context.announcementTemplate) != null
+                        },
+                    ), speechGeneration,
                 )
+                app.applicationScope.launch { app.speechQueue.drain(app.ttsEngine) }
             }
-            if (app.session.currentAccount == account) {
-                app.notifyTransactionResult(result, account.uid)
-            }
-            when (result) {
-                is PipelineResult.Accepted -> {
-                    val textToSpeak = result.announcementText
-                    if (!textToSpeak.isNullOrBlank() && app.session.currentAccount == account) {
-                        app.speechQueue.enqueue(
-                            SpeechItem(
-                                id = result.transaction.id,
-                                text = textToSpeak,
-                                isTest = false,
-                                stillCurrent = {
-                                    app.session.currentAccount == account &&
-                                        SpeechTemplateValidator.validated(context.announcementTemplate) != null
-                                },
-                            ), speechGeneration,
-                        )
-                        app.applicationScope.launch { app.speechQueue.drain(app.ttsEngine) }
-                    }
-                }
-                is PipelineResult.Duplicate, is PipelineResult.Ignored -> Unit
-            }
+            if (context.stillAuthorized()) app.notifyTransactionResult(result, account)
         }
+    }
+
+    private fun readNotificationText(notification: Notification): NotificationText? = try {
+        val extras = notification.extras
+        NotificationText(
+            title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
+            text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
+            bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+        )
+    } catch (_: BadParcelableException) {
+        null
     }
 
     override fun onDestroy() {
