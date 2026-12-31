@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #25
+
+| Yêu cầu | Kiểm chứng |
+|---|---|
+| Baseline #24 và Counter Motion Final | Cây Android và `artifacts/p24` tại merge cục bộ khớp `6d110fe`. Hash logo và APK Motion Fix khớp hồ sơ. Chờ đối chiếu GitHub live và ảnh dev. |
+| B02 · Android → HTTPS → Firebase | Probe từ chối địa chỉ public, loopback, wildcard và input sai. Caddy, HTTPS, Google Sign-In và Firestore dev live còn mở. |
+| Trial 7 ngày và entitlement theo UID | Node và Auth/Firestore Emulator kiểm chứng cấp đồng thời, hạn đúng 604.800.000 ms, mốc trả về từ bản ghi trial và cách ly UID. Android có test đọc ngày bắt đầu và từ chối mốc hết hạn mâu thuẫn. |
+| Firestore Rules và Admin Web | Firestore Emulator kiểm chứng Rules hiện có. Auth Emulator kiểm tra token và RBAC 401/403. Admin Web build và 14 test đạt. Kết nối HTTPS Admin Web dev còn mở. |
+| APK Development và bằng chứng | AVD fixture có 7 ảnh cùng kết quả thử hai UID. Chờ CA của máy chủ dev, APK tích hợp, ảnh trên luồng live, review độc lập và E2E Cloud. [Quality Gate](docs/TEST_RESULTS.md) |
+
 ## Pipeline #23
 
 | Yêu cầu | Kiểm chứng |

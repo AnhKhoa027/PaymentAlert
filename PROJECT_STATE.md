@@ -1,5 +1,11 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #25 · Backend development
+
+- `PARTIALLY_COMPLETE_BLOCKED` trên `aio/job-26`. Baseline `19b0560828672f81a809ecb45388267510ac15e1` chứa cây Android và hồ sơ Counter Motion Final của `6d110fe`. Đã đối chiếu APK Motion Fix trong kho bàn giao #24. PR #19 và `main` từ xa chờ đối chiếu khi GitHub truy cập được.
+- Dev LAN lấy địa chỉ từ giao diện do người vận hành chọn. Probe HTTPS, API URL Android và cấu hình TLS Debug dùng cùng địa chỉ. Android lấy ngày bắt đầu trial từ bản ghi do backend trả về, cùng hạn từ entitlement, trong ticket Dùng thử và thẻ Tài khoản.
+- B02 còn chờ Caddy, ADC/IAM, Google Sign-In trên điện thoại và phiên Admin Web development. Chưa bàn giao `PaymentAlert-P25-Dev.apk`. [Kết quả kiểm thử](docs/TEST_RESULTS.md) · [Hướng dẫn Dev LAN](docs/PIPELINE_21_DEV_LAN.md)
+
 ## Pipeline #23 · Emerald Studio V2
 
 - `PARTIALLY_COMPLETE_BLOCKED` trên `aio/job-23`, baseline `c76e29d`. Đã cập nhật Android Compose, theme sáng/tối, logo PA, splash và ảnh ngân hàng cục bộ.

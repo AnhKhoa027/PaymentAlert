@@ -15,6 +15,18 @@ plugins {
     alias(libs.plugins.google.services) apply false
 }
 
+abstract class GenerateDevLanNetworkConfig : DefaultTask() {
+    @get:Input abstract val lanAddress: Property<String>
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val template: RegularFileProperty
+    @get:OutputDirectory abstract val resources: DirectoryProperty
+
+    @TaskAction fun generate() {
+        val output = resources.file("xml/debug_network_security_config.xml").get().asFile
+        output.parentFile.mkdirs()
+        output.writeText(template.get().asFile.readText().replace("@LAN_ADDRESS@", lanAddress.get()))
+    }
+}
+
 val authEmulator = providers.environmentVariable("PAYMENTALERT_AUTH_EMULATOR").orNull == "true"
 val buildProfile = providers.gradleProperty("paymentalertBuildProfile").orNull
 val devLan = buildProfile == "dev-lan"
@@ -24,7 +36,18 @@ require(buildProfile == null || buildProfile in setOf("dev", "dev-lan", "firebas
 val configuredApiBase = providers.gradleProperty("paymentalertApiBaseUrl")
     .orElse(providers.environmentVariable("PAYMENTALERT_API_BASE_URL"))
     .orNull.orEmpty().trim().trimEnd('/')
-val lanApiBase = "https://192.168.1.203:8443"
+val devLanRuntime = rootProject.file("../backend/build/dev-lan")
+val devLanAddress = if (devLan) {
+    val addressFile = devLanRuntime.resolve("lan-address.txt")
+    require(addressFile.isFile) { "Missing LAN address. Run backend/scripts/start-dev-lan.ps1 first." }
+    val address = providers.fileContents(layout.file(provider { addressFile })).asText.get().trim()
+    val octets = address.split('.').mapNotNull { it.toIntOrNull()?.takeIf { part -> part in 0..255 } }
+    require(octets.size == 4 && octets.joinToString(".") == address &&
+        (octets[0] == 10 || (octets[0] == 172 && octets[1] in 16..31) ||
+            (octets[0] == 192 && octets[1] == 168))) { "Invalid private Dev LAN address." }
+    address
+} else null
+val lanApiBase = devLanAddress?.let { "https://$it:8443" }.orEmpty()
 require(!devLan || configuredApiBase.isEmpty() || configuredApiBase == lanApiBase) {
     "Dev LAN only supports $lanApiBase."
 }
@@ -39,7 +62,7 @@ require(!(isolatedBuild && requireGoogleServices) && !(authEmulator && buildProf
 if (isolatedBuild) {
     layout.buildDirectory.set(layout.projectDirectory.dir(if (authEmulator) "build/emulator" else "build/preview"))
 }
-val devLanRes = rootProject.file("../backend/build/dev-lan/android-res")
+val devLanRes = devLanRuntime.resolve("android-res")
 if (devLan) {
     layout.buildDirectory.set(layout.projectDirectory.dir("build/dev-lan"))
     val caFile = devLanRes.resolve("raw/dev_lan_ca.pem")
@@ -162,7 +185,7 @@ android {
     }
 
     val debugResources = sourceSets.getByName("debug").res
-    if (devLan) debugResources.srcDirs("src/devLan/res", devLanRes)
+    if (devLan) debugResources.srcDir(devLanRes)
     else debugResources.srcDir("src/debugNetwork/res")
 
     compileOptions {
@@ -188,6 +211,15 @@ android {
 
 if (devLan) androidComponents.beforeVariants { variant ->
     variant.enable = variant.buildType == "debug"
+}
+
+if (devLanAddress != null) androidComponents.onVariants { variant ->
+    val networkConfig = tasks.register<GenerateDevLanNetworkConfig>("generateDevLanNetworkConfig") {
+        lanAddress.set(devLanAddress)
+        template.set(layout.projectDirectory.file("src/devLan/debug_network_security_config.xml"))
+        resources.set(layout.buildDirectory.dir("generated/devLanNetworkConfig"))
+    }
+    variant.sources.res?.addGeneratedSourceDirectory(networkConfig, GenerateDevLanNetworkConfig::resources)
 }
 
 if (requireGoogleServices) androidComponents.onVariants { variant ->

@@ -122,6 +122,11 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     assert.deepEqual(originalTrial, trials[1].trial);
     assert.equal(originalTrial.source, "automatic_account_sync");
     assert.equal(originalTrial.expiresAtMs - originalTrial.activatedAtMs, 7 * 86_400_000);
+    const period = { activatedAtMs: originalTrial.activatedAtMs, expiresAtMs: originalTrial.expiresAtMs };
+    assert.deepEqual(a.trial, period);
+    assert.deepEqual(b.trial, period);
+    const restoredAccount = await (await fetch(`${base1}/v1/account`, { headers: accountHeaders })).json();
+    assert.deepEqual(restoredAccount.trial, period);
 
     // UID isolation against real Auth + Firestore Emulator
     const userEnt = await (await fetch(`${base1}/v1/entitlement`, {

@@ -105,6 +105,7 @@ export class FirestoreBackendStore implements BackendStore {
         createdAtMs,
         entitlement: entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
         hasTrial: trial.exists,
+        trial: trial.exists ? trial.data() as unknown as TrialRecord : null,
       };
     });
   }
