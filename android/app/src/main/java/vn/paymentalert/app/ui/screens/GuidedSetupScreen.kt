@@ -47,6 +47,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import vn.paymentalert.app.data.local.SetupStep
+import vn.paymentalert.app.ui.CurrencyFormat
 import vn.paymentalert.app.ui.DiagnosticStatus
 import vn.paymentalert.app.ui.MainUiState
 import vn.paymentalert.app.ui.MainViewModel
@@ -181,6 +182,9 @@ internal fun GuidedSetupScreen(
                                 state.currentPlanExpiry?.let {
                                     Text("Hết hạn $it", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
                                 }
+                            }
+                            state.prefs.entitlement.trialStartedAtUtcMs?.let {
+                                Text("Bắt đầu ${CurrencyFormat.formatTimeVn(it)}", fontSize = 12.sp, color = colors.onSurfaceVariant)
                             }
                         } else {
                             Text(

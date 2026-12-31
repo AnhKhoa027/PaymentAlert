@@ -1,5 +1,15 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #25 · B02 và nghiệm thu
+
+| Mục | Bằng chứng còn thiếu |
+|---|---|
+| B02 · HTTPS và Firebase dev | Caddy bị `Access is denied` ở bước `validate`. Cơ chế phê duyệt trả `approval request failed` khi chạy ngoài sandbox. Tệp ADC impersonation hiện diện. Quyền Auth/Firestore của runtime, HTTP 200 qua HTTPS và ghi UID trial trên Firebase dev chưa được xác minh. Chạy `start-dev-lan.ps1 -LanAddress <IPv4-riêng>` và `test-dev-lan.ps1` bằng PowerShell đã cấp quyền. [Hướng dẫn](docs/PIPELINE_21_DEV_LAN.md) |
+| OAuth và Android | Đã tìm lại JSON Debug của `paymentalert-dfcad` có client cho `vn.paymentalert.app.debug`. Cần đối chiếu đăng ký SHA-256 trên Console, CA từ Caddy development và điện thoại ADB để chủ dự án chọn tài khoản thử trực tiếp. |
+| Admin Web | Cần Firebase Web app dev, origin HTTPS đã duyệt, trình duyệt tin CA LAN và tài khoản thử có vai trò quản trị. |
+| Hồ sơ phát hành | PR #19 và ref GitHub live chưa đối chiếu được. Có 7 ảnh AVD fixture trong thư mục tạm. Quyền ghi kho bàn giao bị từ chối. Ảnh luồng dev, APK bàn giao, review code và review bảo mật độc lập còn mở. |
+| B01 | Theo dõi ở Pipeline #26. Các ngân hàng tiếp tục `EXPERIMENTAL` và trạng thái lắng nghe thực từ ngân hàng chờ dữ liệu được xác minh. |
+
 ## Pipeline #23 · Blocker nghiệm thu UI
 
 | Mục | Bằng chứng còn thiếu |

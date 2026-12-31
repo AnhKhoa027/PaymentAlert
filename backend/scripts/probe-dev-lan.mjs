@@ -1,9 +1,17 @@
 import { readFileSync } from "node:fs";
 import { get } from "node:https";
+import { isIPv4 } from "node:net";
 import { checkServerIdentity } from "node:tls";
 
-const [mode, caPath] = process.argv.slice(2);
-const baseUrl = "https://192.168.1.203:8443";
+const [mode, address, caPath] = process.argv.slice(2);
+const baseUrl = `https://${address}:8443`;
+
+function isPrivateAddress(value) {
+  if (!isIPv4(value)) return false;
+  const [first, second] = value.split(".").map(Number);
+  return first === 10 || (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168);
+}
 
 function request(path, ca, identityCheck = checkServerIdentity) {
   return new Promise((resolve, reject) => {
@@ -57,11 +65,16 @@ async function checkAccess(ca) {
 }
 
 try {
-  if (!["health", "ready", "test"].includes(mode) || !caPath) throw new Error("Invalid probe arguments");
-  const ca = readFileSync(caPath);
-  if (mode !== "ready") await checkHealth(ca);
-  if (mode !== "health") await checkReadiness(ca);
-  if (mode === "test") await checkAccess(ca);
+  if (!isPrivateAddress(address)) throw new Error("Expected a private LAN IPv4 address");
+  if (mode === "url") {
+    process.stdout.write(`${baseUrl}\n`);
+  } else {
+    if (!["health", "ready", "test"].includes(mode) || !caPath) throw new Error("Invalid probe arguments");
+    const ca = readFileSync(caPath);
+    if (mode !== "ready") await checkHealth(ca);
+    if (mode !== "health") await checkReadiness(ca);
+    if (mode === "test") await checkAccess(ca);
+  }
 } catch (error) {
   if (mode !== "health") process.stderr.write(`LAN HTTPS probe failed (${error.code ?? error.name}).\n`);
   process.exitCode = 1;

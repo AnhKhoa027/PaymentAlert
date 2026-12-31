@@ -449,6 +449,7 @@ test("account sync grants one server-timed trial and preserves it after expiry",
       assert.equal(account.entitlement.state, "TRIAL_ACTIVE");
       assert.equal(account.entitlement.validUntilMs, started + duration);
       assert.equal(account.entitlement.revision, 1);
+      assert.deepEqual(account.trial, { activatedAtMs: started, expiresAtMs: started + duration });
     }
     assert.equal(await store.getTrial("another-user"), null);
     now = started + duration;
@@ -456,6 +457,7 @@ test("account sync grants one server-timed trial and preserves it after expiry",
     assert.equal(expired.entitlement.state, "TRIAL_EXPIRED");
     assert.equal(expired.entitlement.validUntilMs, started + duration);
     assert.equal(expired.entitlement.revision, 1);
+    assert.deepEqual(expired.trial, { activatedAtMs: started, expiresAtMs: started + duration });
   } finally {
     await server.shutdown("test_done");
   }

@@ -211,6 +211,33 @@ class EntitlementApiClientTest {
     }
 
     @Test
+    fun accountSyncReadsVerifiedTrialStartAndRejectsConflictingDates() = runTest {
+        var trial = ",\"trial\":{\"activatedAtMs\":1000,\"expiresAtMs\":604801000}"
+        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getResponseCode() = 200
+                override fun getInputStream() = """{"uid":"user","serverTimeMs":2000,
+                    "entitlement":{"uid":"user","state":"TRIAL_ACTIVE","revision":1,
+                    "validUntilMs":604801000,"offlineCacheMaxAgeSec":86400}$trial}""".byteInputStream()
+            }
+        }
+        val active = client.synchronizeAccount("synthetic-token") as ApiResult.Success
+        assertEquals(1000L, active.data.trialStartedAtUtcMs)
+        assertEquals(604801000L, active.data.validUntilUtcMs)
+
+        trial = ",\"trial\":{\"activatedAtMs\":1000,\"expiresAtMs\":604801001}"
+        assertEquals("INVALID_RESPONSE", (client.synchronizeAccount("synthetic-token") as ApiResult.Error).code)
+
+        trial = ""
+        val legacy = client.synchronizeAccount("synthetic-token") as ApiResult.Success
+        assertNull(legacy.data.trialStartedAtUtcMs)
+    }
+
+    @Test
     fun accountSyncDoesNotFallBackToLegacyEndpointOnAccountNotInitialized() = runTest {
         val methods = mutableListOf<String>()
         val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
