@@ -1,5 +1,16 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #28
+
+| Yêu cầu | Bằng chứng |
+| --- | --- |
+| Trial và ranh giới hết hạn | `backend.test.ts`, Auth và Firestore Emulator |
+| Verify, restore, ràng buộc UID và thu hồi | `backend.test.ts`, `productionAdapters.test.ts`, `firestoreEmulator.integration.mjs`, `EntitlementApiClientTest` |
+| RTDN, khác thứ tự, trùng và retry | `backend.test.ts`, `playRtdn.test.ts`, `firestoreEmulator.integration.mjs` |
+| Callback Billing, cache, TTS và Notification Engine | `BillingCallbackAccountTest`, `AccountEntitlementCoordinatorTest` và các hồi quy Android hiện có |
+| Admin RBAC và lịch sử quyền UID thử | `rbac.test.ts`, `authEmulator.integration.mjs`, `firestoreEmulator.integration.mjs` và ca rollback trong `productionAdapters.test.ts` |
+| Trạng thái và nghiệm thu ngoài | [Ma trận trạng thái](docs/SUBSCRIPTION_STATE_MATRIX.md) · [Checklist B03](docs/BILLING_EXTERNAL_VALIDATION.md) |
+
 ## Pipeline #27
 
 | Yêu cầu | Hồi quy |

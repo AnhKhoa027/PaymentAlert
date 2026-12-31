@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #28 · Trial và Payment Alert Plus
+
+**`PARTIALLY_COMPLETE_BLOCKED`**. Backend giữ trial 7 ngày theo UID, khóa token thu hồi và đồng bộ RTDN theo trạng thái Play đã xác minh. Android gắn callback Billing với phiên. Admin hiển thị metadata và 10 revision gần nhất được ghi kể từ Pipeline #28 cho mỗi UID tổng hợp được phép. B03 chờ nghiệm thu Play sandbox. [Kết quả test](docs/TEST_RESULTS.md) · [Kiến trúc](docs/SUBSCRIPTION_ARCHITECTURE.md)
+
 ## Pipeline #27 · Notification Engine
 
 **`IMPLEMENTATION_COMPLETE_EXTERNAL_VALIDATION_REQUIRED`**. Android build/lint, các bộ test JVM, ba ca instrumentation và hồi quy backend/Firestore Emulator đạt. Nghiệm thu nguồn và thiết bị thật còn mở.

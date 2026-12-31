@@ -50,3 +50,11 @@ test("rejects a Play account mismatch before acknowledging a purchase", async ()
   assert.equal(result.valid, false);
   assert.equal(calls, 1);
 });
+
+test("RTDN retry sanitizes sensitive errors from upstream services", async () => {
+  const dispatch = createPlayRtdnHandler(async () => { throw new Error("synthetic-private-token"); });
+  await assert.rejects(dispatch("retry", {
+    packageName: "vn.paymentalert.app", eventTimeMillis: "1700000000000",
+    subscriptionNotification: { notificationType: 2, purchaseToken: "synthetic-private-token" },
+  }), { message: "RTDN processing failed" });
+});

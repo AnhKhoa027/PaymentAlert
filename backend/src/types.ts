@@ -63,6 +63,7 @@ export interface EntitlementRecord {
   revision?: number;
   state: EntitlementState;
   validUntilMs: number | null;
+  startedAtMs?: number;
   autoRenewing: boolean;
   productId: string | null;
   source: "trial" | "google_play" | "none";
@@ -80,12 +81,19 @@ export interface PurchaseRecord {
   packageName: string;
   state: EntitlementState;
   validUntilMs: number | null;
+  startedAtMs?: number;
   acknowledged: boolean;
   autoRenewing?: boolean;
   eventSource?: "verification" | "rtdn";
+  verifiedAtMs?: number;
+  lastRtdnEventTimeMs?: number;
   lastEventTimeMs: number;
   updatedAtMs: number;
 }
+
+export type EntitlementChange = Pick<EntitlementRecord, "state" | "source" | "validUntilMs" | "updatedAtMs"> & {
+  revision: number;
+};
 
 export interface BankMetadata {
   bankId: string;
@@ -142,6 +150,7 @@ export interface VerifiedPurchaseResult {
   linkedPurchaseTokenHash?: string;
   state: EntitlementState;
   validUntilMs: number | null;
+  startedAtMs?: number;
   autoRenewing: boolean;
   productId: string;
   packageName: string;
@@ -156,6 +165,11 @@ export interface PurchaseVerifier {
     packageName: string;
     expectedAccountId?: string;
   }): Promise<VerifiedPurchaseResult>;
+  acknowledgeSubscription?(params: {
+    purchaseToken: string;
+    productId: string;
+    packageName: string;
+  }): Promise<void>;
 }
 
 export interface EntitlementRead {
@@ -173,13 +187,15 @@ export interface BackendStore {
   readAccount(uid: string, initializeAtMs?: number, autoTrial?: boolean): Promise<AccountRead | null>;
   getTrial(uid: string): Promise<TrialRecord | null>;
   activateTrial(record: TrialRecord): Promise<{
-    trial: TrialRecord;
+    trial: TrialRecord | null;
     entitlement: EntitlementRecord;
     alreadyActivated: boolean;
     granted: boolean;
   }>;
   getEntitlement(uid: string): Promise<EntitlementRecord | null>;
+  listEntitlementChanges(uid: string): Promise<EntitlementChange[]>;
   getPurchase(tokenHash: string): Promise<PurchaseRecord | null>;
+  markPurchaseAcknowledged(tokenHash: string, uid: string): Promise<void>;
   applyPurchaseEvent(purchase: PurchaseRecord, autoRenewing: boolean): Promise<{
     outcome: "applied" | "stale" | "conflict" | "deleting";
     entitlement: EntitlementRecord | null;

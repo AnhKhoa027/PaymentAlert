@@ -7,6 +7,7 @@ import {
   type PurchaseVerifier,
   type VerifiedPurchaseResult,
 } from "../src/index.js";
+import { hashPurchaseToken } from "../src/validation.js";
 
 function setupRouter(initialTimeMs = 1_700_000_000_000, verifierResult?: VerifiedPurchaseResult, devTestUids?: ReadonlySet<string>) {
   let now = initialTimeMs;
@@ -63,7 +64,10 @@ test("only a super admin can inspect explicitly configured test accounts and the
   assert.equal((await setupRouter().router({ ...base, auth: superAdmin })).status, 404);
   assert.deepEqual((await router({ ...base, auth: superAdmin })).body, { items: [{
     uid: "test-uid", createdAtMs: getNow(), hasTrial: true, state: "TRIAL_ACTIVE",
-    validUntilMs: getNow() + TRIAL_DURATION_MS, revision: 1,
+    validUntilMs: getNow() + TRIAL_DURATION_MS, revision: 1, source: "trial",
+    trialStartedAtMs: getNow(), trialExpiresAtMs: getNow() + TRIAL_DURATION_MS, entitlementUpdatedAtMs: getNow(),
+    history: [{ revision: 1, state: "TRIAL_ACTIVE", source: "trial", validUntilMs: getNow() + TRIAL_DURATION_MS,
+      updatedAtMs: getNow() }],
   }] });
 });
 
@@ -189,6 +193,52 @@ test("simultaneous trial activation creates a single trial and entitlement", asy
   assert.equal((await store.getEntitlement(auth.uid))?.validUntilMs, getNow() + TRIAL_DURATION_MS);
 });
 
+test("explicit and automatic trial activation preserve existing paid and revoked entitlements", async () => {
+  const { router, store, getNow } = setupRouter();
+  const now = getNow();
+  for (const state of ["SUBSCRIPTION_ACTIVE", "SUBSCRIPTION_REVOKED"] as const) {
+    const uid = `synthetic-${state}`;
+    const auth = { uid, authTimeSeconds: now / 1000 };
+    await store.applyPurchaseEvent({
+      uid, purchaseTokenHash: uid, packageName: "vn.paymentalert.app", productId: "paymentalert_monthly",
+      state, validUntilMs: now + 1000, acknowledged: true, lastEventTimeMs: now, updatedAtMs: now,
+    }, false);
+    const expected = await store.getEntitlement(uid);
+    const request = { headers: {}, auth, requestId: "trial-after-purchase" };
+    const results = await Promise.all([
+      router({ ...request, method: "POST", path: "/v1/trial/activate" }),
+      router({ ...request, method: "PUT", path: "/v1/account", body: { autoTrial: true } }),
+    ]);
+    for (const result of results) {
+      assert.equal(result.status, 200);
+      assert.equal((result.body as { trial: unknown }).trial, null);
+    }
+    assert.deepEqual(await store.getEntitlement(uid), expected);
+    assert.equal(await store.getTrial(uid), null);
+  }
+});
+
+test("automatic trial expires at the exact server deadline and cannot be restarted", async () => {
+  const { router, getNow, advanceMs } = setupRouter();
+  const start = getNow();
+  const auth = { uid: "synthetic-expiry-boundary", authTimeSeconds: start / 1000 };
+  const bootstrap = () => router({
+    method: "PUT", path: "/v1/account", auth, headers: {}, requestId: "trial-boundary",
+    body: { autoTrial: true },
+  });
+  for (const [elapsed, state] of [
+    [0, "TRIAL_ACTIVE"], [TRIAL_DURATION_MS - 1, "TRIAL_ACTIVE"], [1, "TRIAL_EXPIRED"], [1, "TRIAL_EXPIRED"],
+  ] as const) {
+    advanceMs(elapsed);
+    const result = await bootstrap();
+    assert.equal(result.status, 200);
+    const body = result.body as { trial: unknown; entitlement: { state: string; revision: number } };
+    assert.deepEqual(body.trial, { activatedAtMs: start, expiresAtMs: start + 604800000 });
+    assert.equal(body.entitlement.state, state);
+    assert.equal(body.entitlement.revision, 1);
+  }
+});
+
 test("POST /v1/purchases/verify rejects invalid inputs and cross-account token reuse", async () => {
   const { router, getNow } = setupRouter();
   const authA = { uid: "user-a", authTimeSeconds: Math.floor(getNow() / 1000) };
@@ -238,21 +288,6 @@ test("POST /v1/rtdn ignores out-of-order events", async () => {
     requestId: "rtdn-setup",
   });
 
-  const staleEvent = await router({
-    method: "POST",
-    path: "/v1/rtdn",
-    headers: {},
-    body: {
-      purchaseToken: "tok_rtdn_99999",
-      productId: "paymentalert_annual",
-      packageName: "vn.paymentalert.app",
-      eventTimeMs: getNow() - 60_000,
-    },
-    requestId: "rtdn-old",
-  });
-  assert.equal(staleEvent.status, 200);
-  assert.equal((staleEvent.body as { reason: string }).reason, "out_of_order_event");
-
   advanceMs(60_000);
   const freshEvent = await router({
     method: "POST",
@@ -268,6 +303,21 @@ test("POST /v1/rtdn ignores out-of-order events", async () => {
   });
   assert.equal(freshEvent.status, 200);
   assert.equal((freshEvent.body as { updated: boolean }).updated, true);
+
+  const staleEvent = await router({
+    method: "POST",
+    path: "/v1/rtdn",
+    headers: {},
+    body: {
+      purchaseToken: "tok_rtdn_99999",
+      productId: "paymentalert_annual",
+      packageName: "vn.paymentalert.app",
+      eventTimeMs: getNow() - 60_000,
+    },
+    requestId: "rtdn-old",
+  });
+  assert.equal(staleEvent.status, 200);
+  assert.equal((staleEvent.body as { reason: string }).reason, "out_of_order_event");
 });
 
 test("a newer pending or expired event for another purchase preserves valid paid access", async () => {
@@ -295,6 +345,43 @@ test("a newer pending or expired event for another purchase preserves valid paid
   assert.equal((await store.getEntitlement(first.uid))?.productId, first.productId);
   assert.equal((await store.getEntitlement(first.uid))?.state, "SUBSCRIPTION_ACTIVE");
   assert.equal((await store.getEntitlement(first.uid))?.autoRenewing, false);
+});
+
+test("verification and renewal cannot restore the rights of a revoked token", async () => {
+  const { store, router, getNow, advanceMs } = setupRouter();
+  const now = getNow();
+  const uid = "synthetic-revoked-subscriber";
+  const purchaseToken = "synthetic-revoked-token";
+  const packageName = "vn.paymentalert.app";
+  const productId = "paymentalert_monthly";
+  const verify = (token = purchaseToken) => router({
+    method: "POST", path: "/v1/purchases/verify", headers: {}, requestId: "restore",
+    auth: { uid, authTimeSeconds: now / 1000 },
+    body: { purchaseToken: token, packageName, productId },
+  });
+  assert.equal((await verify()).status, 200);
+  const purchase = await store.getPurchase(hashPurchaseToken(purchaseToken));
+  assert.ok(purchase);
+  advanceMs(1);
+  await store.applyPurchaseEvent({
+    ...purchase, state: "SUBSCRIPTION_REVOKED", autoRenewing: false,
+    eventSource: "rtdn", lastEventTimeMs: getNow(), updatedAtMs: getNow(),
+  }, false);
+  const revoked = await store.getEntitlement(uid);
+  advanceMs(1);
+  const restored = await verify();
+  assert.equal(restored.status, 200);
+  assert.deepEqual((restored.body as { entitlement: unknown }).entitlement, revoked);
+  const renewed = await router({
+    method: "POST", path: "/v1/rtdn", headers: {}, requestId: "renewal-after-revocation",
+    body: { purchaseToken, packageName, eventTimeMs: getNow(), notificationType: 2 },
+  });
+  assert.equal(renewed.status, 200);
+  assert.deepEqual(await store.getEntitlement(uid), revoked);
+  assert.equal((await store.getPurchase(hashPurchaseToken(purchaseToken)))?.state, "SUBSCRIPTION_REVOKED");
+
+  assert.equal((await verify("synthetic-independent-new-token")).status, 200);
+  assert.equal((await store.getEntitlement(uid))?.state, "SUBSCRIPTION_ACTIVE");
 });
 
 test("an RTDN takes precedence over a verification read started in the same millisecond", async () => {
@@ -365,6 +452,156 @@ test("a delayed RTDN cannot overwrite a newer event already committed for the sa
   assert.equal((await store.getEntitlement(auth.uid))?.state, "SUBSCRIPTION_EXPIRED");
   assert.deepEqual((await rtdn(now + 2)).body, { ignored: true, reason: "out_of_order_event" });
   assert.equal(calls, 3);
+});
+
+test("RTDN uses fresh Play snapshots across the lifecycle and deduplicates after a manual sync", async () => {
+  const now = 1_700_000_000_000;
+  let clock = now;
+  const store = new InMemoryBackendStore(now);
+  const productId = "paymentalert_monthly";
+  const packageName = "vn.paymentalert.app";
+  const purchaseToken = "synthetic-lifecycle-token";
+  const uid = "synthetic-lifecycle-uid";
+  let state: VerifiedPurchaseResult["state"] = "SUBSCRIPTION_ACTIVE";
+  let verifierCalls = 0;
+  const router = createApiRouter({
+    store, expectedPackageName: packageName, allowedProductIds: new Set([productId]), nowProvider: () => clock,
+    purchaseVerifier: { async verifySubscription() {
+      verifierCalls++;
+      return { valid: true, state, productId, packageName, validUntilMs: now + TRIAL_DURATION_MS,
+        autoRenewing: state === "SUBSCRIPTION_ACTIVE", acknowledged: true, eventTimeMs: clock };
+    } },
+  });
+  const base = { method: "POST", headers: {}, requestId: "lifecycle" };
+  const verify = () => router({
+    ...base, path: "/v1/purchases/verify", auth: { uid, authTimeSeconds: now / 1000 },
+    body: { purchaseToken, productId, packageName },
+  });
+  const event = (notificationType: number, eventTimeMs: number) => router({
+    ...base, path: "/v1/rtdn", body: { purchaseToken, packageName, notificationType, eventTimeMs },
+  });
+  assert.equal((await verify()).status, 200);
+  for (const [type, verifiedState, effectiveState] of [
+    [4, "SUBSCRIPTION_ACTIVE", "SUBSCRIPTION_ACTIVE"],
+    [2, "SUBSCRIPTION_ACTIVE", "SUBSCRIPTION_ACTIVE"],
+    [3, "SUBSCRIPTION_CANCELED", "SUBSCRIPTION_CANCELED"],
+    [6, "SUBSCRIPTION_GRACE_PERIOD", "SUBSCRIPTION_GRACE_PERIOD"],
+    [5, "SUBSCRIPTION_ON_HOLD", "SUBSCRIPTION_ON_HOLD"],
+    [1, "SUBSCRIPTION_ACTIVE", "SUBSCRIPTION_ACTIVE"],
+    [13, "SUBSCRIPTION_EXPIRED", "SUBSCRIPTION_EXPIRED"],
+    [12, "SUBSCRIPTION_EXPIRED", "SUBSCRIPTION_REVOKED"],
+  ] as const) {
+    let eventTime = ++clock;
+    if (type === 12) {
+      // Delivery puts EXPIRED first, then a manual read, then the older REVOKED.
+      eventTime -= 2;
+      clock++;
+      assert.equal((await verify()).status, 200);
+    }
+    state = verifiedState;
+    const before = verifierCalls;
+    assert.deepEqual((await event(type, eventTime)).body, { updated: true, state: effectiveState });
+    assert.equal((await store.getEntitlement(uid))?.state, effectiveState);
+    assert.equal(verifierCalls, before + 1);
+    const revision = (await store.getEntitlement(uid))?.revision;
+    assert.equal((await event(type, eventTime)).status, 200);
+    assert.equal(verifierCalls, before + 1);
+    assert.equal((await store.getEntitlement(uid))?.revision, revision);
+  }
+});
+
+test("a confirmed revocation commits even if a newer Play read committed first", async () => {
+  const { store, getNow } = setupRouter();
+  const now = getNow();
+  const purchase = {
+    uid: "synthetic-revoke-race", purchaseTokenHash: "synthetic-revoke-race",
+    packageName: "vn.paymentalert.app", productId: "paymentalert_monthly",
+    state: "SUBSCRIPTION_ACTIVE" as const, validUntilMs: now + 1000, acknowledged: true,
+    eventSource: "verification" as const, verifiedAtMs: now + 2,
+    lastEventTimeMs: now + 2, updatedAtMs: now + 2,
+  };
+  await store.applyPurchaseEvent(purchase, true);
+  const revoked = await store.applyPurchaseEvent({
+    ...purchase, state: "SUBSCRIPTION_REVOKED", eventSource: "rtdn",
+    verifiedAtMs: now + 1, lastEventTimeMs: now, updatedAtMs: now + 3,
+  }, false);
+  assert.equal(revoked.outcome, "applied");
+  assert.equal(revoked.entitlement?.state, "SUBSCRIPTION_REVOKED");
+  assert.equal((await store.getPurchase(purchase.purchaseTokenHash))?.verifiedAtMs, now + 2);
+});
+
+test("RTDN retries acknowledgement after committing a verified purchase once", async () => {
+  const now = 1_700_000_000_000;
+  let clock = now;
+  let state: VerifiedPurchaseResult["state"] = "SUBSCRIPTION_PENDING";
+  const store = new InMemoryBackendStore(now);
+  const uid = "synthetic-ack-owner";
+  const productId = "paymentalert_monthly";
+  const packageName = "vn.paymentalert.app";
+  const purchaseToken = "synthetic-ack-token";
+  const tokenHash = hashPurchaseToken(purchaseToken);
+  let ackCalls = 0;
+  const router = createApiRouter({
+    store, expectedPackageName: packageName, allowedProductIds: new Set([productId]), nowProvider: () => clock,
+    purchaseVerifier: {
+      async verifySubscription() {
+        return { valid: true, state, packageName, productId, validUntilMs: now + 1000,
+          autoRenewing: true, acknowledged: false, eventTimeMs: clock };
+      },
+      async acknowledgeSubscription() {
+        assert.equal((await store.getPurchase(tokenHash))?.uid, uid);
+        assert.equal((await store.getEntitlement(uid))?.state, "SUBSCRIPTION_ACTIVE");
+        if (++ackCalls === 1) throw new Error("synthetic-upstream-failure");
+      },
+    },
+  });
+  const request = { method: "POST", headers: {}, requestId: "ack-retry" };
+  assert.equal((await router({
+    ...request, path: "/v1/purchases/verify", auth: { uid, authTimeSeconds: now / 1000 },
+    body: { purchaseToken, packageName, productId },
+  })).status, 200);
+  assert.equal(ackCalls, 0);
+  state = "SUBSCRIPTION_ACTIVE";
+  const event = { ...request, path: "/v1/rtdn", body: { purchaseToken, packageName, eventTimeMs: ++clock, notificationType: 4 } };
+  assert.equal((await router(event)).status, 503);
+  const revision = (await store.getEntitlement(uid))?.revision;
+  assert.equal((await router(event)).status, 200);
+  assert.equal((await router(event)).status, 200);
+  assert.equal((await store.getEntitlement(uid))?.revision, revision);
+  assert.equal((await store.getPurchase(tokenHash))?.acknowledged, true);
+  assert.equal(ackCalls, 2);
+});
+
+test("verify returns the current denial when revocation commits during Play acknowledgement", async () => {
+  const now = 1_700_000_000_000;
+  const store = new InMemoryBackendStore(now);
+  const purchaseToken = "synthetic-revoked-during-ack";
+  const uid = "synthetic-ack-race-owner";
+  const productId = "paymentalert_monthly";
+  const packageName = "vn.paymentalert.app";
+  const router = createApiRouter({
+    store, expectedPackageName: packageName, allowedProductIds: new Set([productId]), nowProvider: () => now,
+    purchaseVerifier: {
+      async verifySubscription() {
+        return { valid: true, state: "SUBSCRIPTION_ACTIVE", validUntilMs: now + 1000,
+          acknowledged: false, autoRenewing: true, productId, packageName, eventTimeMs: now };
+      },
+      async acknowledgeSubscription() {
+        const purchase = await store.getPurchase(hashPurchaseToken(purchaseToken));
+        assert.ok(purchase);
+        await store.applyPurchaseEvent({
+          ...purchase, state: "SUBSCRIPTION_REVOKED", eventSource: "rtdn",
+          lastEventTimeMs: now + 1, verifiedAtMs: now + 1, updatedAtMs: now + 1,
+        }, false);
+      },
+    },
+  });
+  const response = await router({
+    method: "POST", path: "/v1/purchases/verify", headers: {}, requestId: "ack-race",
+    auth: { uid, authTimeSeconds: now / 1000 }, body: { purchaseToken, productId, packageName },
+  });
+  assert.equal(response.status, 200);
+  assert.equal((response.body as { entitlement: { state: string } }).entitlement.state, "SUBSCRIPTION_REVOKED");
 });
 
 test("POST /v1/support blocks OTP and raw incoming bank alerts", async () => {

@@ -260,6 +260,38 @@ class EntitlementApiClientTest {
     }
 
     @Test
+    fun purchaseVerificationRequiresAnAuthoritativeSnapshot() = runTest {
+        val entitlement = """"uid":"user","revision":2,"state":"SUBSCRIPTION_REVOKED","validUntilMs":null,"startedAtMs":900,"offlineCacheMaxAgeSec":60"""
+        var response = """{"verified":true,"serverTimeMs":1000,"entitlement":{$entitlement}}"""
+        val client = EntitlementApiClient(baseUrlProvider = { "https://api.example.test" }) { target ->
+            object : HttpURLConnection(target) {
+                override fun connect() = Unit
+                override fun disconnect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getResponseCode() = 200
+                override fun getInputStream() = response.byteInputStream()
+            }
+        }
+        suspend fun verify() = client.verifyPurchase("fixture-id", "fixture-purchase", "paymentalert_monthly", "vn.paymentalert.app")
+        val revoked = (verify() as ApiResult.Success).data
+        assertEquals("user", revoked.ownerUid)
+        assertEquals(2L, revoked.revision)
+        assertEquals(900L, revoked.subscriptionStartedAtUtcMs)
+        assertEquals(EntitlementState.SUBSCRIPTION_REVOKED, revoked.state)
+
+        for (invalid in listOf(
+            response.replace("true", "false"),
+            response.replace("true", "\"true\""),
+            response.replace(""""revision":2,""", ""),
+            response.replace(""""uid":"user",""", ""),
+        )) {
+            response = invalid
+            assertTrue(verify() is ApiResult.Error)
+        }
+    }
+
+    @Test
     fun accountSyncRetriesBoundedlyOnTransientServiceError() = runTest {
         var calls = 0
         val okBody = """{"uid":"user","serverTimeMs":1000,"entitlement":{"uid":"user","revision":2,"state":"TRIAL_ACTIVE","validUntilMs":5000,"offlineCacheMaxAgeSec":60}}"""

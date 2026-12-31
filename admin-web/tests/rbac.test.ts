@@ -77,6 +77,14 @@ describe("admin RBAC & authenticated API client", () => {
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer synthetic-token" }) }));
     mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ items: [null] }) });
     expect(await client.getTestAccounts("synthetic-token")).toMatchObject({ ok: false, code: "INVALID_RESPONSE" });
+    const account = { uid: "fixture-uid", hasTrial: false, state: "SUBSCRIPTION_REVOKED", validUntilMs: null,
+      revision: 3, source: "google_play", entitlementUpdatedAtMs: 1000,
+      history: [{ revision: 3, state: "SUBSCRIPTION_REVOKED", source: "google_play", validUntilMs: null, updatedAtMs: 1000 }] };
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ items: [account] }) });
+    expect(await client.getTestAccounts("synthetic-token")).toEqual({ ok: true, data: { items: [account] } });
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () =>
+      ({ items: [{ ...account, history: [{ ...account.history[0], updatedAtMs: "1000" }] }] }) });
+    expect(await client.getTestAccounts("synthetic-token")).toMatchObject({ ok: false, code: "INVALID_RESPONSE" });
   });
 
   it("blocks admin API calls when unauthenticated without invoking fetch", async () => {

@@ -66,6 +66,7 @@ class PreferencesRepository(private val context: Context) {
         val ENTITLEMENT_STATE = stringPreferencesKey("entitlement_state")
         val ENTITLEMENT_VALID_UNTIL = longPreferencesKey("entitlement_valid_until")
         val ENTITLEMENT_TRIAL_STARTED_AT = longPreferencesKey("entitlement_trial_started_at")
+        val ENTITLEMENT_SUBSCRIPTION_STARTED_AT = longPreferencesKey("entitlement_subscription_started_at")
         val ENTITLEMENT_LAST_SYNCED = longPreferencesKey("entitlement_last_synced")
         val ENTITLEMENT_MAX_TTL = longPreferencesKey("entitlement_max_ttl")
         val ENTITLEMENT_REVISION = longPreferencesKey("entitlement_revision")
@@ -111,6 +112,7 @@ class PreferencesRepository(private val context: Context) {
                 bootCount = prefs[Keys.ENTITLEMENT_BOOT_COUNT]?.toInt(),
                 cacheSessionKey = prefs[Keys.ENTITLEMENT_SESSION],
                 trialStartedAtUtcMs = prefs[Keys.ENTITLEMENT_TRIAL_STARTED_AT],
+                subscriptionStartedAtUtcMs = prefs[Keys.ENTITLEMENT_SUBSCRIPTION_STARTED_AT],
             ),
             entitlementOwnerUid = prefs[Keys.ENTITLEMENT_OWNER],
             qrLabel = prefs[Keys.QR_LABEL].orEmpty(),
@@ -175,6 +177,8 @@ class PreferencesRepository(private val context: Context) {
             else it.remove(Keys.ENTITLEMENT_VALID_UNTIL)
             snapshot.trialStartedAtUtcMs?.let { start -> it[Keys.ENTITLEMENT_TRIAL_STARTED_AT] = start }
                 ?: it.remove(Keys.ENTITLEMENT_TRIAL_STARTED_AT)
+            snapshot.subscriptionStartedAtUtcMs?.let { start -> it[Keys.ENTITLEMENT_SUBSCRIPTION_STARTED_AT] = start }
+                ?: it.remove(Keys.ENTITLEMENT_SUBSCRIPTION_STARTED_AT)
             if (snapshot.lastSyncedAtUtcMs != null) it[Keys.ENTITLEMENT_LAST_SYNCED] = snapshot.lastSyncedAtUtcMs!!
             else it.remove(Keys.ENTITLEMENT_LAST_SYNCED)
             it[Keys.ENTITLEMENT_MAX_TTL] = snapshot.maxOfflineCacheTtlMs
@@ -196,6 +200,7 @@ class PreferencesRepository(private val context: Context) {
             it.remove(Keys.ENTITLEMENT_REQUEST_ELAPSED)
             it.remove(Keys.ENTITLEMENT_BOOT_COUNT)
             it.remove(Keys.ENTITLEMENT_TRIAL_STARTED_AT)
+            it.remove(Keys.ENTITLEMENT_SUBSCRIPTION_STARTED_AT)
         }
     }
 

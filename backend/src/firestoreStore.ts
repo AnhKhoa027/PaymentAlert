@@ -1,10 +1,14 @@
-import { hasPaidEntitlement, planAutomaticTrial, planPurchaseEvent, planTrialActivation } from "./entitlement.js";
+import {
+  ADMIN_ENTITLEMENT_HISTORY_LIMIT, entitlementChange, hasPaidEntitlement, planAutomaticTrial,
+  planPurchaseEvent, planTrialActivation,
+} from "./entitlement.js";
 import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
   BackendStore,
   BankMetadata,
   DeletionRequest,
+  EntitlementChange,
   EntitlementRecord,
   PublicConfig,
   PurchaseRecord,
@@ -37,6 +41,7 @@ export interface FirestoreQueryLike {
 export interface FirestoreCollectionRefLike extends FirestoreQueryLike {
   doc(id: string): FirestoreDocRefLike;
   where(field: string, op: "==", value: string): FirestoreQueryLike;
+  orderBy(field: string, direction: "desc"): { limit(count: number): FirestoreQueryLike };
 }
 
 export interface FirestoreTransactionLike {
@@ -104,7 +109,7 @@ export class FirestoreBackendStore implements BackendStore {
       if (autoTrial && initializeAtMs !== undefined && !trial.exists && !entitlement.exists) {
         const result = planAutomaticTrial(uid, initializeAtMs);
         tx.set(trialRef, { ...result.trial });
-        tx.set(entitlementRef, { ...result.entitlement });
+        this.writeEntitlement(tx, entitlementRef, result.entitlement);
         return { createdAtMs, entitlement: result.entitlement, hasTrial: true, trial: result.trial };
       }
       return {
@@ -129,8 +134,10 @@ export class FirestoreBackendStore implements BackendStore {
         trial.exists ? trial.data() as unknown as TrialRecord : null,
         entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
       );
-      if (!result.alreadyActivated) tx.set(trialRef, { ...result.trial });
-      if (result.granted) tx.set(entitlementRef, { ...result.entitlement });
+      if (result.granted) {
+        tx.set(trialRef, { ...result.trial });
+        this.writeEntitlement(tx, entitlementRef, result.entitlement);
+      }
       return result;
     });
   }
@@ -140,9 +147,40 @@ export class FirestoreBackendStore implements BackendStore {
     return snap.exists ? (snap.data() as unknown as EntitlementRecord) : null;
   }
 
+  async listEntitlementChanges(uid: string): Promise<EntitlementChange[]> {
+    return this.db.runTransaction(async tx => {
+      const query = this.db.collection(`entitlements/${uid}/changes`).orderBy("revision", "desc")
+        .limit(ADMIN_ENTITLEMENT_HISTORY_LIMIT);
+      const [changes, deletion] = await Promise.all([
+        tx.get(query), tx.get(this.db.collection("deletionRequests").doc(uid)),
+      ]);
+      if (deletion.exists) throw new AccountDeletionRequestedError();
+      return changes.docs.map(doc => doc.data() as unknown as EntitlementChange);
+    });
+  }
+
+  private writeEntitlement(tx: FirestoreTransactionLike, ref: FirestoreDocRefLike, record: EntitlementRecord) {
+    const change = entitlementChange(record);
+    const historyRef = this.db.collection(`entitlements/${record.uid}/changes`).doc(String(change.revision));
+    tx.set(ref, { ...record });
+    tx.set(historyRef, { ...change });
+  }
+
   async getPurchase(tokenHash: string): Promise<PurchaseRecord | null> {
     const snap = await this.db.collection("purchases").doc(tokenHash).get();
     return snap.exists ? (snap.data() as unknown as PurchaseRecord) : null;
+  }
+
+  async markPurchaseAcknowledged(tokenHash: string, uid: string): Promise<void> {
+    const ref = this.db.collection("purchases").doc(tokenHash);
+    await this.db.runTransaction(async tx => {
+      const [purchase, deletion] = await Promise.all([
+        tx.get(ref), tx.get(this.db.collection("deletionRequests").doc(uid)),
+      ]);
+      if (!deletion.exists && purchase.data()?.uid === uid && purchase.data()?.acknowledged !== true) {
+        tx.set(ref, { acknowledged: true }, { merge: true });
+      }
+    });
   }
 
   async applyPurchaseEvent(record: PurchaseRecord, autoRenewing: boolean) {
@@ -167,9 +205,9 @@ export class FirestoreBackendStore implements BackendStore {
       );
       if (result.outcome === "applied") {
         if (result.superseded) tx.set(purchases.doc(result.superseded.purchaseTokenHash), { ...result.superseded });
-        tx.set(purchaseRef, { ...record, autoRenewing });
+        tx.set(purchaseRef, { ...result.savedPurchase });
       }
-      if (result.updateEntitlement) tx.set(entitlementRef, { ...result.entitlement });
+      if (result.updateEntitlement) this.writeEntitlement(tx, entitlementRef, result.entitlement);
       return result;
     });
   }

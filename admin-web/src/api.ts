@@ -24,6 +24,34 @@ export interface TestAccount {
   state: string;
   validUntilMs: number | null;
   revision: number;
+  source?: "none" | "trial" | "google_play";
+  trialStartedAtMs?: number | null;
+  trialExpiresAtMs?: number | null;
+  entitlementUpdatedAtMs?: number | null;
+  history?: EntitlementChange[];
+}
+
+interface EntitlementChange {
+  revision: number;
+  state: string;
+  source: "none" | "trial" | "google_play";
+  validUntilMs: number | null;
+  updatedAtMs: number;
+}
+
+function isEntitlementChange(value: unknown): value is EntitlementChange {
+  if (typeof value !== "object" || value === null) return false;
+  const change = value as Record<string, unknown>;
+  return typeof change.revision === "number" && Number.isSafeInteger(change.revision) && change.revision > 0 &&
+    typeof change.state === "string" && /^[A-Z_]{1,40}$/.test(change.state) &&
+    (change.source === "none" || change.source === "trial" || change.source === "google_play") &&
+    change.validUntilMs !== undefined && isOptionalTimestamp(change.validUntilMs) &&
+    typeof change.updatedAtMs === "number" && isOptionalTimestamp(change.updatedAtMs);
+}
+
+function isOptionalTimestamp(value: unknown): boolean {
+  return value === undefined || value === null ||
+    (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15);
 }
 
 function isTestAccount(value: unknown): value is TestAccount {
@@ -33,6 +61,11 @@ function isTestAccount(value: unknown): value is TestAccount {
     typeof account.hasTrial === "boolean" && typeof account.state === "string" &&
     /^[A-Z_]{1,40}$/.test(account.state) && typeof account.revision === "number" &&
     Number.isSafeInteger(account.revision) && account.revision >= 0 &&
+    (account.source === undefined || account.source === "none" || account.source === "trial" || account.source === "google_play") &&
+    isOptionalTimestamp(account.trialStartedAtMs) && isOptionalTimestamp(account.trialExpiresAtMs) &&
+    isOptionalTimestamp(account.entitlementUpdatedAtMs) &&
+    (account.history === undefined || (Array.isArray(account.history) && account.history.length <= 10 &&
+      account.history.every(isEntitlementChange))) &&
     (account.validUntilMs === null || (typeof account.validUntilMs === "number" &&
       Number.isSafeInteger(account.validUntilMs) && account.validUntilMs >= 0 && account.validUntilMs <= 8.64e15));
 }

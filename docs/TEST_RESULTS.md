@@ -1,5 +1,25 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #28 · Thuê bao và entitlement
+
+**`PARTIALLY_COMPLETE_BLOCKED`**. Checkout `aio/job-28` bắt đầu sạch tại `0164b4c852065ccb7ab807c5be95d70ef919f507`, trùng `main` cục bộ và chứa merge #27. Ref `origin/main` cục bộ ở `282099c`, chậm 38 commit. Không truy cập được PR #21 qua GitHub. Checkpoint `1889771` còn ngoài ancestry. Hồ sơ #19 ghi nhận đã nhập thay đổi #18, nên patch #28 không cherry-pick checkpoint này.
+
+| Hạng mục | Kết quả trên mã bàn giao |
+| --- | --- |
+| Android | `build :engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest` đạt với JDK 21, SDK 36 và Gradle 8.13 ngoại tuyến. |
+| Android JVM | Engine 51/51, Debug 81/81, Release 81/81. Có test mới cho Verify lease và callback cùng UID nhưng khác thế hệ phiên. Không có test bị bỏ qua. |
+| Android Lint | 0 lỗi. Cảnh báo bằng baseline, 28 Debug và 30 Release. |
+| Android instrumentation | 3/3 trên AVD API 36 với APK Debug và APK test từ bản bàn giao. Room, migration, xử lý thông báo và hủy TTS theo fixture. |
+| Bố cục Plus | AVD API 36 ở 320dp, giao diện sáng và tối, font 130% và 200%. Kiểm tra nhãn gói, trạng thái chưa xác minh và nhóm thao tác trong chế độ xem trước ngoại tuyến. Ảnh nằm trong thư mục `ui-handoff` của gói bàn giao. |
+| Backend | `npm run build:prod` và `npm test` đạt, 63/63. Ca hồi quy trial, xác minh lại token thu hồi, RTDN đến muộn và rollback đã chạy. |
+| Firebase Emulator | Auth 1/1, Firestore/Rules 12/12 trên project demo. Có xác minh UID, RBAC, client bị chặn đọc revision, tranh token, thu hồi nguyên tử và xóa lịch sử. |
+| Admin Web | Vite build đạt, Vitest 14/14. Máy kiểm thử dùng Node 22.13.0. Manifest Admin Web yêu cầu Node từ 24.12.0. |
+| Review độc lập | Hai lượt review mã và bảo mật cho Billing/RTDN cùng lượt đọc bổ sung cho lịch sử Admin. [Phát hiện và xử lý](ENTITLEMENT_SECURITY_VALIDATION.md) |
+
+APK Debug `vn.paymentalert.app.debug`, 25.639.338 byte, ký APK v2. SHA-256 `AB09083C88F6B91614D059DBAFC1D0D4769C3F4389237402C7B60891209DEB72`. Fingerprint chứng thư SHA-256 `3E0B461F7254E1D9A9781FEE540C182FFE5F17D3FA282B6E998A07092E996242`. Sandbox từ chối ghi thư mục bàn giao ổ D. APK, patch và log nằm ngoài worktree tại `%TEMP%/PaymentAlert-Pipeline28`.
+
+Các ca Billing SDK đầu cuối như khôi phục sau khi cài lại, đổi thiết bị, kết thúc giao dịch chờ khi tiến trình đã đóng và thử lại kết nối Play còn chờ kiểm tra. [Checklist B03](BILLING_EXTERNAL_VALIDATION.md)
+
 ## Pipeline #27 · Notification Engine
 
 **`IMPLEMENTATION_COMPLETE_EXTERNAL_VALIDATION_REQUIRED`**

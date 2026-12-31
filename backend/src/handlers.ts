@@ -2,8 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   REAUTH_MAX_AGE_SECONDS,
   TRIAL_DURATION_MS,
+  grantsPaidAccess,
   resolveEffectiveEntitlement,
-  shouldApplyPurchaseEvent,
+  shouldProcessRtdn,
 } from "./entitlement.js";
 import type {
   AdminRole,
@@ -13,6 +14,7 @@ import type {
   BackendStore,
   ParserStatus,
   PurchaseVerifier,
+  VerifiedPurchaseResult,
   SupportTicket,
 } from "./types.js";
 import { AccountDeletionRequestedError } from "./types.js";
@@ -89,6 +91,22 @@ export function createApiRouter(deps: RouterDependencies) {
   const allowDeletionQueue = deps.capabilities?.accountDeletionQueue ?? true;
   const allowPlayEvents = allowPrivilegedWrites && (deps.capabilities?.playEvents ?? true);
 
+  async function finishPlayAcknowledgement(purchaseToken: string, tokenHash: string, uid: string, verified: VerifiedPurchaseResult) {
+    const verifier = deps.purchaseVerifier;
+    if (!verifier.acknowledgeSubscription || !grantsPaidAccess(verified, nowMs())) return;
+    const recorded = await deps.store.getPurchase(tokenHash);
+    if (recorded?.uid !== uid || recorded.productId !== verified.productId || recorded.packageName !== verified.packageName ||
+        recorded.supersededBy || recorded.acknowledged || !grantsPaidAccess(recorded, nowMs())) return;
+    if (!verified.acknowledged) {
+      await verifier.acknowledgeSubscription({ purchaseToken, productId: verified.productId, packageName: verified.packageName });
+    }
+    await deps.store.markPurchaseAcknowledged(tokenHash, uid);
+  }
+
+  function acknowledgementUnavailable(requestId: string) {
+    return errorResponse(503, "PLAY_ACKNOWLEDGEMENT_UNAVAILABLE", "Google Play đang xử lý giao dịch. Vui lòng thử lại.", requestId, true);
+  }
+
   return async function handle(req: ApiRequest): Promise<ApiResponse> {
     const method = req.method.toUpperCase();
     const path = req.path.split("?")[0] ?? "/";
@@ -123,11 +141,12 @@ export function createApiRouter(deps: RouterDependencies) {
       if (!account) {
         return errorResponse(404, "ACCOUNT_NOT_INITIALIZED", "Tài khoản chưa được khởi tạo.", req.requestId);
       }
+      const serverTimeMs = nowMs();
       return {
         status: 200,
         body: {
-          uid, createdAtMs: account.createdAtMs, serverTimeMs: t,
-          entitlement: { ...resolveEffectiveEntitlement(account.entitlement, t, account.hasTrial), uid },
+          uid, createdAtMs: account.createdAtMs, serverTimeMs,
+          entitlement: { ...resolveEffectiveEntitlement(account.entitlement, serverTimeMs, account.hasTrial), uid },
           trial: account.trial ? { activatedAtMs: account.trial.activatedAtMs, expiresAtMs: account.trial.expiresAtMs } : null,
         },
       };
@@ -220,7 +239,7 @@ export function createApiRouter(deps: RouterDependencies) {
       }
 
       const t = nowMs();
-      const { outcome, entitlement } = await deps.store.applyPurchaseEvent({
+      const { outcome } = await deps.store.applyPurchaseEvent({
         purchaseTokenHash: tokenHash,
         ...(verified.linkedPurchaseTokenHash && { linkedPurchaseTokenHash: verified.linkedPurchaseTokenHash }),
         uid,
@@ -228,6 +247,7 @@ export function createApiRouter(deps: RouterDependencies) {
         packageName: verified.packageName,
         state: verified.state,
         validUntilMs: verified.validUntilMs,
+        ...(verified.startedAtMs !== undefined && { startedAtMs: verified.startedAtMs }),
         acknowledged: verified.acknowledged,
         lastEventTimeMs: verified.eventTimeMs,
         eventSource: "verification",
@@ -239,13 +259,23 @@ export function createApiRouter(deps: RouterDependencies) {
       if (outcome === "deleting") {
         return errorResponse(403, "ACCOUNT_DELETION_REQUESTED", "Tài khoản đã được yêu cầu xóa.", req.requestId);
       }
+      try {
+        await finishPlayAcknowledgement(purchaseToken, tokenHash, uid, verified);
+      } catch {
+        return acknowledgementUnavailable(req.requestId);
+      }
+      const latest = await deps.store.readEntitlement(uid);
+      const serverTimeMs = nowMs();
 
       return {
         status: 200,
         body: {
           verified: true,
-          entitlement: resolveEffectiveEntitlement(entitlement, t, true),
-          serverTimeMs: t,
+          entitlement: {
+            ...resolveEffectiveEntitlement(latest.entitlement, serverTimeMs, latest.hasTrial),
+            uid,
+          },
+          serverTimeMs,
         },
       };
     }
@@ -262,9 +292,12 @@ export function createApiRouter(deps: RouterDependencies) {
       const purchaseToken = body.purchaseToken;
       const packageName = body.packageName;
       const eventTimeMs = body.eventTimeMs;
+      const notificationType = body.notificationType;
 
       if (!isNonEmptyString(purchaseToken, 10, 2048) || packageName !== deps.expectedPackageName ||
-          typeof eventTimeMs !== "number" || !Number.isSafeInteger(eventTimeMs) || eventTimeMs <= 0) {
+          typeof eventTimeMs !== "number" || !Number.isSafeInteger(eventTimeMs) || eventTimeMs <= 0 ||
+          (notificationType !== undefined && (typeof notificationType !== "number" ||
+            !Number.isSafeInteger(notificationType) || notificationType <= 0))) {
         return errorResponse(400, "INVALID_RTDN_EVENT", "Sự kiện RTDN không hợp lệ.", req.requestId);
       }
 
@@ -279,7 +312,9 @@ export function createApiRouter(deps: RouterDependencies) {
           (body.productId !== undefined && body.productId !== purchase.productId)) {
         return errorResponse(400, "INVALID_RTDN_PRODUCT", "Gói thuê bao của sự kiện không hợp lệ.", req.requestId);
       }
-      if (purchase.supersededBy || !shouldApplyPurchaseEvent(purchase, eventTimeMs, "rtdn")) {
+      const retryAcknowledgement = deps.purchaseVerifier.acknowledgeSubscription && !purchase.acknowledged &&
+        !purchase.supersededBy && grantsPaidAccess(purchase, nowMs());
+      if (!shouldProcessRtdn(purchase, eventTimeMs, notificationType === 12) && !retryAcknowledgement) {
         return { status: 200, body: { ignored: true, reason: "out_of_order_event" } };
       }
 
@@ -287,24 +322,37 @@ export function createApiRouter(deps: RouterDependencies) {
         purchaseToken,
         productId: purchase.productId,
         packageName,
+        expectedAccountId: createHash("sha256").update(purchase.uid).digest("hex"),
       });
       if (!verified.valid || verified.packageName !== packageName || verified.productId !== purchase.productId) {
         return { status: 200, body: { ignored: true, reason: "verification_rejected" } };
       }
 
       const t = nowMs();
-      const state = body.notificationType === 12 && verified.state === "SUBSCRIPTION_EXPIRED"
+      if (notificationType === 12 && verified.state !== "SUBSCRIPTION_EXPIRED" && verified.state !== "SUBSCRIPTION_REVOKED") {
+        return errorResponse(503, "PLAY_REVOCATION_UNCONFIRMED", "Chưa thể xác minh trạng thái thu hồi.", req.requestId, true);
+      }
+      const state = notificationType === 12 && verified.state === "SUBSCRIPTION_EXPIRED"
         ? "SUBSCRIPTION_REVOKED" : verified.state;
       const { outcome } = await deps.store.applyPurchaseEvent({
         ...purchase,
         ...(verified.linkedPurchaseTokenHash && { linkedPurchaseTokenHash: verified.linkedPurchaseTokenHash }),
         state,
         validUntilMs: verified.validUntilMs,
+        ...(verified.startedAtMs !== undefined && { startedAtMs: verified.startedAtMs }),
         acknowledged: verified.acknowledged,
         lastEventTimeMs: eventTimeMs,
+        verifiedAtMs: verified.eventTimeMs,
         eventSource: "rtdn",
         updatedAtMs: t,
       }, verified.autoRenewing);
+      if (outcome === "applied" || outcome === "stale") {
+        try {
+          await finishPlayAcknowledgement(purchaseToken, tokenHash, purchase.uid, verified);
+        } catch {
+          return acknowledgementUnavailable(req.requestId);
+        }
+      }
       if (outcome !== "applied") {
         const reason = outcome === "deleting" ? "account_deletion_requested" : "out_of_order_event";
         return { status: 200, body: { ignored: true, reason } };
@@ -426,8 +474,19 @@ export function createApiRouter(deps: RouterDependencies) {
         try {
           const account = await deps.store.readAccount(uid);
           if (!account) return null;
-          const { state, validUntilMs, revision } = resolveEffectiveEntitlement(account.entitlement, t, account.hasTrial);
-          return { uid, createdAtMs: account.createdAtMs, hasTrial: account.hasTrial, state, validUntilMs, revision };
+          const { state, validUntilMs, revision, source } =
+            resolveEffectiveEntitlement(account.entitlement, t, account.hasTrial);
+          const history = await deps.store.listEntitlementChanges(uid);
+          return {
+            uid, createdAtMs: account.createdAtMs, hasTrial: account.hasTrial, state, validUntilMs, revision, source,
+            trialStartedAtMs: account.trial?.activatedAtMs ?? null,
+            trialExpiresAtMs: account.trial?.expiresAtMs ?? null,
+            entitlementUpdatedAtMs: account.entitlement?.updatedAtMs ?? null,
+            history: history.filter(change => change.revision <= (revision ?? 0)).map(change => ({
+              revision: change.revision, state: change.state, source: change.source,
+              validUntilMs: change.validUntilMs, updatedAtMs: change.updatedAtMs,
+            })),
+          };
         } catch (error) {
           if (error instanceof AccountDeletionRequestedError) return null;
           throw error;
