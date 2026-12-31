@@ -30,6 +30,38 @@ import vn.paymentalert.engine.model.RecordedTransaction
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeTransferMotionTest {
     @Test
+    fun consecutiveAcceptedEventsPlayOnceEachForTheCurrentSession() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val owner = object : LifecycleOwner {
+                override val lifecycle = LifecycleRegistry.createUnsafe(this)
+            }
+            val home = MutableStateFlow(true)
+            val events = MutableSharedFlow<AcceptedEventSignal>(extraBufferCapacity = 8)
+            val started = mutableListOf<String>()
+            val finished = mutableListOf<String>()
+            owner.lifecycle.currentState = Lifecycle.State.RESUMED
+            backgroundScope.launch {
+                collectHomeTransferMotion(owner.lifecycle, home, { home.value }, events, "account", 2) { id ->
+                    started += id
+                    delay(100)
+                    finished += id
+                }
+            }
+            runCurrent()
+            events.emit(AcceptedEventSignal("old-session", "account", 1))
+            events.emit(AcceptedEventSignal("first", "account", 2))
+            events.emit(AcceptedEventSignal("second", "account", 2))
+            advanceTimeBy(201)
+            assertEquals(listOf("first", "second"), started)
+            assertEquals(started, finished)
+            owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun onlyAcceptedPipelineResultsProduceTransferSignals() {
         val transaction = RecordedTransaction(
             id = "incoming",

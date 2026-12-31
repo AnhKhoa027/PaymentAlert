@@ -304,7 +304,7 @@ private fun SettingsDetail(
             SettingsPage.AUDIO -> Unit
             SettingsPage.HOURS -> {
                 val session = state.latestSession
-                val active = state.prefs.activeSessionId != null
+                val active = session != null && session.endedAtUtcMs == null
                 val transactions = if (session == null) emptyList() else state.transactions.forMerchantSession(session.sessionId)
                 Column(
                     Modifier
@@ -567,7 +567,7 @@ private fun SettingsDetail(
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
         title = { Text("Xóa toàn bộ lịch sử giao dịch?") },
-        text = { Text("Lịch sử Payment Alert trên thiết bị này sẽ bị xóa.") },
+        text = { Text("Lịch sử của tài khoản đang đăng nhập sẽ bị xóa khỏi thiết bị.") },
         confirmButton = { TextButton(onClick = { confirmClear = false; viewModel.clearAllHistory() }) { Text("Xóa lịch sử") } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Hủy") } },
     )

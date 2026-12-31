@@ -26,8 +26,7 @@ class TransactionClassifierAndParserTest {
         assertEquals(7, banks.count { it.status == ParserStatus.DISABLED })
         assertEquals(12, banks.map { it.bankId }.distinct().size)
         banks.forEach { b ->
-            assertTrue(b.verifiedPackageNames.isEmpty())
-            assertTrue(b.verifiedSigningCertSha256.isEmpty())
+            assertTrue(b.verifiedSources.isEmpty())
         }
     }
 
@@ -66,6 +65,26 @@ class TransactionClassifierAndParserTest {
         assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +150000,50"))
         assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +1,234.567 VND"))
         assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhan +12,34,567 VND"))
+    }
+
+    @Test
+    fun onlyAnExplicitVndTransactionFieldSuppliesTheAmount() {
+        for (amount in listOf("100000 VND", "100.000 VND", "100,000 VND", "100.000 ₫")) {
+            assertEquals(100_000L, TransactionClassifier.extractIncomingAmountVnd(
+                "Nhận được\n\u00a0$amount. Số dư hiện tại: 2.000.000 VND",
+            ))
+        }
+        for (other in listOf(
+            "Nhận được thông báo. Số dư hiện tại: 100.000 VND",
+            "Nhận được thông báo. Hạn mức 100.000 VND",
+            "Nhận được −100.000 VND",
+            "Nhận được +100000",
+            "Nhận được +0 VND",
+            "Nhận được +9223372036854775808 VND",
+            "Nhận được +100000 USD",
+        )) {
+            assertNull(other, TransactionClassifier.extractIncomingAmountVnd(other))
+        }
     }
 
     @Test

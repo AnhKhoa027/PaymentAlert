@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -69,6 +71,7 @@ data class MainUiState(
     val accountEmail: String? = null,
     val accountPhotoUrl: String? = null,
     val accountUid: String? = null,
+    val accountGeneration: Long? = null,
     val setupStep: SetupStep? = null,
     val prefs: AppPreferences = AppPreferences(),
     val transactions: List<RecordedTransaction> = emptyList(),
@@ -113,6 +116,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _supportInProgress = MutableStateFlow(false)
     val supportInProgress = _supportInProgress.asStateFlow()
     internal val acceptedEvents = app.acceptedEvents
+    internal fun currentSessionGeneration(uid: String): Long? =
+        app.session.currentAccount?.takeIf { it.uid == uid }?.generation
     private val localQrImage = LocalQrImage(app)
     private val qrImageLock = Mutex()
     private val _qrImage = MutableStateFlow(QrImageState())
@@ -123,15 +128,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _deviceDiagnostics = MutableStateFlow(DeviceDiagnosticFacts())
     private var returningFromTtsSettings = false
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val accountHistory = app.session.account.flatMapLatest { account ->
+        if (account == null) {
+            flowOf(Triple(null, emptyList(), null))
+        } else {
+            combine(app.repository.transactionsFlow(account.uid), app.repository.latestSessionFlow(account.uid)) { txs, shift ->
+                Triple(account, txs, shift)
+            }
+        }
+    }
+
     private val baseFlow = combine(
         combine(app.preferencesRepository.preferencesFlow, app.session.account, app.entitlementChanges) { prefs, account, _ ->
-            prefs.copy(entitlement = prefs.entitlementFor(account?.uid)) to account?.uid
+            prefs.copy(
+                entitlement = prefs.entitlementFor(account?.uid),
+                announcementsPaused = prefs.announcementsPausedFor(account?.uid),
+            ) to account
         },
-        app.repository.transactionsFlow,
-        app.repository.latestSessionFlow,
+        accountHistory,
         PaymentNotificationListenerService.isConnected,
         app.ttsEngine.status,
-    ) { (prefs, uid), txs, session, connected, tts ->
+    ) { (prefs, account), (historyAccount, history, shift), connected, tts ->
+        val uid = account?.uid
+        val txs = history.takeIf { account == historyAccount }.orEmpty()
         val now = System.currentTimeMillis()
         val verifiedNow = app.verifiedNow(prefs.entitlement)
         val effective = verifiedNow?.let { EntitlementStateMachine.effectiveState(prefs.entitlement, it) }
@@ -145,11 +165,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             accountEmail = accountEmail,
             accountPhotoUrl = app.session.accountPhotoUrl(uid),
             accountUid = uid,
+            accountGeneration = account?.generation,
             setupStep = uid?.let(prefs.setupByAccount::get),
             prefs = prefs,
             transactions = txs,
             stats = StatisticsCalculator.calculate(txs, now),
-            latestSession = session,
+            latestSession = shift.takeIf { account == historyAccount },
             banks = app.bankRegistry.allBanks(),
             listenerConnected = connected,
             ttsStatus = tts,
@@ -183,7 +204,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val reading = if (account != null && sync.account == account) {
             sync.result?.let(::backendReading) ?: DiagnosticReading(DiagnosticStatus.CHECKING, "Đang đồng bộ thông tin tài khoản.")
         } else null
-        state.copy(deviceDiagnostics = facts, backendReading = reading)
+        if (state.accountUid != account?.uid || state.accountGeneration != account?.generation) {
+            MainUiState(banks = state.banks, deviceDiagnostics = facts, backendReading = reading)
+        } else {
+            state.copy(deviceDiagnostics = facts, backendReading = reading)
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -211,7 +236,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             },
             backgroundRestricted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) am?.isBackgroundRestricted else null,
             installedVerifiedBankIds = verifiedBanks.filter { bank ->
-                bank.verifiedPackageNames.any { pkg ->
+                bank.verifiedSources.keys.any { pkg ->
                     val signature = NotificationAccessHelper.getSigningCertSha256(app, pkg)
                     app.bankRegistry.findVerifiedBank(pkg, signature)?.bankId == bank.bankId
                 }
@@ -281,7 +306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleBank(bankId: String, enabled: Boolean) {
         viewModelScope.launch {
-            app.preferencesRepository.toggleBank(bankId, enabled)
+            app.toggleBank(bankId, enabled)
         }
     }
 
@@ -292,35 +317,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startMerchantSession() {
+        val account = app.session.currentAccount ?: return
         viewModelScope.launch {
-            val sessionId = app.repository.startMerchantSession()
-            app.preferencesRepository.setActiveSessionId(sessionId)
-            app.setAnnouncementsPaused(false)
+            if (app.session.currentAccount != account) return@launch
+            app.repository.startMerchantSession(account.uid)
+            if (app.session.currentAccount != account) return@launch
+            app.setAnnouncementsPaused(account, false)
             _toastMessage.value = "Đã bắt đầu phiên bán hàng."
         }
     }
 
     fun togglePauseAnnouncements(paused: Boolean) {
+        val account = app.session.currentAccount ?: return
         viewModelScope.launch {
-            app.setAnnouncementsPaused(paused)
+            if (app.session.currentAccount != account) return@launch
+            if (paused) app.setAnnouncementsPaused(account, true)
             uiState.value.latestSession?.let { sess ->
-                if (sess.status != MerchantSessionStatus.ENDED.name) {
+                if (sess.accountUid == account.uid && sess.status != MerchantSessionStatus.ENDED.name) {
                     app.repository.updateMerchantSessionStatus(
-                        sess,
+                        account.uid,
+                        sess.sessionId,
                         if (paused) MerchantSessionStatus.PAUSED else MerchantSessionStatus.ACTIVE,
                     )
                 }
             }
+            if (!paused && app.session.currentAccount == account) app.setAnnouncementsPaused(account, false)
             _toastMessage.value = if (paused) "Đã tạm dừng đọc thông báo." else "Đã tiếp tục đọc thông báo."
         }
     }
 
     fun endMerchantSession() {
+        val account = app.session.currentAccount ?: return
         viewModelScope.launch {
-            uiState.value.latestSession?.let { sess ->
-                app.repository.updateMerchantSessionStatus(sess, MerchantSessionStatus.ENDED)
+            if (app.session.currentAccount != account) return@launch
+            uiState.value.latestSession?.takeIf { it.accountUid == account.uid }?.let { sess ->
+                app.repository.updateMerchantSessionStatus(account.uid, sess.sessionId, MerchantSessionStatus.ENDED)
             }
-            app.preferencesRepository.setActiveSessionId(null)
             _toastMessage.value = "Đã kết thúc phiên bán hàng."
         }
     }
@@ -425,21 +457,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteTransaction(id: String) {
+        val uid = app.session.currentUid ?: return
         viewModelScope.launch {
-            app.repository.deleteTransaction(id)
+            if (app.session.currentUid != uid) return@launch
+            app.repository.deleteTransaction(uid, id)
             _toastMessage.value = "Đã xóa bản ghi."
         }
     }
 
     fun clearAllHistory() {
+        val uid = app.session.currentUid ?: return
+        if (uiState.value.accountUid != uid) return
         viewModelScope.launch {
-            app.repository.clearAllHistory()
-            _toastMessage.value = "Đã xóa toàn bộ lịch sử giao dịch trên thiết bị."
+            if (app.session.currentUid != uid) return@launch
+            app.repository.clearAllHistory(uid)
+            _toastMessage.value = "Đã xóa lịch sử giao dịch của tài khoản này."
         }
     }
 
-    fun shareCsvExport() {
-        val csv = CsvExporter.export(uiState.value.transactions)
+    fun shareCsvExport(sessionId: String? = null) {
+        val state = uiState.value
+        val uid = app.session.currentUid ?: return
+        if (state.accountUid != uid) return
+        val records = if (sessionId == null) state.transactions else state.transactions.filter { it.sessionId == sessionId }
+        val csv = CsvExporter.export(records)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_SUBJECT, "PaymentAlert_LichSuGiaoDich.csv")

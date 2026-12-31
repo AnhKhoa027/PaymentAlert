@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #27
+
+| Yêu cầu | Hồi quy |
+| --- | --- |
+| Nguồn, quyền và parser VND | `NotificationProcessingPipelineTest`, `TransactionClassifierAndParserTest`, ma trận B01 |
+| Chống trùng, ghi Room và migration | `DeduplicationKeyBuilderTest`, `NotificationProcessingPipelineTest`, `LocalDatabaseTestRunner` |
+| Lịch sử, ca và đối soát | `LocalDatabaseTestRunner`, `OrderAmountMatcherAndAnalyticsTest`, `TransactionPeriodTest` |
+| Hủy TTS và tín hiệu Home | `SpeechQueueCoordinatorTest`, `SpeechCancellationIntegrationTest`, `HomeTransferMotionTest`, `CounterMotionPresentationTest` |
+| Thiết bị và Firebase dev | [Checklist nghiệm thu](docs/EXTERNAL_VALIDATION_CHECKLIST.md) |
+
 ## Pipeline #25
 
 | Yêu cầu | Kiểm chứng |

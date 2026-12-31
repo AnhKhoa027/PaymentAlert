@@ -1,6 +1,10 @@
 package vn.paymentalert.app
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.database.ContentObserver
 import android.database.sqlite.SQLiteException
 import android.net.ConnectivityManager
@@ -10,13 +14,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.room.Room
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -89,14 +93,18 @@ class PaymentAlertApplication : Application() {
     private val _acceptedEvents = MutableSharedFlow<AcceptedEventSignal>(
         replay = 0,
         extraBufferCapacity = 8,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     internal val acceptedEvents = _acceptedEvents.asSharedFlow()
+    private val speechStatuses = Channel<Pair<String, AnnouncementStatus>>(Channel.UNLIMITED)
 
-    internal fun notifyTransactionResult(result: PipelineResult, accountUid: String) {
-        if (session.currentUid != accountUid) return
-        val signal = result.acceptedEventSignal(accountUid) ?: return
-        _acceptedEvents.tryEmit(signal)
+    internal fun updateAnnouncementSkipped(id: String) {
+        speechStatuses.trySend(id to AnnouncementStatus.SKIPPED)
+    }
+
+    internal suspend fun notifyTransactionResult(result: PipelineResult, account: AccountIdentity) {
+        if (session.currentAccount != account) return
+        val signal = result.acceptedEventSignal(account.uid, account.generation) ?: return
+        _acceptedEvents.emit(signal)
     }
 
     internal data class AccountSync(val account: AccountIdentity? = null, val revision: Long = 0, val result: ApiResult<*>? = null)
@@ -108,7 +116,8 @@ class PaymentAlertApplication : Application() {
     private val speechSettings = Mutex()
     @Volatile private var speechPreferences: AppPreferences? = null
     @Volatile private var revokedConsentUids: Set<String> = emptySet()
-    @Volatile private var pauseOverride: Boolean? = null
+    @Volatile private var disabledBankIds: Set<String> = emptySet()
+    @Volatile private var pauseOverrides: Map<String, Boolean> = emptyMap()
     private val bootCount by lazy {
         Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
     }
@@ -126,7 +135,29 @@ class PaymentAlertApplication : Application() {
         return uid !in revokedConsentUids && prefs.notificationConsentFor(uid)
     }
 
-    private fun announcementsPaused(prefs: AppPreferences): Boolean = pauseOverride ?: prefs.announcementsPaused
+    internal fun announcementsPaused(prefs: AppPreferences, uid: String?): Boolean =
+        pauseOverrides[uid] ?: prefs.announcementsPausedFor(uid)
+
+    internal fun canProcessBank(account: AccountIdentity, bankId: String): Boolean {
+        val prefs = speechPreferences ?: return false
+        if (session.currentAccount != account || !hasNotificationConsent(prefs) || announcementsPaused(prefs, account.uid) ||
+            bankId in disabledBankIds || bankId !in prefs.enabledBankIds ||
+            !PaymentNotificationListenerService.isConnected.value ||
+            !NotificationAccessHelper.isNotificationAccessGranted(this)
+        ) return false
+        val entitlement = prefs.entitlementFor(account.uid)
+        return verifiedNow(entitlement)?.let { EntitlementStateMachine.canProcessNotifications(entitlement, it) } == true
+    }
+
+    internal suspend fun toggleBank(bankId: String, enabled: Boolean) = speechSettings.withLock {
+        if (bankRegistry.findById(bankId) == null) return@withLock
+        if (!enabled) {
+            disabledBankIds = disabledBankIds + bankId
+            speechQueue.cancel()
+        }
+        preferencesRepository.toggleBank(bankId, enabled)
+        if (enabled) disabledBankIds = disabledBankIds - bankId
+    }
 
     internal suspend fun setNotificationConsent(accountUid: String, granted: Boolean, startSetup: Boolean = false) =
         speechSettings.withLock {
@@ -139,13 +170,14 @@ class PaymentAlertApplication : Application() {
             if (granted) revokedConsentUids = revokedConsentUids - accountUid
         }
 
-    internal suspend fun setAnnouncementsPaused(paused: Boolean) = speechSettings.withLock {
+    internal suspend fun setAnnouncementsPaused(account: AccountIdentity, paused: Boolean) = speechSettings.withLock {
+        if (session.currentAccount != account) return@withLock
         if (paused) {
-            pauseOverride = true
+            pauseOverrides = pauseOverrides + (account.uid to true)
             speechQueue.cancel()
         }
-        preferencesRepository.setAnnouncementsPaused(paused)
-        pauseOverride = paused
+        preferencesRepository.setAnnouncementsPaused(account.uid, paused)
+        pauseOverrides = pauseOverrides + (account.uid to paused)
     }
 
     internal suspend fun invalidateAccountEntitlement(account: AccountIdentity) =
@@ -218,11 +250,8 @@ class PaymentAlertApplication : Application() {
             this,
             PaymentAlertDatabase::class.java,
             "paymentalert.db",
-        ).build()
-        repository = PaymentAlertRepository(
-            transactionDao = database.transactionDao(),
-            sessionDao = database.merchantSessionDao(),
-        )
+        ).addMigrations(PaymentAlertDatabase.migration1To2).build()
+        repository = PaymentAlertRepository(database)
         preferencesRepository = PreferencesRepository(this)
         accountEntitlement = AccountEntitlementCoordinator(
             currentAccount = { session.currentAccount },
@@ -242,7 +271,6 @@ class PaymentAlertApplication : Application() {
                 .distinctUntilChanged()
                 .collect { (rate, pitch) -> ttsEngine.updateVoiceSettings(rate, pitch) }
         }
-        val speechStatuses = Channel<Pair<String, AnnouncementStatus>>(Channel.UNLIMITED)
         applicationScope.launch {
             for ((id, status) in speechStatuses) {
                 try {
@@ -259,7 +287,7 @@ class PaymentAlertApplication : Application() {
                 true
             } else {
                 val prefs = speechPreferences ?: return@SpeechQueueCoordinator false
-                hasNotificationConsent(prefs) && !announcementsPaused(prefs) &&
+                hasNotificationConsent(prefs) && !announcementsPaused(prefs, session.currentUid) &&
                     PaymentNotificationListenerService.isConnected.value &&
                     NotificationAccessHelper.isNotificationAccessGranted(this) &&
                     prefs.entitlementFor(session.currentUid).let { snapshot ->
@@ -298,6 +326,19 @@ class PaymentAlertApplication : Application() {
                 }
             },
         )
+        ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val changedPackage = intent.data?.schemeSpecificPart ?: return
+                if (bankRegistry.allBanks().any { changedPackage in it.verifiedSources }) {
+                    speechQueue.cancel()
+                }
+            }
+        }, IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         pipeline = NotificationProcessingPipeline(
             bankRegistry = bankRegistry,
             parserFactory = verifiedBankParsers::get,

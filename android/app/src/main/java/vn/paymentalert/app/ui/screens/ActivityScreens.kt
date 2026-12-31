@@ -319,7 +319,7 @@ internal fun TransactionsScreen(
         }
     }
 
-    if (confirmExport) ConfirmHistoryExport({ confirmExport = false }, viewModel::shareCsvExport)
+    if (confirmExport) ConfirmHistoryExport({ confirmExport = false }) { viewModel.shareCsvExport(sessionId) }
     records.firstOrNull { it.id == selectedId }?.let { tx ->
         AlertDialog(
             onDismissRequest = { selectedId = null; confirmDelete = false },

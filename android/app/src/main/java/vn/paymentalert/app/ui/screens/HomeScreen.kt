@@ -85,13 +85,19 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-internal val MainUiState.listeningReady: Boolean
+private val MainUiState.notificationSourceReady: Boolean
     get() = notificationConsentGranted && notificationAccessGranted && listenerConnected &&
-        entitlementActive && ttsStatus.vietnameseAvailable &&
+        entitlementActive &&
         bankAppInstalled(enabledVerifiedBankIds, deviceDiagnostics.installedVerifiedBankIds) == true
+
+internal val MainUiState.listeningReady: Boolean
+    get() = notificationSourceReady && ttsStatus.vietnameseAvailable
 
 internal val MainUiState.listeningActive: Boolean
     get() = listeningReady && !prefs.announcementsPaused
+
+internal val MainUiState.transferMotionActive: Boolean
+    get() = notificationSourceReady && !prefs.announcementsPaused
 
 /**
  * P24 screens `home` and `home-offline`:
@@ -133,15 +139,19 @@ internal fun HomeScreen(
     val entryMotion = rememberHomeEntryMotion(visitKey, reducedMotion, isHomeSelected(), lifecycle)
 
     val accountUid = state.accountUid
-    val chimeMotion = remember(accountUid, active, lifecycle) { IncomingChimeMotionState() }
+    val generation = state.accountGeneration
+    val motionActive = state.transferMotionActive
+    val chimeMotion = remember(accountUid, generation, motionActive, lifecycle) { IncomingChimeMotionState() }
     LaunchedEffect(chimeMotion, viewModel, context) {
-        if (!active || accountUid == null) return@LaunchedEffect
+        if (!motionActive || accountUid == null || generation == null) return@LaunchedEffect
         collectHomeTransferMotion(
             lifecycle = lifecycle,
             homeSelected = snapshotFlow { selectedRoute() },
             isHomeSelected = { selectedRoute() },
             events = viewModel.acceptedEvents,
             accountUid = accountUid,
+            sessionGeneration = generation,
+            sessionCurrent = { viewModel.currentSessionGeneration(accountUid) == generation },
         ) { transactionId ->
             chimeMotion.play(transactionId, context.isSystemReducedMotion())
         }
@@ -210,13 +220,13 @@ internal fun HomeScreen(
                         masked = masked,
                         totalAmountVnd = today.totalAmountVnd,
                         count = today.transactionCount,
-                        session = state.latestSession?.takeIf { it.sessionId == state.prefs.activeSessionId },
+                        session = state.latestSession?.takeIf { it.endedAtUtcMs == null },
                         compact = compact,
                         onTogglePrivacy = { viewModel.setPrivacyMode(!masked) },
                         onAction = {
                             when {
                                 active -> viewModel.togglePauseAnnouncements(true)
-                                state.prefs.activeSessionId == null -> viewModel.startMerchantSession()
+                                state.latestSession == null || state.latestSession.endedAtUtcMs != null -> viewModel.startMerchantSession()
                                 else -> viewModel.togglePauseAnnouncements(false)
                             }
                         },

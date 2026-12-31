@@ -11,6 +11,7 @@ import vn.paymentalert.engine.validation.TransactionClassifier
 interface BankNotificationParser {
     val bankId: String
     val parserVersion: String
+    /** Incoming results use a stable, bank-scoped transaction reference when the format supports one. */
     fun parse(payload: NotificationPayload): ParseResult
 }
 
