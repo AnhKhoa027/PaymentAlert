@@ -1,10 +1,14 @@
-import { hasPaidEntitlement, planAutomaticTrial, planPurchaseEvent, planTrialActivation } from "./entitlement.js";
+import {
+  ADMIN_ENTITLEMENT_HISTORY_LIMIT, entitlementChange, hasPaidEntitlement, planAutomaticTrial,
+  planPurchaseEvent, planTrialActivation,
+} from "./entitlement.js";
 import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
   BackendStore,
   BankMetadata,
   DeletionRequest,
+  EntitlementChange,
   EntitlementRecord,
   PublicConfig,
   PurchaseRecord,
@@ -29,6 +33,7 @@ export class InMemoryBackendStore implements BackendStore {
   private accounts = new Map<string, number>();
   private trials = new Map<string, TrialRecord>();
   private entitlements = new Map<string, EntitlementRecord>();
+  private entitlementChanges = new Map<string, EntitlementChange[]>();
   private purchases = new Map<string, PurchaseRecord>();
   private tickets: SupportTicket[] = [];
   private deletions = new Map<string, DeletionRequest>();
@@ -69,7 +74,7 @@ export class InMemoryBackendStore implements BackendStore {
     if (autoTrial && initializeAtMs !== undefined && !this.trials.has(uid) && !this.entitlements.has(uid)) {
       const result = planAutomaticTrial(uid, initializeAtMs);
       this.trials.set(uid, result.trial);
-      this.entitlements.set(uid, result.entitlement);
+      this.writeEntitlement(result.entitlement);
     }
     const trial = this.trials.get(uid) ?? null;
     return { createdAtMs, entitlement: this.entitlements.get(uid) ?? null, hasTrial: trial !== null, trial };
@@ -77,12 +82,30 @@ export class InMemoryBackendStore implements BackendStore {
   async activateTrial(record: TrialRecord) {
     if (this.deletions.has(record.uid)) throw new AccountDeletionRequestedError();
     const result = planTrialActivation(record, this.trials.get(record.uid) ?? null, this.entitlements.get(record.uid) ?? null);
-    if (!result.alreadyActivated) this.trials.set(record.uid, result.trial);
-    if (result.granted) this.entitlements.set(record.uid, result.entitlement);
+    if (result.granted) {
+      this.trials.set(record.uid, result.trial);
+      this.writeEntitlement(result.entitlement);
+    }
     return result;
   }
   async getEntitlement(uid: string) { return this.entitlements.get(uid) ?? null; }
+  async listEntitlementChanges(uid: string) {
+    if (this.deletions.has(uid)) throw new AccountDeletionRequestedError();
+    return [...(this.entitlementChanges.get(uid) ?? [])];
+  }
+  private writeEntitlement(record: EntitlementRecord) {
+    const change = entitlementChange(record);
+    const changes = this.entitlementChanges.get(record.uid) ?? [];
+    this.entitlements.set(record.uid, record);
+    this.entitlementChanges.set(record.uid, [change, ...changes].slice(0, ADMIN_ENTITLEMENT_HISTORY_LIMIT));
+  }
   async getPurchase(hash: string) { return this.purchases.get(hash) ?? null; }
+  async markPurchaseAcknowledged(hash: string, uid: string) {
+    const purchase = this.purchases.get(hash);
+    if (purchase?.uid === uid && !this.deletions.has(uid)) {
+      this.purchases.set(hash, { ...purchase, acknowledged: true });
+    }
+  }
   async applyPurchaseEvent(record: PurchaseRecord, autoRenewing: boolean) {
     if (this.deletions.has(record.uid)) return { outcome: "deleting" as const, entitlement: null };
     const result = planPurchaseEvent(
@@ -94,9 +117,9 @@ export class InMemoryBackendStore implements BackendStore {
     );
     if (result.outcome === "applied") {
       if (result.superseded) this.purchases.set(result.superseded.purchaseTokenHash, result.superseded);
-      this.purchases.set(record.purchaseTokenHash, { ...record, autoRenewing });
+      this.purchases.set(record.purchaseTokenHash, result.savedPurchase);
     }
-    if (result.updateEntitlement && result.entitlement) this.entitlements.set(record.uid, result.entitlement);
+    if (result.updateEntitlement) this.writeEntitlement(result.entitlement);
     return result;
   }
   async getPublicConfig() { return { ...this.config, banks: this.config.banks.map((b) => ({ ...b })) }; }

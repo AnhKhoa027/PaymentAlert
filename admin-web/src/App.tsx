@@ -333,6 +333,28 @@ export function App() {
                           {account.validUntilMs !== null &&
                             ` · Có hiệu lực đến ${DATE_TIME.format(account.validUntilMs)}`}
                         </p>
+                        {account.source && account.source !== "none" &&
+                          <p className="text-sm text-slate-600">Nguồn xác minh {account.source === "google_play" ? "Google Play" : "Dùng thử"}</p>}
+                        {account.trialStartedAtMs != null && account.trialExpiresAtMs != null &&
+                          <p className="text-sm text-slate-600">
+                            Dùng thử từ {DATE_TIME.format(account.trialStartedAtMs)} đến {DATE_TIME.format(account.trialExpiresAtMs)}
+                          </p>}
+                        {account.entitlementUpdatedAtMs != null &&
+                          <p className="text-sm text-slate-600">Quyền cập nhật lúc {DATE_TIME.format(account.entitlementUpdatedAtMs)}</p>}
+                        {account.history && <details className="mt-2 text-sm">
+                          <summary className="cursor-pointer font-medium">Lịch sử quyền gần đây</summary>
+                          {account.history.length === 0 ? <p>Chưa có lịch sử revision.</p> : (
+                            <ol className="mt-2 space-y-1">
+                              {account.history.map(change => (
+                                <li key={change.revision}>
+                                  {DATE_TIME.format(change.updatedAtMs)} · {Object.hasOwn(ENTITLEMENT_LABELS, change.state)
+                                    ? ENTITLEMENT_LABELS[change.state] : "Quyền chưa xác định"}
+                                  {change.validUntilMs !== null && ` · Hết hạn ${DATE_TIME.format(change.validUntilMs)}`}
+                                </li>
+                              ))}
+                            </ol>
+                          )}
+                        </details>}
                       </li>
                     ))}
                   </ul>

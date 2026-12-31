@@ -22,9 +22,10 @@ export async function processAccountDeletion(db: Firestore, auth: DeletionAuth, 
 
   // The deletion request also gates authenticated API calls and transactional writes.
   await auth.updateUser(uid, { disabled: true }).catch(ignoreMissingIdentity);
-  const records = await Promise.all(["purchases", "support"].map(collection =>
-    db.collection(collection).where("uid", "==", uid).select().get(),
-  ));
+  const records = await Promise.all([
+    ...["purchases", "support"].map(collection => db.collection(collection).where("uid", "==", uid).select().get()),
+    db.collection(`entitlements/${uid}/changes`).select().get(),
+  ]);
   const refs = [
     ...["users", "trials", "entitlements"].map(collection => db.collection(collection).doc(uid)),
     ...records.flatMap(snapshot => snapshot.docs.map(doc => doc.ref)),

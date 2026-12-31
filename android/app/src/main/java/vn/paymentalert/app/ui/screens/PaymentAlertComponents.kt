@@ -638,6 +638,7 @@ internal fun PaBadge(
     warning: Boolean = false,
     tone: PaBadgeTone? = null,
     dot: Boolean = false,
+    maxLines: Int = 1,
 ) {
     val paColors = LocalPaColors.current
     val resolved = tone ?: if (warning) PaBadgeTone.AMBER else PaBadgeTone.GREEN
@@ -660,7 +661,7 @@ internal fun PaBadge(
             if (dot) {
                 Box(Modifier.size(7.dp).background(fg, CircleShape))
             }
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = maxLines)
         }
     }
 }

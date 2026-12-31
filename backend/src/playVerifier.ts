@@ -25,7 +25,6 @@ interface SubscriptionsV2Response {
 export interface GooglePlayVerifierOptions {
   getAccessToken: () => Promise<string>;
   fetchImpl?: FetchLike;
-  autoAcknowledge?: boolean;
   nowProvider?: () => number;
 }
 
@@ -56,17 +55,15 @@ export function mapPlaySubscriptionState(playState: string | undefined): Entitle
 
 /**
  * Real Google Play Developer API verifier using `purchases.subscriptionsv2.get`
- * and optional acknowledgment for new active/grace subscriptions.
+ * with a separate acknowledgment call after the server has saved the purchase.
  * Fails closed on any API error, missing token, or mismatched productId.
  */
 export class GooglePlayDeveloperApiVerifier implements PurchaseVerifier {
   private readonly fetchImpl: FetchLike;
-  private readonly autoAcknowledge: boolean;
   private readonly nowProvider: () => number;
 
   constructor(private readonly options: GooglePlayVerifierOptions) {
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
-    this.autoAcknowledge = options.autoAcknowledge ?? true;
     this.nowProvider = options.nowProvider ?? (() => Date.now());
   }
 
@@ -78,14 +75,14 @@ export class GooglePlayDeveloperApiVerifier implements PurchaseVerifier {
   }): Promise<VerifiedPurchaseResult> {
     const accessToken = await this.options.getAccessToken();
     if (!accessToken || accessToken.trim().length === 0) {
-      return this.invalidResult(params);
+      throw new Error("Play verification credentials unavailable");
     }
 
     const encodedPkg = encodeURIComponent(params.packageName);
     const encodedToken = encodeURIComponent(params.purchaseToken);
     const getUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodedPkg}/purchases/subscriptionsv2/tokens/${encodedToken}`;
 
-    // Order the snapshot by when the read started, before any network or acknowledgement delay.
+    // Order the snapshot by when the read started.
     const eventTimeMs = this.nowProvider();
     const res = await this.fetchImpl(getUrl, {
       method: "GET",
@@ -94,17 +91,22 @@ export class GooglePlayDeveloperApiVerifier implements PurchaseVerifier {
         Accept: "application/json",
       },
     });
-    if (res.status === 429 || res.status >= 500) throw new Error("Play verification temporarily unavailable");
+    if (res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500) {
+      throw new Error("Play verification temporarily unavailable");
+    }
     if (!res.ok) {
       return this.invalidResult(params);
     }
 
-    const payload = (await res.json()) as SubscriptionsV2Response;
+    const data = await res.json();
+    if (!data || typeof data !== "object" || Array.isArray(data)) return this.invalidResult(params);
+    const payload = data as SubscriptionsV2Response;
     if (params.expectedAccountId !== undefined &&
         payload.externalAccountIdentifiers?.obfuscatedExternalAccountId !== params.expectedAccountId) {
       return this.invalidResult(params);
     }
-    const lineItem = payload.lineItems?.find((item) => item.productId === params.productId);
+    const lineItem = Array.isArray(payload.lineItems)
+      ? payload.lineItems.find((item) => item?.productId === params.productId) : undefined;
     if (!lineItem) {
       return this.invalidResult(params);
     }
@@ -118,40 +120,36 @@ export class GooglePlayDeveloperApiVerifier implements PurchaseVerifier {
       return this.invalidResult(params);
     }
 
-    const validUntilMs = lineItem.expiryTime ? Date.parse(lineItem.expiryTime) : null;
+    const validUntilMs = typeof lineItem.expiryTime === "string" ? Date.parse(lineItem.expiryTime) : null;
     const normalizedValidUntil = validUntilMs !== null && Number.isFinite(validUntilMs) ? validUntilMs : null;
-    let acknowledged = payload.acknowledgementState === "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED";
-
-    if (
-      this.autoAcknowledge &&
-      !acknowledged &&
-      (state === "SUBSCRIPTION_ACTIVE" || state === "SUBSCRIPTION_GRACE_PERIOD" ||
-        (state === "SUBSCRIPTION_CANCELED" && normalizedValidUntil !== null && normalizedValidUntil > eventTimeMs))
-    ) {
-      const ackUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodedPkg}/purchases/subscriptions/${encodeURIComponent(params.productId)}/tokens/${encodedToken}:acknowledge`;
-      const ackRes = await this.fetchImpl(ackUrl, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({}),
-      });
-      if (!ackRes.ok) throw new Error("Play purchase acknowledgement failed");
-      acknowledged = true;
-    }
-
+    const startedAtMs = typeof payload.startTime === "string" ? Date.parse(payload.startTime) : NaN;
     return {
       valid: true,
       ...(linkedToken && { linkedPurchaseTokenHash: hashPurchaseToken(linkedToken) }),
       state,
       validUntilMs: normalizedValidUntil,
-      autoRenewing: Boolean(lineItem.autoRenewingPlan?.autoRenewEnabled),
+      ...(startedAtMs > 0 && startedAtMs <= eventTimeMs && { startedAtMs }),
+      autoRenewing: lineItem.autoRenewingPlan?.autoRenewEnabled === true,
       productId: params.productId,
       packageName: params.packageName,
-      acknowledged,
+      acknowledged: payload.acknowledgementState === "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
       eventTimeMs,
     };
+  }
+
+  async acknowledgeSubscription(params: { purchaseToken: string; productId: string; packageName: string }): Promise<void> {
+    const accessToken = await this.options.getAccessToken();
+    if (!accessToken?.trim()) throw new Error("Play verification credentials unavailable");
+    const packageName = encodeURIComponent(params.packageName);
+    const productId = encodeURIComponent(params.productId);
+    const token = encodeURIComponent(params.purchaseToken);
+    const url = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}/purchases/subscriptions/${productId}/tokens/${token}:acknowledge`;
+    const result = await this.fetchImpl(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!result.ok) throw new Error("Play purchase acknowledgement failed");
   }
 
   private invalidResult(params: { productId: string; packageName: string }): VerifiedPurchaseResult {

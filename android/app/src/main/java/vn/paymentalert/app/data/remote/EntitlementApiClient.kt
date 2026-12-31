@@ -59,11 +59,7 @@ class EntitlementApiClient(
             if (status != 200) return@request null
             val response = parseObject(body) ?: return@request null
             if (response.has("entitlement")) return@request null
-            val uid = response.stringField("uid")?.takeIf { it.isNotBlank() && it.length <= 128 }
-                ?: return@request null
-            val revision = response.longField("revision")?.takeIf { it in 0..9_007_199_254_740_991L }
-                ?: return@request null
-            parseEntitlementJson(body)?.copy(ownerUid = uid, revision = revision)
+            parseBoundEntitlement(body, response)
         }
 
     internal suspend fun synchronizeAccount(idToken: String): ApiResult<EntitlementSnapshot> {
@@ -75,9 +71,7 @@ class EntitlementApiClient(
             val entitlement = response.get("entitlement")?.takeIf { it.isJsonObject }?.asJsonObject
                 ?: return@request null
             if (entitlement.stringField("uid") != uid) return@request null
-            val revision = entitlement.longField("revision")?.takeIf { it in 0..9_007_199_254_740_991L }
-                ?: return@request null
-            val snapshot = parseEntitlementJson(body) ?: return@request null
+            val snapshot = parseBoundEntitlement(body, entitlement) ?: return@request null
             val trial = response.get("trial")
             val trialStart = if (snapshot.state == EntitlementState.TRIAL_ACTIVE && trial != null && !trial.isJsonNull) {
                 val period = trial.takeIf { it.isJsonObject }?.asJsonObject ?: return@request null
@@ -87,7 +81,7 @@ class EntitlementApiClient(
                 if (end <= serverTime || end != snapshot.validUntilUtcMs) return@request null
                 start
             } else null
-            snapshot.copy(ownerUid = uid, revision = revision, trialStartedAtUtcMs = trialStart)
+            snapshot.copy(trialStartedAtUtcMs = trialStart)
         }
         if (result is ApiResult.Error) {
             if (result.httpStatus == 404 && result.code == "NOT_FOUND") return fetchEntitlement(idToken)
@@ -146,7 +140,20 @@ class EntitlementApiClient(
             addProperty("productId", productId)
             addProperty("packageName", packageName)
         }.toString()
-        return requestEntitlement(method = "POST", path = "/v1/purchases/verify", idToken = idToken, jsonBody = safeBody)
+        return request("POST", "/v1/purchases/verify", idToken, safeBody) { status, body ->
+            if (status != 200) return@request null
+            val response = parseObject(body) ?: return@request null
+            if (response.booleanField("verified") != true) return@request null
+            val entitlement = response.get("entitlement")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?: return@request null
+            parseBoundEntitlement(body, entitlement)
+        }
+    }
+
+    private fun parseBoundEntitlement(body: String, record: JsonObject): EntitlementSnapshot? {
+        val uid = record.stringField("uid")?.takeIf { it.isNotBlank() && it.length <= 128 } ?: return null
+        val revision = record.longField("revision")?.takeIf { it in 0..9_007_199_254_740_991L } ?: return null
+        return parseEntitlementJson(body)?.copy(ownerUid = uid, revision = revision)
     }
 
     private suspend fun requestEntitlement(
@@ -347,6 +354,7 @@ class EntitlementApiClient(
                 maxOfflineCacheTtlMs = maxAgeSec.coerceAtMost(MAX_CACHE_SECONDS) * 1000L,
                 autoRenewing = autoRenewing,
                 productId = entitlement.stringField("productId"),
+                subscriptionStartedAtUtcMs = entitlement.longField("startedAtMs")?.takeIf { it in 1..serverTime },
             )
         }
 

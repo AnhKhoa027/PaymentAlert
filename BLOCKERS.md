@@ -1,5 +1,14 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #28
+
+| Mã | Trạng thái | Phạm vi |
+| --- | --- | --- |
+| B01 | EXTERNAL_VALIDATION_REQUIRED | Mẫu ngân hàng được cấp phép và cặp package–signer. [Ma trận ngân hàng](docs/BANK_VERIFICATION_MATRIX.md) |
+| B02 | EXTERNAL_VALIDATION_REQUIRED | Firebase development, ADC/IAM, Caddy, HTTPS Dev LAN và Google Sign-In trên thiết bị. |
+| B03 | EXTERNAL_VALIDATION_REQUIRED | Play Console sandbox, license tester, Android Publisher API và RTDN. [Checklist thanh toán](docs/BILLING_EXTERNAL_VALIDATION.md) |
+| Baseline từ xa | Chưa xác minh | PR #21 và HEAD hiện tại trên GitHub. |
+
 ## Pipeline #27
 
 | Mã | Trạng thái | Bằng chứng còn thiếu |

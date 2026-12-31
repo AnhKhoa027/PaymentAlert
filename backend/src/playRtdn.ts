@@ -14,13 +14,18 @@ export function createPlayRtdnHandler(route: (req: ApiRequest) => Promise<ApiRes
         !isNonEmptyString(body.packageName, 3, 255) ||
         !isNonEmptyString(purchaseToken, 10, 2048) || !Number.isInteger(notificationType)) return;
 
-    const result = await route({
-      method: "POST",
-      path: "/v1/rtdn",
-      headers: {},
-      requestId,
-      body: { packageName: body.packageName, purchaseToken, eventTimeMs, notificationType },
-    });
-    if (result.status >= 500) throw new Error("RTDN processing failed");
+    try {
+      const result = await route({
+        method: "POST",
+        path: "/v1/rtdn",
+        headers: {},
+        requestId,
+        body: { packageName: body.packageName, purchaseToken, eventTimeMs, notificationType },
+      });
+      if (result.status < 500) return;
+    } catch {
+      // The trigger reports failures to Cloud Logging. Keep upstream errors out of it.
+    }
+    throw new Error("RTDN processing failed");
   };
 }

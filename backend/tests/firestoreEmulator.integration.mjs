@@ -66,19 +66,24 @@ test("Firestore rules limit entitlement reads to the owner and deny client write
   const owner = randomUUID();
   const path = `entitlements/${owner}`;
   const ref = firestore.doc(path);
+  const history = firestore.doc(`${path}/changes/1`);
   await ref.set({ uid: owner, fixture: true });
+  await history.set({ revision: 1 });
   try {
     assert.equal(await requestStatus(path, { uid: owner }), 200);
     assert.equal(await requestStatus(path), 403);
     assert.equal(await requestStatus(path, { uid: "other-user" }), 403);
     assert.equal(await requestStatus(path, { uid: owner, method: "PATCH" }), 403);
+    assert.equal(await requestStatus(history.path, { uid: owner }), 403);
+    assert.equal(await requestStatus(history.path, { uid: "synthetic-root", role: "super_admin" }), 403);
+    assert.equal(await requestStatus(history.path, { uid: owner, method: "PATCH" }), 403);
     assert.equal(await requestStatus(`trials/${owner}`, { uid: owner, method: "PATCH" }), 403);
     assert.equal(await requestStatus("purchases/synthetic", { uid: owner, method: "PATCH" }), 403);
     assert.equal(await requestStatus("adminAudit/synthetic", { uid: owner, role: "super_admin", method: "PATCH" }), 403);
     assert.equal(await requestStatus("transactions/synthetic", { uid: owner, method: "PATCH" }), 403);
     assert.equal(await requestStatus("rawNotifications/synthetic", { uid: owner, method: "PATCH" }), 403);
   } finally {
-    await ref.delete();
+    await Promise.all([ref.delete(), history.delete()]);
   }
 });
 
@@ -144,6 +149,7 @@ test("account deletion resumes after an identity error and erases only the synth
     ...["users", "trials", "entitlements"].map(collection => firestore.doc(collection + "/" + uid)),
     firestore.doc("purchases/" + randomUUID()),
     firestore.doc("support/" + randomUUID()),
+    firestore.doc(`entitlements/${uid}/changes/1`),
   ];
   const request = firestore.doc("deletionRequests/" + uid);
   const store = new FirestoreBackendStore(firestore);
@@ -246,6 +252,46 @@ test("a superseded Play purchase cannot restore access after the replacement is 
   } finally {
     await Promise.all([...[uid, otherUid].map(id => firestore.doc("entitlements/" + id).delete()),
       ...[old, replacement].map(record => firestore.doc("purchases/" + record.purchaseTokenHash).delete())]);
+  }
+});
+
+test("Firestore binds a contested token once and preserves terminal revocation through retries", async () => {
+  const firstUid = "synthetic-" + randomUUID();
+  const secondUid = "synthetic-" + randomUUID();
+  const tokenHash = randomUUID();
+  const store = new FirestoreBackendStore(firestore);
+  const initial = {
+    purchaseTokenHash: tokenHash, productId: "paymentalert_monthly", packageName: "vn.paymentalert.app",
+    state: "SUBSCRIPTION_ACTIVE", validUntilMs: 5000, acknowledged: false,
+    eventSource: "verification", lastEventTimeMs: 2000, updatedAtMs: 2000,
+  };
+  try {
+    const outcomes = await Promise.all([firstUid, secondUid].map(uid => store.applyPurchaseEvent({ ...initial, uid }, true)));
+    assert.deepEqual(outcomes.map(result => result.outcome).sort(), ["applied", "conflict"]);
+    const owner = (await store.getPurchase(tokenHash)).uid;
+    const other = owner === firstUid ? secondUid : firstUid;
+    await store.markPurchaseAcknowledged(tokenHash, other);
+    assert.equal((await store.getPurchase(tokenHash)).acknowledged, false);
+    await store.markPurchaseAcknowledged(tokenHash, owner);
+    const event = { ...initial, uid: owner, state: "SUBSCRIPTION_REVOKED", eventSource: "rtdn",
+      lastEventTimeMs: 1000, verifiedAtMs: 1900, updatedAtMs: 2100 };
+    assert.equal((await store.applyPurchaseEvent(event, false)).outcome, "applied");
+    assert.equal((await store.applyPurchaseEvent(event, false)).outcome, "stale");
+    assert.equal((await store.applyPurchaseEvent({ ...initial, uid: owner, lastEventTimeMs: 2300, updatedAtMs: 2300 }, true)).outcome, "stale");
+    const revoked = await store.getPurchase(tokenHash);
+    assert.equal(revoked.state, "SUBSCRIPTION_REVOKED");
+    assert.equal(revoked.acknowledged, true);
+    assert.equal(revoked.verifiedAtMs, 2000);
+    assert.equal((await store.getEntitlement(owner)).revision, 2);
+    assert.equal((await store.getEntitlement(owner)).state, "SUBSCRIPTION_REVOKED");
+    assert.deepEqual((await store.listEntitlementChanges(owner)).map(change => [change.revision, change.state]), [
+      [2, "SUBSCRIPTION_REVOKED"], [1, "SUBSCRIPTION_ACTIVE"],
+    ]);
+    assert.deepEqual(await store.listEntitlementChanges(other), []);
+    assert.equal(await store.getEntitlement(other), null);
+  } finally {
+    await Promise.all([firestore.doc(`purchases/${tokenHash}`).delete(),
+      ...[firstUid, secondUid].map(uid => firestore.recursiveDelete(firestore.doc(`entitlements/${uid}`)))]);
   }
 });
 
