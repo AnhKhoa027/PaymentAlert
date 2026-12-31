@@ -1,42 +1,5 @@
 # BLOCKERS.md — PaymentAlert
 
-## Pipeline #25 · B02 và nghiệm thu
-
-| Mục | Bằng chứng còn thiếu |
-|---|---|
-| B02 · HTTPS và Firebase dev | Caddy bị `Access is denied` ở bước `validate`. Cơ chế phê duyệt trả `approval request failed` khi chạy ngoài sandbox. Tệp ADC impersonation hiện diện. Quyền Auth/Firestore của runtime, HTTP 200 qua HTTPS và ghi UID trial trên Firebase dev chưa được xác minh. Chạy `start-dev-lan.ps1 -LanAddress <IPv4-riêng>` và `test-dev-lan.ps1` bằng PowerShell đã cấp quyền. [Hướng dẫn](docs/PIPELINE_21_DEV_LAN.md) |
-| OAuth và Android | Đã tìm lại JSON Debug của `paymentalert-dfcad` có client cho `vn.paymentalert.app.debug`. Cần đối chiếu đăng ký SHA-256 trên Console, CA từ Caddy development và điện thoại ADB để chủ dự án chọn tài khoản thử trực tiếp. |
-| Admin Web | Cần Firebase Web app dev, origin HTTPS đã duyệt, trình duyệt tin CA LAN và tài khoản thử có vai trò quản trị. |
-| Hồ sơ phát hành | PR #19 và ref GitHub live chưa đối chiếu được. Có 7 ảnh AVD fixture trong thư mục tạm. Quyền ghi kho bàn giao bị từ chối. Ảnh luồng dev, APK bàn giao, review code và review bảo mật độc lập còn mở. |
-| B01 | Theo dõi ở Pipeline #26. Các ngân hàng tiếp tục `EXPERIMENTAL` và trạng thái lắng nghe thực từ ngân hàng chờ dữ liệu được xác minh. |
-
-## Pipeline #23 · Blocker nghiệm thu UI
-
-| Mục | Bằng chứng còn thiếu |
-|---|---|
-| Android Gradle | AGP 8.13.2 chưa phân giải. Cơ chế phê duyệt trả `approval request failed` khi xin quyền tải. Build, lint và APK còn thiếu. |
-| Ảnh Before/After | ADB không liệt kê thiết bị. Phiên trình duyệt không có cửa sổ khả dụng. Các yêu cầu khởi động emulator và render HTML bị cơ chế phê duyệt từ chối. |
-
-## Pipeline #20 · Blocker đang mở
-
-| Mục | Bằng chứng còn thiếu |
-| --- | --- |
-| B02 · `EXTERNAL_BLOCKED` | URL HTTPS dev đã cấp quyền, origin Admin Web và danh tính runtime ADC/WIF được phép ghi Firestore dev. Nếu chưa có URL, chủ dự án chọn máy chủ/hosting và cấp quyền vận hành. |
-| Firebase Cloud · `EXTERNAL_BLOCKED` | Xác nhận project Spark `paymentalert-dfcad`, Google provider, đăng ký cặp SHA-1/SHA-256, Rules/Indexes/IAM đã triển khai, Firebase Web app và domain quản trị. Cần thiết bị ADB và tài khoản tổng hợp thường/quản trị. Chủ dự án chọn tài khoản trực tiếp trên thiết bị. |
-| Build Release · `EXTERNAL_BLOCKED` | Khi cần nghiệm thu Firebase Release, cấp JSON cho `vn.paymentalert.app`, cấu hình ký và SHA-256 đã đăng ký. |
-| Bàn giao cấu hình · `EXTERNAL_BLOCKED` | Chủ dự án chọn đường dẫn ổn định ngoài worktree hoặc nơi cấu hình CI. Gradle đã hỗ trợ `PAYMENTALERT_FIREBASE_CONFIG_DIR`. |
-| Kiểm tra `origin/main` · `EXTERNAL_BLOCKED` | Ref cục bộ tại `282099c`. Mạng không truy cập GitHub và hệ thống duyệt không mở lượt `git ls-remote`. Cây nguồn cục bộ trùng bản bàn giao. |
-
-## Pipeline #18
-
-| Hạng mục | Trạng thái và việc cần làm |
-| --- | --- |
-| Xác minh Git từ xa và bundle nguồn | BLOCKED. Hai ref cục bộ #16/#17 có trong lịch sử bundle nghiệm thu và đã đối chiếu cây mã. GitHub không kết nối được và lượt xin quyền bổ sung trả `approval request failed`. Chủ dự án cấp quyền đọc `main` và hai nhánh từ xa, cung cấp `f932375`, `f00716d` cùng bundle #17 hoặc patch nguồn đã xác minh. |
-| Firebase dev và APK Google | BLOCKED. JSON Pipeline #14 chứa `vn.paymentalert.app`, còn bản debug dùng `vn.paymentalert.app.debug`. Chủ dự án xác nhận quyền dùng `paymentalert-dfcad` và Spark, bật Google provider, đăng ký package debug cùng SHA-1/SHA-256, rồi cấp JSON khớp biến thể qua kênh cấu hình ngoài Git. |
-| Firestore dev và backend HTTPS | BLOCKED. Chủ dự án xác nhận database, Rules/Indexes và quyền dùng hosting Node.js. Cấp ADC/WIF cho API/worker, endpoint HTTPS và tài khoản thử có phân quyền. |
-| Docker Compose | NOT_VERIFIED vì máy kiểm thử thiếu Docker CLI/Engine. Chạy kiểm tra Compose trên host đã được cấp quyền. |
-| Review độc lập | QA lượt 2 đã đóng lỗi replay ticket và callback chọn tài khoản Emulator. Cần review tổng thể sau khi có bằng chứng cho các cổng còn mở. |
-
 ## Pipeline #16
 
 | Hạng mục | Điều kiện gỡ |

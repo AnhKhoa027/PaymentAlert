@@ -207,8 +207,8 @@ class PaymentAlertApplication : Application() {
             return ApiResult.Error("ACCOUNT_CHANGED", "Quyền sử dụng đã thay đổi. Vui lòng thử lại.")
         }
         val mutationResult = mutation?.invoke(token)
-        if (mutationResult is ApiResult.Error) return mutationResult
-        return entitlementApiClient.synchronizeAccount(token)
+        if (mutationResult is ApiResult.Error) return@refresh mutationResult
+        entitlementApiClient.synchronizeAccount(token)
     }
 
     override fun onCreate() {

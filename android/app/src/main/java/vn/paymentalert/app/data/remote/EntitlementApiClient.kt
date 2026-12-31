@@ -67,7 +67,7 @@ class EntitlementApiClient(
         }
 
     internal suspend fun synchronizeAccount(idToken: String): ApiResult<EntitlementSnapshot> {
-        val result = request("PUT", "/v1/account", idToken, """{"autoTrial":true}""") { status, body ->
+        val result = request("PUT", "/v1/account", idToken, "{}") { status, body ->
             if (status != 200) return@request null
             val response = parseObject(body) ?: return@request null
             val uid = response.stringField("uid")?.takeIf { it.isNotBlank() && it.length <= 128 }
@@ -89,14 +89,8 @@ class EntitlementApiClient(
             } else null
             snapshot.copy(ownerUid = uid, revision = revision, trialStartedAtUtcMs = trialStart)
         }
-        if (result is ApiResult.Error) {
-            if (result.httpStatus == 404 && result.code == "NOT_FOUND") return fetchEntitlement(idToken)
-            if (result.httpStatus == 503 && result.code == "CAPABILITY_UNAVAILABLE") {
-                val current = fetchEntitlement(idToken)
-                return if (current is ApiResult.Success && current.data.state == EntitlementState.TRIAL_ELIGIBLE) {
-                    result
-                } else current
-            }
+        if (result is ApiResult.Error && result.httpStatus == 404 && result.code == "NOT_FOUND") {
+            return fetchEntitlement(idToken)
         }
         return result
     }
@@ -187,9 +181,6 @@ class EntitlementApiClient(
             )
         }
 
-        if (!internetAvailable()) {
-            return@withContext ApiResult.Error("OFFLINE", "Không có kết nối Internet.", retryable = true)
-        }
         val attempts = if (method == "GET" || method == "PUT") maxGetAttempts.coerceIn(1, 3) else 1
         var lastError: ApiResult.Error? = null
         for (attempt in 1..attempts) {
