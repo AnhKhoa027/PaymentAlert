@@ -1,201 +1,168 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { bankLogo, logo } from "../../web-brand";
+import { loadPublicConfig, type SiteConfig } from "./publicConfig";
 import { FAQ_ITEMS, pageFromHash, SITE_INFO, TARGET_BANKS } from "./siteData";
 
-const NAVIGATION = {
-  home: "Trang chủ",
-  privacy: "Quyền riêng tư",
-  terms: "Điều khoản",
-  "delete-account": "Xóa tài khoản",
-} as const;
+const SECTIONS = [
+  ["home", "Trang chủ"], ["features", "Tính năng"], ["guide", "Hướng dẫn"],
+  ["banks", "Ngân hàng"], ["plans", "Gói sử dụng"], ["support", "Hỗ trợ"],
+];
+const LEGAL = [["privacy", "Quyền riêng tư"], ["terms", "Điều khoản"], ["support", "Hỗ trợ"], ["delete-account", "Yêu cầu xóa tài khoản"]];
+const FEATURES = [
+  ["Đọc tiền đến bằng tiếng Việt", "Nghe số tiền từ thông báo đủ điều kiện qua loa điện thoại hoặc Bluetooth."],
+  ["Lịch sử và thống kê", "Xem lịch sử trên máy và tổng hợp theo ngày, theo múi giờ Việt Nam."],
+  ["Ca bán hàng", "Theo dõi thông báo phát sinh trong ca để tiện kiểm đếm khi bàn giao."],
+  ["Đối chiếu số tiền", "So số tiền mong đợi với thông báo nhận được. Kiểm tra ứng dụng ngân hàng khi cần xác nhận."],
+  ["Mã QR nhận tiền", "Mở mã QR đã lưu trên máy để khách quét khi thanh toán."],
+  ["Quyền riêng tư", "Bạn chọn nguồn được nghe và có thể tắt quyền truy cập thông báo trong Android."],
+];
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+const DeletionForm = lazy(() => import("./DeletionForm"));
 
 export function App() {
-  const [page, setPage] = useState(() => pageFromHash(window.location.hash));
-  const previousPage = useRef(page);
+  const [hash, setHash] = useState(() => window.location.hash);
+  const page = pageFromHash(hash);
+  const [menu, setMenu] = useState(false);
+  const [config, setConfig] = useState<SiteConfig | null>(null);
+  const [loadingConfig, setLoadingConfig] = useState(Boolean(API_BASE));
+  const [failedConfig, setFailedConfig] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    function handleNavigation() {
-      setPage(pageFromHash(window.location.hash));
-    }
-    window.addEventListener("hashchange", handleNavigation);
-    return () => window.removeEventListener("hashchange", handleNavigation);
+    const sync = () => { setHash(window.location.hash); setMenu(false); };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  useEffect(() => {
+    const section = hash.slice(1);
+    const destination = SECTIONS.some(([id]) => id === section) || section === "faq"
+      ? document.getElementById(section) : null;
+    if (destination) destination.scrollIntoView();
+    else if (hash) window.scrollTo(0, 0);
+    if (hash) (destination ?? mainRef.current)?.focus({ preventScroll: true });
+  }, [hash]);
+  useEffect(() => {
+    if (!API_BASE) return;
+    const controller = new AbortController();
+    void loadPublicConfig(API_BASE, controller.signal, import.meta.env.DEV)
+      .then(data => { if (!controller.signal.aborted) setConfig(data); })
+      .catch(() => { if (!controller.signal.aborted) setFailedConfig(true); })
+      .finally(() => { if (!controller.signal.aborted) setLoadingConfig(false); });
+    return () => controller.abort();
   }, []);
 
-  useEffect(() => {
-    if (previousPage.current === page) return;
-    previousPage.current = page;
-    window.scrollTo(0, 0);
-    mainRef.current?.focus({ preventScroll: true });
-  }, [page]);
-
-  return (
-    <div className="min-h-screen bg-white text-slate-900">
-      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <a href="#home" className="text-left">
-            <span className="text-lg font-bold text-merchant">{SITE_INFO.productName}</span>
-            <span className="block text-xs text-slate-600">{SITE_INFO.slogan}</span>
-          </a>
-          <nav aria-label="Điều hướng chính" className="flex flex-wrap gap-4 text-sm">
-            {Object.entries(NAVIGATION).map(([id, label]) => (
-              <a key={id} href={`#${id}`} aria-current={page === id ? "page" : undefined} className="hover:text-merchant">
-                {label}
-              </a>
-            ))}
-          </nav>
-        </div>
-      </header>
-
-      <main ref={mainRef} tabIndex={-1} className="mx-auto max-w-5xl px-6 py-10">
-        {page === "home" && (
-          <div className="space-y-14">
-            <section className="rounded-3xl bg-emerald-50 p-8 md:p-12">
-              <p className="inline-block rounded-full bg-white px-3 py-1 text-xs font-semibold text-merchant">
-                Ứng dụng Android • Xử lý cục bộ (Local-first)
-              </p>
-              <h1 className="mt-4 text-3xl font-bold tracking-tight text-slate-900 md:text-5xl">
-                {SITE_INFO.slogan}
-              </h1>
-              <p className="mt-4 max-w-2xl text-base text-slate-700 md:text-lg">
-                Biến điện thoại Android sẵn có thành trợ lý đọc thông báo chuyển khoản đến bằng tiếng Việt cho quán ăn, cà phê, tạp hóa và hộ kinh doanh nhỏ — không cần mua loa thanh toán riêng, không cần đăng nhập ngân hàng.
-              </p>
-              <div className="mt-6 flex flex-wrap gap-3">
-                {SITE_INFO.playStoreUrl ? (
-                  <a
-                    href={SITE_INFO.playStoreUrl}
-                    className="rounded-xl bg-merchant px-6 py-3 text-sm font-semibold text-white hover:opacity-95"
-                  >
-                    Tải trên Google Play
-                  </a>
-                ) : (
-                  <span className="rounded-xl border border-emerald-200 bg-white px-5 py-3 text-sm font-medium text-emerald-900">
-                    Chưa có liên kết tải trên Google Play
-                  </span>
-                )}
+  return <>
+    <a className="skip" href="#content" onClick={event => {
+      event.preventDefault();
+      mainRef.current?.focus();
+    }}>Đến nội dung</a>
+    <header className="site-header">
+      <div className="wrap header-inner">
+        <a className="brand" href="#home"><img src={logo} width="48" height="48" alt="" />Payment Alert</a>
+        <button type="button" className="menu-button" aria-expanded={menu} aria-controls="main-nav"
+          onClick={() => setMenu(open => !open)}>{menu ? "Đóng menu" : "Menu"}</button>
+        <nav id="main-nav" aria-label="Điều hướng chính" className={menu ? "nav open" : "nav"}>
+          {SECTIONS.map(([id, label]) => <a key={id} href={`#${id}`}
+            aria-current={hash === `#${id}` || (!hash && id === "home") ? "location" : undefined}
+            onClick={() => setMenu(false)}>{label}</a>)}
+        </nav>
+      </div>
+    </header>
+    <main id="content" ref={mainRef} tabIndex={-1}>
+      {page === "home" ? <>
+        <section id="home" tabIndex={-1} className="hero">
+          <div className="wrap hero-inner">
+            <div>
+              <p className="eyebrow">Ứng dụng Android cho cửa hàng nhỏ</p>
+              <h1>{SITE_INFO.slogan}</h1>
+              <p className="lead">Nghe thông báo chuyển khoản đến bằng tiếng Việt ngay tại quầy. Dành cho quán ăn, quán cà phê và hộ kinh doanh.</p>
+              <div className="hero-actions">
+                <a className="button primary" href="#guide">Xem cách dùng</a>
+                {SITE_INFO.playStoreUrl && <a className="button" href={SITE_INFO.playStoreUrl}>Tải trên Google Play</a>}
               </div>
-              <p className="mt-4 text-xs text-slate-600">
-                PaymentAlert không phải ngân hàng, không phải trung gian thanh toán và không xác nhận quyết toán giao dịch chính thức.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="text-2xl font-bold">Cách hoạt động (3 bước)</h2>
-              <div className="mt-6 grid gap-4 md:grid-cols-3">
-                <div className="rounded-2xl border border-slate-200 p-5">
-                  <p className="text-sm font-bold text-merchant">Bước 1</p>
-                  <h3 className="mt-1 font-semibold">Đọc và đồng ý quyền riêng tư</h3>
-                  <p className="mt-2 text-sm text-slate-600">Ứng dụng giải thích rõ phạm vi xử lý trước khi bạn tự bật quyền truy cập thông báo trên Android.</p>
-                </div>
-                <div className="rounded-2xl border border-slate-200 p-5">
-                  <p className="text-sm font-bold text-merchant">Bước 2</p>
-                  <h3 className="mt-1 font-semibold">Phân tích tại chỗ & chống trùng</h3>
-                  <p className="mt-2 text-sm text-slate-600">Chỉ nhận diện thông báo tiền đến hợp lệ, tự loại bỏ OTP, quảng cáo, tin chuyển đi và tránh đọc lặp.</p>
-                </div>
-                <div className="rounded-2xl border border-slate-200 p-5">
-                  <p className="text-sm font-bold text-merchant">Bước 3</p>
-                  <h3 className="mt-1 font-semibold">Đọc tiếng Việt & lưu lịch sử</h3>
-                  <p className="mt-2 text-sm text-slate-600">Đọc số tiền rõ ràng qua loa điện thoại/Bluetooth và thống kê tại máy theo múi giờ Việt Nam.</p>
-                </div>
-              </div>
-            </section>
-
-            <section>
-              <h2 className="text-2xl font-bold">Ngân hàng mục tiêu</h2>
-              <p className="mt-2 text-sm text-slate-600">
-                Trạng thái hỗ trợ thực tế sẽ chỉ được chuyển sang “Đã xác minh” sau khi kiểm tra mẫu thông báo ẩn danh được phép và chữ ký ứng dụng chính thức.
-              </p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {TARGET_BANKS.map((bank) => (
-                  <div key={bank.name} className="rounded-xl border border-slate-200 p-4">
-                    <p className="font-semibold">{bank.name}</p>
-                    <p className="mt-1 text-xs text-amber-800">{bank.status}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            <section>
-              <h2 className="text-2xl font-bold">Gói sử dụng (tham khảo)</h2>
-              <p className="mt-2 text-sm text-slate-600">
-                Giá hiển thị thực tế khi thanh toán luôn lấy trực tiếp từ Google Play Billing.
-              </p>
-              <div className="mt-4 grid gap-4 md:grid-cols-3">
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
-                  <h3 className="font-semibold">Dùng thử 7 ngày</h3>
-                  <p className="mt-2 text-2xl font-bold text-merchant">0 đ</p>
-                  <p className="mt-2 text-sm text-slate-700">Kích hoạt chủ động, không cần thanh toán trước, không tự động trừ tiền.</p>
-                </div>
-                <div className="rounded-2xl border border-slate-200 p-5">
-                  <h3 className="font-semibold">Gói tháng (đề xuất)</h3>
-                  <p className="mt-2 text-2xl font-bold">19.000 đ/tháng</p>
-                  <p className="mt-2 text-sm text-slate-600">Quản lý và hủy gia hạn bất cứ lúc nào trên Google Play.</p>
-                </div>
-                <div className="rounded-2xl border border-slate-200 p-5">
-                  <h3 className="font-semibold">Gói năm (đề xuất)</h3>
-                  <p className="mt-2 text-2xl font-bold">149.000 đ/năm</p>
-                  <p className="mt-2 text-sm text-slate-600">Tiết kiệm hơn cho cửa hàng dùng lâu dài.</p>
-                </div>
-              </div>
-            </section>
-
-            <section>
-              <h2 className="text-2xl font-bold">Câu hỏi thường gặp</h2>
-              <div className="mt-4 space-y-3">
-                {FAQ_ITEMS.map((item) => (
-                  <details key={item.q} className="rounded-xl border border-slate-200 p-4">
-                    <summary className="cursor-pointer font-semibold">{item.q}</summary>
-                    <p className="mt-2 text-sm text-slate-600">{item.a}</p>
-                  </details>
-                ))}
-              </div>
-            </section>
+              {!SITE_INFO.playStoreUrl && <p className="muted">Chưa có liên kết tải chính thức.</p>}
+            </div>
+            <figure className="preview">
+              <div className="preview-brand"><img src={logo} width="54" height="54" alt="" /> Payment Alert</div>
+              <p className="eyebrow">Thông báo tiền đến</p>
+              <strong>120.000 ₫</strong>
+              <p>“Bạn vừa nhận một trăm hai mươi nghìn đồng.”</p>
+              <figcaption>Minh họa giao diện · Số tiền tổng hợp</figcaption>
+            </figure>
           </div>
-        )}
-
-        {page === "privacy" && (
-          <article className="prose max-w-none space-y-4">
-            <h1 className="text-3xl font-bold">Chính sách quyền riêng tư (Bản nháp)</h1>
-            <p className="text-sm text-amber-800">Lưu ý: Tài liệu cần rà soát pháp lý Việt Nam và Google Play Data Safety trước khi phát hành chính thức.</p>
-            <p>PaymentAlert xử lý thông báo ngân hàng cục bộ trên thiết bị. Nội dung thông báo thô không được lưu trữ lâu dài, không ghi nhật ký và không gửi lên máy chủ, nền tảng phân tích hay dịch vụ AI.</p>
-            <p>Dữ liệu đồng bộ với máy chủ chỉ giới hạn ở tài khoản đăng nhập (Firebase Authentication), trạng thái dùng thử 7 ngày, trạng thái xác minh thuê bao Google Play, yêu cầu hỗ trợ (không chứa OTP/nội dung chuyển khoản thô) và yêu cầu xóa tài khoản.</p>
-          </article>
-        )}
-
-        {page === "terms" && (
-          <article className="space-y-4">
-            <h1 className="text-3xl font-bold">Điều khoản sử dụng (Bản nháp)</h1>
-            <p className="text-sm text-amber-800">Lưu ý: Tài liệu cần thẩm định pháp lý trước khi công bố thương mại.</p>
-            <p>PaymentAlert là tiện ích hỗ trợ đọc thông báo chuyển khoản trên Android, không phải tổ chức tín dụng, không phải đơn vị trung gian thanh toán và không đảm bảo tính đầy đủ hay quyết toán cuối cùng của giao dịch ngân hàng.</p>
-            <p>Người bán cần đối chiếu ứng dụng ngân hàng chính thức khi có giao dịch giá trị cao hoặc có dấu hiệu nghi ngờ.</p>
-          </article>
-        )}
-
-        {page === "delete-account" && (
-          <article className="space-y-4">
-            <h1 className="text-3xl font-bold">Hướng dẫn xóa tài khoản & dữ liệu</h1>
-            <ol className="list-decimal space-y-2 pl-6 text-slate-700">
-              <li><strong>Xóa dữ liệu cục bộ trên máy</strong>: Vào ứng dụng PaymentAlert → Giao dịch → biểu tượng thùng rác để xóa toàn bộ lịch sử giao dịch, hoặc gỡ cài đặt ứng dụng.</li>
-              <li><strong>Thu hồi quyền nghe thông báo</strong>: Vào Cài đặt Android → Quyền truy cập thông báo → tắt PaymentAlert.</li>
-              <li><strong>Yêu cầu xóa tài khoản đám mây</strong>: Vào PaymentAlert → Cài đặt → Quản lý thuê bao &amp; dùng thử, chọn Yêu cầu xóa tài khoản và xác thực lại để gửi yêu cầu.</li>
+        </section>
+        <section id="features" tabIndex={-1} className="wrap section">
+          <h2>Gọn việc ở quầy</h2>
+          <div className="features">{FEATURES.map(([title, description]) => <div key={title}>
+            <h3>{title}</h3><p>{description}</p>
+          </div>)}</div>
+        </section>
+        <section id="guide" tabIndex={-1} className="guide">
+          <div className="wrap section guide-inner">
+            <div><h2>Bắt đầu trên Android</h2><p>Payment Alert đọc thông báo đủ điều kiện. Hãy kiểm tra số dư hoặc sao kê trên ứng dụng ngân hàng khi cần xác nhận giao dịch.</p></div>
+            <ol>
+              <li><strong>Đọc và đồng ý phạm vi xử lý.</strong> Bật quyền truy cập thông báo trong cài đặt Android khi bạn sẵn sàng.</li>
+              <li><strong>Chọn nguồn đã xác minh.</strong> Các nguồn đang thử nghiệm chưa đọc thông báo thực tế.</li>
+              <li><strong>Chọn giọng tiếng Việt.</strong> Thử nghe trước và kiểm tra âm lượng hoặc loa Bluetooth.</li>
             </ol>
-            {SITE_INFO.supportEmail && (
-              <p className="text-sm text-slate-600">
-                Bạn cũng có thể liên hệ <a className="underline" href={`mailto:${SITE_INFO.supportEmail}`}>{SITE_INFO.supportEmail}</a>.
-              </p>
-            )}
-          </article>
-        )}
-      </main>
-
-      <footer className="border-t border-slate-200 bg-slate-50">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-6 text-xs text-slate-600">
-          <p>
-            © PaymentAlert
-            {SITE_INFO.supportEmail && <> · <a className="underline" href={`mailto:${SITE_INFO.supportEmail}`}>Liên hệ hỗ trợ</a></>}
-          </p>
-          <p>Không lưu mật khẩu/OTP ngân hàng • Không gửi lịch sử giao dịch lên cloud</p>
-        </div>
-      </footer>
-    </div>
-  );
+          </div>
+        </section>
+        <section id="banks" tabIndex={-1} className="wrap section">
+          <h2>Nguồn ngân hàng</h2>
+          <p>Chỉ nguồn đã xác minh mẫu thông báo và chữ ký ứng dụng mới đủ điều kiện hỗ trợ.</p>
+          {loadingConfig && <p role="status">Đang tải trạng thái nguồn…</p>}
+          {!loadingConfig && !config && <p className="muted">{failedConfig ? "Chưa tải được trạng thái hiện tại. Danh sách dưới đây là nguồn từng được đưa vào thử nghiệm." : "Danh sách nguồn mục tiêu đang chờ xác minh."}</p>}
+          {config?.banks.length === 0 && <p>Chưa có nguồn ngân hàng trong cấu hình.</p>}
+          <ul className="banks">{(config?.banks ?? (loadingConfig ? [] : TARGET_BANKS)).map(bank => {
+            const src = bankLogo(bank.id);
+            return <li key={bank.id}>{src && <img src={src} alt="" width="44" height="44" loading="lazy" />}
+              <div><strong>{bank.name}</strong><span>{bank.status}</span></div></li>;
+          })}</ul>
+        </section>
+        <section id="plans" tabIndex={-1} className="wrap section">
+          <div className="plans"><h2>Dùng thử {config?.trialDurationDays ?? 7} ngày</h2>
+            <p>Tài khoản đủ điều kiện bắt đầu dùng thử khi khởi tạo tài khoản. Dùng thử không tự thu phí. Giá thuê bao được hiển thị trong Google Play khi gói có thể mua.</p></div>
+        </section>
+        <section id="faq" tabIndex={-1} className="wrap section faq">
+          <h2>Câu hỏi thường gặp</h2>
+          {FAQ_ITEMS.map(item => <details key={item.q}><summary>{item.q}</summary><p>{item.a}</p></details>)}
+          <p><a href="#support">Xem cách liên hệ hỗ trợ</a> · <a href="#delete-account">Yêu cầu xóa tài khoản</a></p>
+        </section>
+      </> : <article className="wrap section legal">
+        {page === "privacy" && <>
+          <h1>Chính sách quyền riêng tư</h1><p className="notice">Bản nháp cần chủ dự án rà soát trước khi công bố.</p>
+          <p>Payment Alert xử lý thông báo ngân hàng và lưu lịch sử giao dịch cục bộ trên Android. Bạn chọn nguồn ứng dụng và có thể thu hồi quyền truy cập thông báo trong cài đặt.</p>
+          <p>Firebase Authentication quản lý danh tính. Máy chủ quản lý bản dùng thử, quyền thuê bao, chủ đề hỗ trợ và yêu cầu xóa tài khoản. Nội dung thông báo thô và lịch sử giao dịch không được gửi lên máy chủ.</p>
+          <p><a href="#delete-account">Xem cách xóa tài khoản và dữ liệu</a>.</p>
+        </>}
+        {page === "terms" && <>
+          <h1>Điều khoản sử dụng</h1><p className="notice">Bản nháp cần chủ dự án rà soát trước khi công bố.</p>
+          <p>Payment Alert đọc thông báo chuyển khoản trên Android để hỗ trợ người bán. Hãy dùng kênh chính thức của ngân hàng để xác nhận giao dịch.</p>
+          <p>Dùng thử dành cho tài khoản đủ điều kiện. Khi có thuê bao qua Google Play, bạn quản lý thanh toán và gia hạn trong Google Play.</p>
+        </>}
+        {page === "delete-account" && <>
+          <h1>Yêu cầu xóa tài khoản</h1>
+          <Suspense fallback={<p role="status">Đang tải biểu mẫu…</p>}><DeletionForm /></Suspense>
+          <h2>Gửi yêu cầu trong ứng dụng</h2>
+          <ol>
+            <li>Mở <strong>Cài đặt → Quản lý thuê bao &amp; dùng thử</strong> trong Payment Alert.</li>
+            <li>Chọn <strong>Yêu cầu xóa tài khoản</strong> và xác thực lại bằng tài khoản đang dùng.</li>
+            <li>Để xóa lịch sử trên thiết bị, mở Giao dịch và dùng chức năng xóa lịch sử. Bạn có thể tắt quyền truy cập thông báo trong cài đặt Android.</li>
+          </ol>
+          <p>Máy chủ tiếp nhận yêu cầu để xử lý. Nếu bạn có thuê bao, hãy quản lý gia hạn trong Google Play.</p>
+        </>}
+        {page === "support" && <>
+          <h1>Hỗ trợ</h1>
+          <p>Mở mục Hỗ trợ trong Payment Alert và chọn chủ đề phù hợp. Giữ OTP, mật khẩu và thông báo ngân hàng trên thiết bị.</p>
+          {SITE_INFO.supportEmail && <p>Email hỗ trợ <a href={`mailto:${SITE_INFO.supportEmail}`}>{SITE_INFO.supportEmail}</a></p>}
+          <p><a href="#faq">Câu hỏi thường gặp</a> · <a href="#delete-account">Yêu cầu xóa tài khoản</a></p>
+        </>}
+      </article>}
+    </main>
+    <footer><div className="wrap footer-inner">
+      <p>© Payment Alert{config ? ` · Mã phiên bản Android ${config.latestVersionCode}` : ""}</p>
+      <nav aria-label="Thông tin hỗ trợ">{LEGAL.map(([id, label]) => <a href={`#${id}`} key={id}
+        aria-current={page === id ? "page" : undefined}>{label}</a>)}</nav>
+    </div></footer>
+  </>;
 }

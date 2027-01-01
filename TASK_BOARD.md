@@ -1,5 +1,15 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #29
+
+| Hạng mục | Kết quả |
+| --- | --- |
+| Baseline Git và nhận diện | Xác minh 37 tệp #28, logo PNG từ #24, manifest và lockfile. Ref từ xa và PR #22 chờ đối chiếu. |
+| Phiên Auth và phân quyền | Phiên theo tab, SDK Google, kiểm tra vai trò hiện tại và RBAC cho tuyến quản trị. |
+| Dữ liệu Admin | Nối dashboard, tài khoản/thuê bao, registry, hỗ trợ, audit, yêu cầu xóa và cấu hình hệ thống. |
+| Landing | Nối public config, chính sách dùng thử, FAQ, hướng dẫn và yêu cầu xóa tự phục vụ. |
+| Quality Gate | Xem bằng chứng trong [TEST_RESULTS.md](docs/TEST_RESULTS.md) và phần chặn trong [BLOCKERS.md](BLOCKERS.md). |
+
 ## Pipeline #28
 
 - [x] Trial 7 ngày theo giờ server, giữ quyền đã mua và quyền thu hồi.

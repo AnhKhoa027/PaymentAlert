@@ -4,8 +4,8 @@ export default {
   theme: {
     extend: {
       colors: {
-        merchant: "#087F5B",
-        merchantSecondary: "#16A34A",
+        merchant: "#0B6A5A",
+        merchantSecondary: "#163E35",
       },
     },
   },

@@ -1,5 +1,37 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #29 · Admin Web và Landing Web
+
+**`PARTIALLY_COMPLETE_BLOCKED`**. Worktree `aio/job-29` bắt đầu sạch tại `4a9a3ff5a7e0c83818d0c6d11d2f708344302b16`, trùng với `main` cục bộ. Merge có đúng 37 tệp so với parent thứ nhất. `git diff --quiet 256ce20 HEAD` thoát 0 ở baseline. Ref `origin/main` cục bộ tại `282099c` chậm 40 commit. PR #22 và ref từ xa chưa xác minh.
+
+### Kiểm kê baseline
+
+| Phân loại | Trước Pipeline #29 |
+| --- | --- |
+| Đã triển khai | State machine thuê bao, lịch sử revision cho UID tổng hợp, trial theo giờ server, xử lý xóa có worker, Firestore Rules bảo vệ bộ sưu tập đặc quyền. |
+| Đã có nhưng chưa nối hết | Firebase popup thiếu khôi phục phiên. Public config chưa nối thông tin ngân hàng Landing. API xóa chưa nối biểu mẫu Web. |
+| Placeholder hoặc vùng thiếu UI | Giá thuê bao đề xuất, danh sách tài khoản vận hành, trạng thái xóa và giám sát hệ thống. |
+| Lỗi nghiệp vụ | Quyền Admin dựa vào claim trong token cũ, ticket có thể chuyển lùi, audit chưa phân trang, FAQ mô tả dùng thử kích hoạt chủ động. |
+| Thiếu test | Phiên sau reload, vai trò thay đổi khi còn token, phân trang Admin, browser tích hợp và responsive. |
+| Chờ bên ngoài | PR #22 từ xa, bằng chứng ngân hàng B01, Firebase thật B02 và Billing SDK thật B03. |
+
+### Lệnh đã chạy
+
+| Hạng mục | Runtime và kết quả |
+| --- | --- |
+| Backend | Node `22.13.0`, npm `10.9.2`. `npm ci --offline`, `npm run build:prod`, `npm test` thoát 0. 66/66 test. |
+| Admin Web | Node `24.14.0`, npm `10.9.2`. `npm ci --offline`, production build và Vitest thoát 0. 15/15 test. |
+| Landing Web | Node `24.14.0`, npm `10.9.2`. `npm ci --offline`, production build và Vitest thoát 0. 6/6 test. |
+| Emulator | Firebase CLI `15.39.0`, Auth 1/1, Firestore và Rules 12/12 trên `demo-paymentalert-p29`. Kiểm thử UID, role, hết hạn, vô hiệu hóa, thu hồi, xóa sau lỗi và rollback cục bộ. |
+| Trình duyệt | Chrome `159.0.8154.113`, Playwright Core `1.61.1`. Gate thoát 0, có 26 ảnh. Luồng Emulator kiểm tra đăng nhập, tài khoản thường bị chặn, khôi phục phiên, thu hồi vai trò, các trang chính, xóa từ Landing và menu mobile. Kiểm tra tràn ngang ở 360/390/768/1024/1440/1920px. |
+| Android | JDK 21, SDK 36, Gradle 8.13. Gate build/JVM/lint/APK thoát 1 ở bước phân giải plugin `com.android.application:8.13.2` ngoại tuyến. Yêu cầu chạy tải phụ thuộc ngoài sandbox trả `approval request failed`. Chưa có APK #29. |
+
+Luồng trình duyệt dùng danh tính email/mật khẩu tổng hợp trong Firebase Auth Emulator. Hai Web production tiếp tục dùng Google. Nghiệm thu Google popup thật, screen reader và môi trường production còn mở.
+
+### Bàn giao
+
+Gói ngoài worktree gồm hai production build, ảnh Chrome, log, patch, danh sách tệp và SHA-256. [Ma trận quyền](ADMIN_PERMISSION_MATRIX.md) · [Review mã](WEB_CODE_REVIEW.md) · [Kiểm tra bảo mật](WEB_SECURITY_VALIDATION.md) · [Nghiệm thu UI](WEB_UI_ACCEPTANCE.md)
+
 ## Pipeline #28 · Thuê bao và entitlement
 
 **`PARTIALLY_COMPLETE_BLOCKED`**. Checkout `aio/job-28` bắt đầu sạch tại `0164b4c852065ccb7ab807c5be95d70ef919f507`, trùng `main` cục bộ và chứa merge #27. Ref `origin/main` cục bộ ở `282099c`, chậm 38 commit. Không truy cập được PR #21 qua GitHub. Checkpoint `1889771` còn ngoài ancestry. Hồ sơ #19 ghi nhận đã nhập thay đổi #18, nên patch #28 không cherry-pick checkpoint này.

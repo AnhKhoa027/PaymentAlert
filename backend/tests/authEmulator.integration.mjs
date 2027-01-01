@@ -156,6 +156,7 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
       uid: user.uid, createdAtMs: a.createdAtMs, hasTrial: true, state: "TRIAL_ACTIVE",
       validUntilMs: originalTrial.expiresAtMs, revision: a.entitlement.revision,
       source: "trial", trialStartedAtMs: originalTrial.activatedAtMs, trialExpiresAtMs: originalTrial.expiresAtMs,
+      entitlementStartedAtMs: originalTrial.activatedAtMs,
       entitlementUpdatedAtMs: originalTrial.activatedAtMs,
       history: [{ revision: a.entitlement.revision, state: "TRIAL_ACTIVE", source: "trial",
         validUntilMs: originalTrial.expiresAtMs, updatedAtMs: originalTrial.activatedAtMs }],

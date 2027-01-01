@@ -15,11 +15,18 @@ export interface OverviewStats {
   activeSubscriptions: number;
   openSupportTickets: number;
   pendingDeletionRequests: number;
-  bankingTransactionsAccessible: boolean;
+  totalAccounts?: number;
+  activeTrials?: number;
+  expiredTrials?: number;
+  expiredSubscriptions?: number;
+  revokedSubscriptions?: number;
+  verifiedBanks?: number;
+  experimentalBanks?: number;
 }
 
 export interface TestAccount {
   uid: string;
+  createdAtMs?: number;
   hasTrial: boolean;
   state: string;
   validUntilMs: number | null;
@@ -27,6 +34,7 @@ export interface TestAccount {
   source?: "none" | "trial" | "google_play";
   trialStartedAtMs?: number | null;
   trialExpiresAtMs?: number | null;
+  entitlementStartedAtMs?: number | null;
   entitlementUpdatedAtMs?: number | null;
   history?: EntitlementChange[];
 }
@@ -63,6 +71,7 @@ function isTestAccount(value: unknown): value is TestAccount {
     Number.isSafeInteger(account.revision) && account.revision >= 0 &&
     (account.source === undefined || account.source === "none" || account.source === "trial" || account.source === "google_play") &&
     isOptionalTimestamp(account.trialStartedAtMs) && isOptionalTimestamp(account.trialExpiresAtMs) &&
+    isOptionalTimestamp(account.entitlementStartedAtMs) &&
     isOptionalTimestamp(account.entitlementUpdatedAtMs) &&
     (account.history === undefined || (Array.isArray(account.history) && account.history.length <= 10 &&
       account.history.every(isEntitlementChange))) &&
@@ -75,12 +84,39 @@ export type SupportStatus = (typeof SUPPORT_STATUSES)[number];
 
 export interface SupportTicketItem {
   ticketId: string;
-  uid: string;
   category: string;
   message: string;
   appVersion: string | null;
-  status: SupportStatus;
-  createdAtMs: number;
+  status: SupportStatus | null;
+  createdAtMs: number | null;
+  updatedAtMs?: number | null;
+}
+
+export interface Page<T> { items: T[]; nextCursor: string | null }
+export interface AccountRow { uid: string; createdAtMs: number | null }
+export interface DeletionRow {
+  uid: string;
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | null;
+  requestedAtMs: number | null;
+  lastErrorAtMs?: number | null;
+}
+export interface AccountDetail {
+  uid: string;
+  account: TestAccount | null;
+  deletionStatus: DeletionRow["status"] | null;
+  identity: { email: string | null; displayName: string | null; disabled: boolean } | null;
+}
+export interface SystemInfo {
+  apiVersion: string;
+  environment: string | null;
+  status: string;
+  ready: boolean | null;
+  firestore: "AVAILABLE";
+  configurationUpdatedAtMs: number | null;
+  minSupportedVersionCode: number;
+  latestVersionCode: number;
+  featureFlags: Record<string, boolean>;
+  capabilities: Record<string, boolean>;
 }
 
 export type AdminApiResult<T> =
@@ -115,7 +151,7 @@ export function createAdminApiClient(
   async function request<T>(
     path: string,
     idToken: string | null,
-    init?: { method?: string; body?: unknown },
+    init?: { method?: string; body?: unknown; signal?: AbortSignal },
     requireAuth = true,
   ): Promise<AdminApiResult<T>> {
     if (!configuredBase) {
@@ -156,6 +192,9 @@ export function createAdminApiClient(
         method: init?.method ?? "GET",
         redirect: "error",
         headers,
+        credentials: "omit",
+        cache: "no-store",
+        signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
         body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       });
       const json = await res.json().catch(() => null);
@@ -187,6 +226,17 @@ export function createAdminApiClient(
     }
   }
 
+  function getPage<T>(path: string, token: string | null, cursor?: string, filter?: [string, string], signal?: AbortSignal,
+    range?: { from?: number; to?: number }) {
+    const params = new URLSearchParams();
+    if (cursor) params.set("cursor", cursor);
+    if (filter?.[1]) params.set(...filter);
+    if (range?.from !== undefined) params.set("from", String(range.from));
+    if (range?.to !== undefined) params.set("to", String(range.to));
+    const query = params.toString();
+    return request<Page<T>>(query ? `${path}?${query}` : path, token, { signal });
+  }
+
   return {
     getSession: async (idToken: string | null): Promise<AdminApiResult<{ role: AdminRole }>> => {
       const result = await request<{ role: unknown }>("/v1/admin/session", idToken);
@@ -207,7 +257,20 @@ export function createAdminApiClient(
       }
       return { ok: true, data: { items } };
     },
-    getSupportTickets: (idToken: string | null) => request<{ items: SupportTicketItem[] }>("/v1/admin/support", idToken),
+    getAccounts: (token: string | null, cursor?: string, signal?: AbortSignal) =>
+      getPage<AccountRow>("/v1/admin/accounts", token, cursor, undefined, signal),
+    findAccountByEmail: (token: string | null, email: string, signal?: AbortSignal) =>
+      request<Page<AccountRow>>("/v1/admin/accounts/search", token, { method: "POST", body: { email }, signal }),
+    getAccount: (token: string | null, uid: string, signal?: AbortSignal) =>
+      request<AccountDetail>(`/v1/admin/accounts/${encodeURIComponent(uid)}`, token, { signal }),
+    getDeletions: (token: string | null, cursor?: string, status = "", signal?: AbortSignal) =>
+      getPage<DeletionRow>("/v1/admin/deletion-requests", token, cursor, ["status", status], signal),
+    getSystem: (token: string | null, signal?: AbortSignal) =>
+      request<SystemInfo>("/v1/admin/system", token, { signal }),
+    getSupportTickets: (token: string | null, cursor?: string, status = "", signal?: AbortSignal) =>
+      getPage<SupportTicketItem>("/v1/admin/support", token, cursor, ["status", status], signal),
+    getSupportTicket: (token: string | null, ticketId: string, signal?: AbortSignal) =>
+      request<SupportTicketItem>(`/v1/admin/support/${encodeURIComponent(ticketId)}`, token, { signal }),
     updateSupportStatus: async (
       idToken: string | null,
       ticketId: string,
@@ -228,7 +291,8 @@ export function createAdminApiClient(
         body: { status, reason },
       });
     },
-    getAuditLogs: (idToken: string | null) => request<{ items: AuditEvent[] }>("/v1/admin/audit", idToken),
+    getAuditLogs: (token: string | null, cursor?: string, action = "", signal?: AbortSignal, from?: number, to?: number) =>
+      getPage<AuditEvent>("/v1/admin/audit", token, cursor, ["action", action], signal, { from, to }),
     updateBankMetadata: (
       idToken: string | null,
       bankId: string,

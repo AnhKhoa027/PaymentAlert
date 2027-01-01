@@ -44,6 +44,7 @@ const quietLogger = createSafeLogger({ env: "emulator", sink: () => {} });
 
 test("standalone returns a retryable service error when Firebase Auth is unavailable", async () => {
   const authVerifier = createFirebaseAuthVerifier({
+    async getUser() { throw new Error("Unexpected role lookup"); },
     async verifyIdToken() {
       throw Object.assign(new Error("Firebase Auth connection unavailable"), { code: "app/network-error" });
     },
@@ -82,6 +83,7 @@ test("standalone reports missing Firebase IAM permissions as a server error rath
     ["unknown", new Error("Synthetic unexpected verifier failure")],
   ]);
   const authVerifier = createFirebaseAuthVerifier({
+    async getUser() { throw new Error("Unexpected role lookup"); },
     async verifyIdToken(token) {
       throw errors.get(token);
     },

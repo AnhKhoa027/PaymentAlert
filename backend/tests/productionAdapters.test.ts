@@ -62,7 +62,7 @@ function createFakeFirestore(rejectAuditWrite = false, rejectHistoryWrite = fals
           };
         },
         orderBy(field) {
-          return { limit(count) {
+          return { async get() { return { docs: [...col.values()].map(makeSnap) }; }, limit(count) {
             return { async get() {
               return { docs: [...col.values()].sort((first, second) => Number(second[field]) - Number(first[field]))
                 .slice(0, count).map(makeSnap) };

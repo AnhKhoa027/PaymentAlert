@@ -66,6 +66,7 @@ test("only a super admin can inspect explicitly configured test accounts and the
     uid: "test-uid", createdAtMs: getNow(), hasTrial: true, state: "TRIAL_ACTIVE",
     validUntilMs: getNow() + TRIAL_DURATION_MS, revision: 1, source: "trial",
     trialStartedAtMs: getNow(), trialExpiresAtMs: getNow() + TRIAL_DURATION_MS, entitlementUpdatedAtMs: getNow(),
+    entitlementStartedAtMs: getNow(),
     history: [{ revision: 1, state: "TRIAL_ACTIVE", source: "trial", validUntilMs: getNow() + TRIAL_DURATION_MS,
       updatedAtMs: getNow() }],
   }] });
@@ -701,6 +702,54 @@ test("POST /v1/account/deletion-requests enforces recent re-authentication", asy
   assert.deepEqual(repeated.body, accepted.body);
   const deniedAfterRequest = await router({ method: "POST", path: "/v1/trial/activate", headers: {}, auth: freshAuth, requestId: "d4" });
   assert.equal(deniedAfterRequest.status, 403);
+});
+
+test("closed support tickets cannot be reopened or create another audit event", async () => {
+  const store = new InMemoryBackendStore();
+  const ticketId = "12345678-1234-1234-1234-123456789abc";
+  await store.createSupportTicket({
+    ticketId, uid: "synthetic-user", category: "legacy", message: "OTP 981236",
+    appVersion: "0.1.0", diagnosticConsent: false, status: "CLOSED", createdAtMs: 100,
+  });
+  const router = createApiRouter({
+    store, expectedPackageName: "vn.paymentalert.app", allowedProductIds: new Set(),
+    purchaseVerifier: { verifySubscription: async () => { throw new Error("Unused"); } },
+  });
+  const request = {
+    path: `/v1/admin/support/${ticketId}`, headers: {}, requestId: "synthetic",
+    auth: { uid: "synthetic-admin", role: "support_admin" as const, authTimeSeconds: 1 },
+  };
+  const rejected = await router({ ...request, method: "PATCH", body: { status: "OPEN", reason: "CORRECTION" } });
+  assert.equal(rejected.status, 409);
+  const detail = await router({ ...request, method: "GET" });
+  assert.equal(detail.status, 200);
+  assert.equal((detail.body as { status: string }).status, "CLOSED");
+  assert.ok(!JSON.stringify(detail.body).includes("981236"));
+  assert.equal((await store.listAuditEvents()).length, 0);
+});
+
+test("account pagination is bounded, role-gated and scoped to initialized accounts", async () => {
+  const store = new InMemoryBackendStore();
+  await store.readAccount("synthetic-a", 100, true);
+  await store.readAccount("synthetic-b", 200);
+  const router = createApiRouter({
+    store, expectedPackageName: "vn.paymentalert.app", allowedProductIds: new Set(),
+    purchaseVerifier: { verifySubscription: async () => { throw new Error("Unused"); } },
+  });
+  const request = { method: "GET", path: "/v1/admin/accounts?limit=1", headers: {}, requestId: "synthetic" };
+  assert.equal((await router(request)).status, 401);
+  assert.equal((await router({ ...request, auth: { uid: "analyst", role: "readonly_analyst", authTimeSeconds: 1 } })).status, 403);
+  const auth = { uid: "synthetic-admin", role: "super_admin" as const, authTimeSeconds: 1 };
+  const first = await router({ ...request, auth });
+  assert.equal(first.status, 200);
+  const page = first.body as { items: { uid: string }[]; nextCursor: string };
+  assert.deepEqual(page.items.map(row => row.uid), ["synthetic-a"]);
+  const second = await router({ ...request, auth, path: `${request.path}&cursor=${page.nextCursor}` });
+  assert.deepEqual(second.body, { items: [{ uid: "synthetic-b", createdAtMs: 200 }], nextCursor: null });
+  assert.equal((await router({ ...request, auth, path: `/v1/admin/audit?cursor=${page.nextCursor}` })).status, 400);
+  assert.equal((await router({ ...request, auth, path: "/v1/admin/accounts?limit=101" })).status, 400);
+  assert.equal((await router({ ...request, auth, path: "/v1/admin/accounts/%2F" })).status, 400);
+  assert.equal((await router({ ...request, auth, path: "/v1/admin/accounts/uninitialized" })).status, 404);
 });
 
 test("admin session reports only the role of the verified identity", async () => {

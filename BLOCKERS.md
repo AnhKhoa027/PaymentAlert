@@ -1,5 +1,15 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #29
+
+| Mã | Trạng thái | Phạm vi |
+| --- | --- | --- |
+| P29-01 | Chờ đối chiếu | PR #22 và `origin/main` từ xa chưa xác minh. Ref cục bộ chậm 40 commit. |
+| P29-02 | Gate Android bị chặn | Gradle ngoại tuyến thiếu Android Gradle Plugin `8.13.2`. Yêu cầu chạy tải phụ thuộc ngoài sandbox trả `approval request failed`. |
+| P29-03 | Cần duyệt trước khi công bố | Privacy, Terms, đầu mối hỗ trợ và liên kết phát hành của Landing. |
+
+B01–B03 tiếp tục theo dõi mẫu ngân hàng, nghiệm thu Firebase thật và Billing SDK thật, gồm các ca sau reconnect và khởi động lại tiến trình.
+
 ## Pipeline #28
 
 | Mã | Trạng thái | Phạm vi |

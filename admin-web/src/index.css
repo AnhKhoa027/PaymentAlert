@@ -1,3 +1,28 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer components {
+  .admin-shell { background: #faf9f5; color: #25312d; }
+  .admin-layout { display: grid; }
+  .admin-aside { padding: 1rem 1rem 0; }
+  .admin-nav { display: none; gap: .25rem; margin-top: .5rem; }
+  .admin-nav.is-open { display: grid; }
+  .admin-nav [aria-current="page"] { background: #0b6a5a; color: white; }
+  .admin-shell dt { font-weight: 600; }
+  .admin-shell button:disabled { opacity: .6; }
+  .admin-shell :focus-visible { outline: 3px solid #0b6a5a; outline-offset: 3px; }
+  @media (min-width: 64rem) {
+    .admin-layout { grid-template-columns: 15rem minmax(0, 1fr); }
+    .admin-aside { border-right: 1px solid #d9e1db; min-height: calc(100vh - 5rem); }
+    .admin-menu { display: none; }
+    .admin-nav { display: grid; }
+  }
+  .theme-dark { color-scheme: dark; background: #14211d; color: #edf4ef; }
+  .theme-dark .bg-white, .theme-dark .bg-slate-50, .theme-dark :is(select, input) { background-color: #20352e; }
+  .theme-dark :is(.text-slate-900, .text-slate-700, .text-slate-600, .text-slate-500) { color: #c7d6ce; }
+  .theme-dark .text-merchant { color: #84d8c6; }
+  .theme-dark :is(.border-slate-100, .border-slate-200, .border-slate-300, .admin-aside) { border-color: #536960; }
+  .theme-dark button:hover:not([aria-current="page"]) { background-color: #2d4940; }
+  .theme-dark :focus-visible { outline-color: #ffd36b; }
+}

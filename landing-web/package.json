@@ -10,6 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@firebase/app": "0.16.8",
+    "@firebase/auth": "1.13.12",
     "react": "19.0.0",
     "react-dom": "19.0.0"
   },
@@ -23,5 +25,8 @@
     "typescript": "5.7.2",
     "vite": "6.0.5",
     "vitest": "2.1.8"
+  },
+  "engines": {
+    "node": ">=24.12.0"
   }
 }
