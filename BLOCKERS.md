@@ -1,5 +1,9 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #31
+
+Audit npm registry, đối chiếu GitHub, Firebase Debug và các ca nghiệm thu liên module/thiết bị còn mở. B01–B03 tiếp tục ở trạng thái `EXTERNAL_BLOCKED`. [Ma trận RC](docs/RELEASE_BLOCKER_MATRIX.md).
+
 ## Pipeline #30
 
 B01, B02 và B03 tiếp tục ở trạng thái `EXTERNAL_BLOCKED`. B02 bao gồm HTTPS development, danh tính Firebase và E2E môi trường thật. [Ma trận chặn RC](docs/RELEASE_BLOCKER_MATRIX.md)

@@ -1,5 +1,11 @@
 # CHANGELOG.md
 
+## Pipeline #31
+
+- Nâng Vite, Vitest, React plugin và PostCSS cùng lockfile của hai Web. Kiểm thử trên Node 24.
+- Thêm Gradle preflight Firebase theo biến thể, làm rõ lỗi package, OAuth và signer. Chuẩn hóa thứ tự tham số Compose được lint kiểm tra.
+- Mở rộng nghiệm thu trình duyệt với tài khoản, ticket tổng hợp, audit, lỗi và retry của worker xóa. Bổ sung hồ sơ cấu hình, vận hành, sao lưu và rollback.
+
 ## Pipeline #30
 
 - Admin có bộ lọc trạng thái tài khoản, trial, quyền sử dụng, xóa tài khoản và ngày tạo. Kết quả tìm email hoặc UID áp dụng cùng bộ lọc phía server.

@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #31
+
+`PARTIALLY_COMPLETE_BLOCKED`. Build và unit hai Web chạy trên Node 24. Đã nâng toolchain Web, giảm warning lint Android và kiểm chứng Auth/Firestore trên Emulator. [Nghiệm thu #31](docs/PIPELINE_31_ACCEPTANCE.md). B01–B03 tiếp tục mở.
+
 ## Pipeline #30
 
 `PARTIALLY_COMPLETE_BLOCKED`. Pipeline #30 tiếp tục từ `692c12c8cdabe55f16dbbe4349b75016959c0ec1`. Bộ lọc tài khoản, audit và trang 404 đã được triển khai. Android Auth Emulator đã đăng nhập và cấp quyền dùng thử 7 ngày qua Backend và Firestore trên AVD. B01–B03 còn mở. [Hồ sơ nghiệm thu](docs/PIPELINE_30_ACCEPTANCE.md)

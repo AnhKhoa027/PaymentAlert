@@ -1,5 +1,12 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #31
+
+- [x] Đối chiếu đủ 27 tệp và tree #30 ở baseline cục bộ.
+- [x] Build và unit Node 24 cho cả hai Web, browser tích hợp Emulator, preflight Firebase Android, báo cáo lint và hồ sơ triển khai.
+- [ ] Đối chiếu PR/bản vá #30, truy vấn audit và hoàn tất các ca liên module/trợ năng còn mở.
+- [ ] Hoàn tất B01–B03 theo [ma trận blocker](docs/RELEASE_BLOCKER_MATRIX.md).
+
 ## Pipeline #30
 
 | Hạng mục | Trạng thái |

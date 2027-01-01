@@ -172,7 +172,7 @@ internal fun SpeechSettings(state: MainUiState, viewModel: MainViewModel, onBack
                     }
                     HorizontalDivider(color = colors.outlineVariant)
                     Box(Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 12.dp)) {
-                        PrimaryButton("Lưu cài đặt", save, preview != null, Icons.Outlined.Check)
+                        PrimaryButton("Lưu cài đặt", save, enabled = preview != null, icon = Icons.Outlined.Check)
                     }
                 }
                 SpeechPage.TEMPLATES -> {
@@ -270,12 +270,12 @@ internal fun SpeechSettings(state: MainUiState, viewModel: MainViewModel, onBack
                                 fontWeight = FontWeight.Bold,
                                 color = colors.onSurface,
                             )
-                            PaSoftButton("Nghe thử", speak, preview != null && state.ttsStatus.vietnameseAvailable, Icons.Outlined.PlayArrow)
+                            PaSoftButton("Nghe thử", speak, enabled = preview != null && state.ttsStatus.vietnameseAvailable, icon = Icons.Outlined.PlayArrow)
                         }
                     }
                     HorizontalDivider(color = colors.outlineVariant)
                     Box(Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 12.dp)) {
-                        PrimaryButton("Lưu mẫu câu", save, preview != null, Icons.Outlined.Check)
+                        PrimaryButton("Lưu mẫu câu", save, enabled = preview != null, icon = Icons.Outlined.Check)
                     }
                 }
                 SpeechPage.CUSTOM -> {
@@ -343,7 +343,7 @@ internal fun SpeechSettings(state: MainUiState, viewModel: MainViewModel, onBack
                         Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        PrimaryButton("Lưu mẫu câu", save, preview != null, Icons.Outlined.Check)
+                        PrimaryButton("Lưu mẫu câu", save, enabled = preview != null, icon = Icons.Outlined.Check)
                         TextButton(
                             onClick = {
                                 before = AnnouncementFormatter.DEFAULT_TEMPLATE.substringBefore(Templates.AMOUNT)
