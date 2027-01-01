@@ -1,5 +1,16 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #29
+
+| Yêu cầu | Bằng chứng |
+| --- | --- |
+| Login, phiên khôi phục, thu hồi vai trò | `admin-web/tests/firebaseSession.test.ts`, `backend/tests/runtimeConfig.test.ts`, `authEmulator.integration.mjs` |
+| RBAC, tài khoản và phân trang | [Ma trận quyền](docs/ADMIN_PERMISSION_MATRIX.md), `backend.test.ts`, `standalone.test.ts` |
+| Quyền thuê bao và xóa | State machine #28, lịch sử revision, worker và luồng tự phục vụ với fixture Emulator |
+| Ticket, audit và dữ liệu được phép | [Kiểm tra bảo mật](docs/WEB_SECURITY_VALIDATION.md), `backend.test.ts`, Firestore Rules |
+| Landing, nguồn và nội dung | `landing-web/tests/content.test.ts`, [Hướng dẫn Landing](docs/LANDING_WEB_GUIDE.md) |
+| Giao diện và gate | [Nghiệm thu Web](docs/WEB_UI_ACCEPTANCE.md), [Kết quả chạy](docs/TEST_RESULTS.md) |
+
 ## Pipeline #28
 
 | Yêu cầu | Bằng chứng |

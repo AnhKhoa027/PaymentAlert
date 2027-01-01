@@ -212,6 +212,7 @@ test("createSafeLogger outputs strict allowlisted JSON without leaking query str
 test("createFirebaseAuthVerifier checks revocation, drops unknown roles, and only rejects confirmed invalid sessions", async () => {
   const checkedArgs: Array<{ token: string; checkRevoked?: boolean }> = [];
   const verifier = createFirebaseAuthVerifier({
+    async getUser() { throw new Error("Unexpected role lookup"); },
     async verifyIdToken(token: string, checkRevoked?: boolean) {
       checkedArgs.push({ token, checkRevoked });
       if (token === "revoked") {
@@ -266,6 +267,27 @@ test("createFirebaseAuthVerifier checks revocation, drops unknown roles, and onl
   assert.ok(checkedArgs.every((entry) => entry.checkRevoked === true));
 });
 
+test("admin authorization invalidates a stale role and fails closed when current claims cannot be read", async () => {
+  let currentRole: string | undefined = "super_admin";
+  const verifier = createFirebaseAuthVerifier({
+    async verifyIdToken() {
+      return { uid: "synthetic-admin", role: "super_admin", auth_time: 1_700_000_000 } as never;
+    },
+    async getUser(uid) {
+      assert.equal(uid, "synthetic-admin");
+      if (currentRole === "unavailable") throw new Error("unavailable");
+      return { customClaims: { role: currentRole } } as never;
+    },
+  });
+  assert.equal((await verifier.verifyBearerToken("synthetic", true))?.role, "super_admin");
+  currentRole = "support_admin";
+  assert.equal((await verifier.verifyBearerToken("synthetic", true))?.role, undefined);
+  currentRole = undefined;
+  assert.equal((await verifier.verifyBearerToken("synthetic", true))?.role, undefined);
+  currentRole = "unavailable";
+  await assert.rejects(verifier.verifyBearerToken("synthetic", true), AuthServiceUnavailableError);
+});
+
 test("createFirebaseAuthVerifier rejects invalid or Firestore-reserved UID claims", async () => {
   const invalidUids = new Map<string, unknown>([
     ["empty", ""],
@@ -281,6 +303,7 @@ test("createFirebaseAuthVerifier rejects invalid or Firestore-reserved UID claim
     async verifyIdToken(token: string) {
       return { uid: invalidUids.get(token), auth_time: 1_700_000_000 } as never;
     },
+    async getUser() { throw new Error("Unexpected role lookup"); },
   });
 
   for (const token of invalidUids.keys()) {

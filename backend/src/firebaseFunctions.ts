@@ -17,6 +17,7 @@ import { createSafeLogger } from "./logger.js";
 import { GooglePlayDeveloperApiVerifier } from "./playVerifier.js";
 import {
   createFirebaseAuthVerifier,
+  createAdminIdentityDirectory,
   parseAllowedWebOrigins,
   parseCsvSet,
 } from "./runtimeConfig.js";
@@ -35,6 +36,8 @@ function dependencies(): RouterDependencies {
   const allowedProductIds = parseCsvSet(products.value());
   return {
     store: new FirestoreBackendStore(getFirestore()),
+    environment: process.env.FUNCTIONS_EMULATOR === "true" ? "emulator" : "functions",
+    adminIdentities: createAdminIdentityDirectory(getAuth()),
     purchaseVerifier: new GooglePlayDeveloperApiVerifier({
       getAccessToken: async () => (await playAuth.getAccessToken()) ?? "",
     }),

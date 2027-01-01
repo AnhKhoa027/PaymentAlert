@@ -35,6 +35,7 @@ export interface ApiRequest {
   path: string;
   headers: Record<string, string | undefined>;
   body?: unknown;
+  query?: URLSearchParams;
   auth?: AuthContext | null;
   requestId: string;
 }
@@ -104,6 +105,11 @@ export interface BankMetadata {
   updatedAtMs: number;
 }
 
+export function canUpdateBankStatus(current: ParserStatus, next: ParserStatus): boolean {
+  return current === next || (current !== "DISABLED" &&
+    (next === "DISABLED" || next === "TEMPORARILY_UNSUPPORTED"));
+}
+
 export interface PublicConfig {
   minSupportedVersionCode: number;
   latestVersionCode: number;
@@ -123,6 +129,13 @@ export interface SupportTicket {
   diagnosticConsent: boolean;
   status: "OPEN" | "IN_REVIEW" | "CLOSED";
   createdAtMs: number;
+  updatedAtMs?: number;
+}
+
+export function canUpdateSupportStatus(current: SupportTicket["status"], next: SupportTicket["status"]): boolean {
+  return current === next ||
+    (current === "OPEN" && (next === "IN_REVIEW" || next === "CLOSED")) ||
+    (current === "IN_REVIEW" && next === "CLOSED");
 }
 
 export type DeletionRequest = {
@@ -130,7 +143,25 @@ export type DeletionRequest = {
   requestedAtMs: number;
   reauthenticatedAtSec: number;
   status: "PENDING" | "PROCESSING";
+  lastErrorAtMs?: number;
 } | { status: "COMPLETED" };
+
+export interface AdminPageQuery {
+  limit: number;
+  after?: string;
+  afterTime?: number;
+  chronological?: boolean;
+  from?: number;
+  to?: number;
+  filter?: { field: "status" | "action"; value: string };
+}
+
+export interface AdminRecord {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+export type AdminCollection = "users" | "support" | "adminAudit" | "deletionRequests";
 
 export class AccountDeletionRequestedError extends Error {}
 
@@ -143,6 +174,7 @@ export interface AdminAuditEvent {
   targetId: string;
   reason: string;
   createdAtMs: number;
+  correlationId?: string;
 }
 
 export interface VerifiedPurchaseResult {
@@ -182,7 +214,20 @@ export interface AccountRead extends EntitlementRead {
   trial: Pick<TrialRecord, "activatedAtMs" | "expiresAtMs"> | null;
 }
 
+export interface AdminIdentity {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  disabled: boolean;
+}
+
+export interface AdminIdentityDirectory {
+  byUid(uid: string): Promise<AdminIdentity | null>;
+  byEmail(email: string): Promise<AdminIdentity | null>;
+}
+
 export interface BackendStore {
+  listAdminRecords(collection: AdminCollection, query: AdminPageQuery): Promise<AdminRecord[]>;
   readEntitlement(uid: string): Promise<EntitlementRead>;
   readAccount(uid: string, initializeAtMs?: number, autoTrial?: boolean): Promise<AccountRead | null>;
   getTrial(uid: string): Promise<TrialRecord | null>;
@@ -201,10 +246,11 @@ export interface BackendStore {
     entitlement: EntitlementRecord | null;
   }>;
   getPublicConfig(): Promise<PublicConfig>;
-  updateBankMetadata(patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, audit: AdminAuditEvent): Promise<BankMetadata | null>;
+  updateBankMetadata(patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>, audit: AdminAuditEvent): Promise<BankMetadata | "conflict" | null>;
   createSupportTicket(ticket: SupportTicket): Promise<SupportTicket>;
   listSupportTickets(): Promise<SupportTicket[]>;
-  updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent): Promise<SupportTicket | null>;
+  getSupportTicket(ticketId: string): Promise<SupportTicket | null>;
+  updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent): Promise<SupportTicket | "conflict" | null>;
   getDeletionRequest(uid: string): Promise<DeletionRequest | null>;
   saveDeletionRequestIfAbsent(req: Exclude<DeletionRequest, { status: "COMPLETED" }>): Promise<DeletionRequest>;
   listAuditEvents(): Promise<AdminAuditEvent[]>;

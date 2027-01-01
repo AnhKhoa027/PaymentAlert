@@ -17,10 +17,11 @@ import { UnconfiguredPlayPurchaseVerifier } from "./memoryStore.js";
 import { createRateLimiter } from "./rateLimiter.js";
 import {
   createFirebaseAuthVerifier,
+  createAdminIdentityDirectory,
   loadRuntimeConfig,
   type RuntimeConfig,
 } from "./runtimeConfig.js";
-import type { BackendStore, PurchaseVerifier } from "./types.js";
+import type { AdminIdentityDirectory, BackendStore, PurchaseVerifier } from "./types.js";
 import { errorResponse } from "./validation.js";
 
 export type ServerLifecycleState = "starting" | "ready" | "stopping";
@@ -36,6 +37,7 @@ export interface StandaloneServerOptions {
   initialState?: ServerLifecycleState;
   onCleanup?: () => Promise<void>;
   checkReadiness?: () => Promise<void>;
+  adminIdentities?: AdminIdentityDirectory;
 }
 
 export interface StandaloneServerHandle {
@@ -180,6 +182,9 @@ export function createStandaloneServer(options: StandaloneServerOptions): Standa
   const capabilities = { privilegedWrites: true, accountDeletionQueue: config.accountDeletionQueue };
   const apiHandler = createHttpHandler({
     store: options.store,
+    environment: config.env,
+    readiness: options.checkReadiness ? checkReadiness : undefined,
+    adminIdentities: options.adminIdentities,
     purchaseVerifier: options.purchaseVerifier ?? new UnconfiguredPlayPurchaseVerifier(),
     expectedPackageName: config.expectedPackageName,
     allowedProductIds: config.allowedProductIds,
@@ -389,6 +394,7 @@ async function runMain(): Promise<void> {
     config,
     store,
     authVerifier: createFirebaseAuthVerifier(auth),
+    adminIdentities: createAdminIdentityDirectory(auth),
     logger,
     initialState: "starting",
     checkReadiness: async () => {
