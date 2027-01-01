@@ -155,6 +155,10 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     assert.deepEqual((await testAccounts.json()).items, [{
       uid: user.uid, createdAtMs: a.createdAtMs, hasTrial: true, state: "TRIAL_ACTIVE",
       validUntilMs: originalTrial.expiresAtMs, revision: a.entitlement.revision,
+      source: "trial", trialStartedAtMs: originalTrial.activatedAtMs, trialExpiresAtMs: originalTrial.expiresAtMs,
+      entitlementUpdatedAtMs: originalTrial.activatedAtMs,
+      history: [{ revision: a.entitlement.revision, state: "TRIAL_ACTIVE", source: "trial",
+        validUntilMs: originalTrial.expiresAtMs, updatedAtMs: originalTrial.activatedAtMs }],
     }]);
 
     // Safe support ticket persists to Firestore Emulator

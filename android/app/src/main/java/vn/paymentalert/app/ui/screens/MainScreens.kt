@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -755,6 +757,7 @@ fun SubscriptionScreen(
     var paymentInfo by rememberSaveable { mutableStateOf(false) }
 
     val syncing = state.backendReading?.status == DiagnosticStatus.CHECKING
+    val compactPlan = isCompactWidth() || LocalDensity.current.fontScale >= 1.3f
     val manageSubscription = state.entitlementState in setOf(
         EntitlementState.SUBSCRIPTION_ACTIVE, EntitlementState.SUBSCRIPTION_GRACE_PERIOD,
         EntitlementState.SUBSCRIPTION_PENDING, EntitlementState.SUBSCRIPTION_ON_HOLD,
@@ -927,17 +930,19 @@ fun SubscriptionScreen(
                     color = colors.onSurfaceVariant,
                 )
                 PaTrialTicket {
-                    Row(
-                        Modifier.fillMaxWidth(),
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text("Gói hiện tại", fontSize = 12.sp, color = colors.onSurfaceVariant)
                         PaBadge(
                             label = if (state.entitlementActive) "Đã xác minh" else state.entitlementStatusLabel,
                             tone = if (state.entitlementActive) PaBadgeTone.GREEN else PaBadgeTone.AMBER,
+                            maxLines = if (compactPlan) 3 else 1,
                         )
                     }
+                    Text(state.planStatusLabel, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
                     if (state.entitlementActive && state.entitlementDaysRemaining != null) {
                         Text(
                             buildAnnotatedString {
@@ -953,8 +958,11 @@ fun SubscriptionScreen(
                             fraction = (state.entitlementDaysRemaining / 30f).coerceIn(0.15f, 1f),
                             fillColor = paColors.accentGreen,
                         )
-                    } else {
-                        Text(state.planStatusLabel, style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
+                    }
+                    if (state.entitlementState != EntitlementState.ENTITLEMENT_UNKNOWN) {
+                        val entitlement = state.prefs.entitlement
+                        val started = entitlement.trialStartedAtUtcMs ?: entitlement.subscriptionStartedAtUtcMs
+                        started?.let { Text("Bắt đầu ${CurrencyFormat.formatTimeVn(it)}", fontSize = 12.sp, color = colors.onSurfaceVariant) }
                     }
                     state.currentPlanExpiry?.let {
                         Text("Có hiệu lực đến $it", fontSize = 12.sp, color = colors.onSurfaceVariant)
@@ -982,7 +990,9 @@ fun SubscriptionScreen(
                                 Column(Modifier.padding(vertical = 4.dp)) {
                                     PaListRow(
                                         title = label,
-                                        subtitle = product?.formattedPrice ?: "Chưa có giá từ Google Play",
+                                        subtitle = product?.formattedPrice ?: if (compactPlan) {
+                                            "Chưa khả dụng · Chưa có giá từ Google Play"
+                                        } else "Chưa có giá từ Google Play",
                                         leading = {
                                             PaIconTile(
                                                 if (period == "P1M") Icons.Outlined.Wallet else Icons.Outlined.CalendarToday,
@@ -990,7 +1000,7 @@ fun SubscriptionScreen(
                                             )
                                         },
                                         trailing = {
-                                            if (product == null) PaBadge("Chưa khả dụng", tone = PaBadgeTone.GRAY)
+                                            if (product == null && !compactPlan) PaBadge("Chưa khả dụng", tone = PaBadgeTone.GRAY)
                                         },
                                     )
                                     if (signedIn && activity != null && product != null) {
@@ -1018,6 +1028,12 @@ fun SubscriptionScreen(
                     }
                 }
                 PaNotice("Quyền sử dụng và giá chỉ hiển thị khi được xác minh.")
+                if (state.deviceDiagnostics.online == false) {
+                    PaNotice("Bạn đang ngoại tuyến. Kết nối Internet để cập nhật hoặc khôi phục gói.")
+                }
+                state.billingMessage?.takeUnless {
+                    it == "Đang tải giá từ Google Play…" || it == "Đang kết nối Google Play…"
+                }?.let { PaNotice(it) }
                 if (!signedIn && activity != null) {
                     PrimaryButton(
                         label = if (signInBusy) "Đang đăng nhập…" else signInActionLabel(context),
@@ -1025,7 +1041,11 @@ fun SubscriptionScreen(
                         enabled = !signInBusy,
                     )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     TextButton(onClick = viewModel::restorePurchases, enabled = signedIn) {
                         Text("Khôi phục giao dịch", color = paColors.accentGreen)
                     }

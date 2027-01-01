@@ -13,10 +13,11 @@ import {
   type HttpOutgoingResponse,
 } from "../src/index.js";
 
-function createFakeFirestore(rejectAuditWrite = false) {
+function createFakeFirestore(rejectAuditWrite = false, rejectHistoryWrite = false) {
   const collections = new Map<string, Map<string, Record<string, unknown>>>();
   const touchedCollections = new Set<string>();
   const auditRefs = new WeakSet<object>();
+  const historyRefs = new WeakSet<object>();
 
   function getCol(path: string) {
     touchedCollections.add(path);
@@ -47,6 +48,7 @@ function createFakeFirestore(rejectAuditWrite = false) {
             },
           };
           if (path === "adminAudit") auditRefs.add(ref);
+          if (path.endsWith("/changes")) historyRefs.add(ref);
           return ref;
         },
         async get() {
@@ -59,6 +61,14 @@ function createFakeFirestore(rejectAuditWrite = false) {
             },
           };
         },
+        orderBy(field) {
+          return { limit(count) {
+            return { async get() {
+              return { docs: [...col.values()].sort((first, second) => Number(second[field]) - Number(first[field]))
+                .slice(0, count).map(makeSnap) };
+            } };
+          } };
+        },
       };
     },
     async runTransaction(fn) {
@@ -69,6 +79,7 @@ function createFakeFirestore(rejectAuditWrite = false) {
         },
         set(ref, data, options) {
           if (rejectAuditWrite && auditRefs.has(ref)) throw new Error("Audit write failed");
+          if (rejectHistoryWrite && historyRefs.has(ref)) throw new Error("History write failed");
           writes.push(() => {
             void ref.set(data, options);
           });
@@ -119,14 +130,31 @@ test("FirestoreBackendStore keeps trials idempotent via transaction and never to
   });
   assert.equal(first.granted, true);
   assert.equal(second.alreadyActivated, true);
-  assert.equal(second.trial.expiresAtMs, first.trial.expiresAtMs);
+  assert.equal(second.trial?.expiresAtMs, first.trial.expiresAtMs);
   assert.equal(second.entitlement.state, "TRIAL_EXPIRED");
   assert.equal((await store.getEntitlement("u1"))?.validUntilMs, first.trial.expiresAtMs);
+  assert.deepEqual(await store.listEntitlementChanges("u1"), [{
+    revision: 1, state: "TRIAL_ACTIVE", source: "trial", validUntilMs: 2000, updatedAtMs: 1000,
+  }]);
 
   const stats = await store.getOverviewStats();
   assert.equal(stats.totalTrials, 1);
   assert.ok(!touchedCollections.has("transactions"));
   assert.ok(!touchedCollections.has("rawNotifications"));
+});
+
+test("Firestore rolls back purchase and entitlement when the revision write fails", async () => {
+  const { db } = createFakeFirestore(false, true);
+  const store = new FirestoreBackendStore(db);
+  const uid = "synthetic-rollback";
+  const purchaseTokenHash = "synthetic-rollback-purchase";
+  await assert.rejects(store.applyPurchaseEvent({
+    uid, purchaseTokenHash, productId: "paymentalert_monthly", packageName: "vn.paymentalert.app",
+    state: "SUBSCRIPTION_ACTIVE", validUntilMs: 5000, acknowledged: true, lastEventTimeMs: 1000, updatedAtMs: 1000,
+  }, true), /History write failed/);
+  assert.equal(await store.getPurchase(purchaseTokenHash), null);
+  assert.equal(await store.getEntitlement(uid), null);
+  assert.deepEqual(await store.listEntitlementChanges(uid), []);
 });
 
 test("admin bank metadata stays unchanged when its audit write fails", async () => {
@@ -150,7 +178,7 @@ test("admin bank metadata stays unchanged when its audit write fails", async () 
   assert.equal((await store.getPublicConfig()).banks.find(bank => bank.bankId === "mbbank")?.status, "EXPERIMENTAL");
 });
 
-test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges active purchase, and fails closed", async () => {
+test("GooglePlayDeveloperApiVerifier reads subscriptionsv2 and acknowledges only when explicitly requested", async () => {
   const calls: Array<{ url: string; method: string }> = [];
   const verifier = new GooglePlayDeveloperApiVerifier({
     getAccessToken: async () => "ya29.fake-access-token",
@@ -166,6 +194,7 @@ test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges activ
         json: async () => ({
           subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
           acknowledgementState: "ACKNOWLEDGEMENT_STATE_PENDING",
+          startTime: "2023-11-01T00:00:00Z",
           linkedPurchaseToken: "synthetic-previous-purchase",
           lineItems: [
             {
@@ -186,12 +215,17 @@ test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges activ
   });
   assert.equal(ok.valid, true);
   assert.equal(ok.state, "SUBSCRIPTION_ACTIVE");
-  assert.equal(ok.acknowledged, true);
+  assert.equal(ok.acknowledged, false);
+  assert.equal(ok.startedAtMs, Date.UTC(2023, 10, 1));
   assert.match(ok.linkedPurchaseTokenHash ?? "", /^[a-f0-9]{64}$/);
   assert.ok(!JSON.stringify(ok).includes("synthetic-previous-purchase"));
   assert.equal(ok.eventTimeMs, 1_700_000_000_000);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 1);
   assert.ok(calls[0]!.url.includes("purchases/subscriptionsv2/tokens/tok_abc123456789"));
+  await verifier.acknowledgeSubscription({
+    purchaseToken: "tok_abc123456789", productId: "paymentalert_monthly", packageName: "vn.paymentalert.app",
+  });
+  assert.equal(calls.length, 2);
   assert.ok(calls[1]!.url.includes(":acknowledge"));
 
   // Fail closed when Play API returns error
@@ -210,7 +244,7 @@ test("GooglePlayDeveloperApiVerifier queries subscriptionsv2, acknowledges activ
   assert.equal(mapPlaySubscriptionState("SUBSCRIPTION_STATE_IN_GRACE_PERIOD"), "SUBSCRIPTION_GRACE_PERIOD");
 });
 
-test("active purchases are not accepted when Play acknowledgement fails", async () => {
+test("the explicit Play acknowledgement call reports an upstream failure", async () => {
   const verifier = new GooglePlayDeveloperApiVerifier({
     getAccessToken: async () => "synthetic-access-token",
     fetchImpl: async (_url, init) => init?.method === "POST"
@@ -221,7 +255,7 @@ test("active purchases are not accepted when Play acknowledgement fails", async 
         lineItems: [{ productId: "paymentalert_monthly", expiryTime: "2027-01-19T00:00:00Z" }],
       }) },
   });
-  await assert.rejects(verifier.verifySubscription({ purchaseToken: "synthetic-purchase-token",
+  await assert.rejects(verifier.acknowledgeSubscription({ purchaseToken: "synthetic-purchase-token",
     productId: "paymentalert_monthly", packageName: "vn.paymentalert.app" }), /acknowledgement/);
 });
 

@@ -1,5 +1,14 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #28
+
+- [x] Trial 7 ngày theo giờ server, giữ quyền đã mua và quyền thu hồi.
+- [x] Verify và Restore dùng cùng API, xử lý terminal revocation, RTDN và retry xác nhận Play.
+- [x] Gắn callback Billing với phiên, bổ sung trạng thái Plus, metadata và lịch sử revision tài khoản thử cho Admin.
+- [x] Kiểm bố cục Plus ở chế độ xem trước trên AVD API 36, Light/Dark Mode, 320dp và font 130%/200%.
+- [ ] Kiểm đủ vòng đời Billing SDK sau process restart và kết nối lại Play.
+- [ ] Nghiệm thu Play sandbox theo B03.
+
 ## Pipeline #27
 
 - [x] Đối chiếu baseline cục bộ #24 và #26, ghi nhận giới hạn nguồn #25 và GitHub.

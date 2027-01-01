@@ -13,8 +13,8 @@ Không trả về stack trace hay thông tin nhạy cảm.
 
 ## Endpoint người dùng
 - `GET /v1/entitlement` (Firebase ID token) → trả trạng thái entitlement hiện tại, `validUntil`, `offlineCacheMaxAgeSec`, `serverTimeMs`.
-- `POST /v1/trial/activate` (Firebase ID token) → kích hoạt dùng thử 7 ngày một lần duy nhất trên mỗi tài khoản (idempotent, dùng thời gian server).
-- `POST /v1/purchases/verify` (Firebase ID token, body: `{ purchaseToken, productId, packageName }`) → xác minh purchase token phía server qua Google Play Developer API, kiểm tra idempotency, đánh dấu acknowledge khi hợp lệ và cập nhật `entitlements/{uid}`.
+- `POST /v1/trial/activate` (Firebase ID token) → cấp trial 604800000 ms theo giờ server một lần mỗi UID. Trả `trial: null` nếu UID có entitlement và chưa từng được cấp trial.
+- `POST /v1/purchases/verify` (Firebase ID token, body `{ purchaseToken, productId, packageName }`) phục vụ cả mua và khôi phục. `verified: true` xác nhận bản đọc Play hợp lệ. Client quyết định theo `entitlement` có UID, revision, trạng thái, `validUntilMs`, `offlineCacheMaxAgeSec` và `serverTimeMs` ở cấp gốc. `startedAtMs` có khi Play cung cấp ngày bắt đầu. Backend xác nhận giao dịch với Play sau khi ghi purchase hợp lệ. HTTP 409 khi token đã gắn UID khác.
 - `POST /v1/rtdn` (Pub/Sub push đã xác thực) → xử lý sự kiện Google Play Real-time Developer Notifications, chống trùng và chống sự kiện cũ ghi đè sự kiện mới.
 - `GET /v1/config` (công khai) → trả metadata ngân hàng, phiên bản tối thiểu, feature flags, không chứa bí mật.
 - `POST /v1/support` (Firebase ID token, body gồm `category`, `message`, `appVersion`, `diagnosticConsent`) chỉ chấp nhận cặp chủ đề và nhãn hỗ trợ cố định. Client có thể gửi `Idempotency-Key` gồm 16–128 ký tự ASCII `[A-Za-z0-9_-]`. Gửi lại cùng UID và nội dung trả biên nhận tạo ban đầu. Dùng lại khóa cho nội dung khác trả `409`.
@@ -31,4 +31,4 @@ Không trả về stack trace hay thông tin nhạy cảm.
 - Không có endpoint nào truy xuất lịch sử giao dịch ngân hàng hoặc thông báo thô của người bán.
 ## Pipeline #20 · API tài khoản thử
 
-`GET /v1/admin/test-accounts` chỉ có trên standalone development/emulator khi `PAYMENTALERT_DEV_TEST_UIDS` chứa các UID tổng hợp đã được cấp phép. Yêu cầu Firebase bearer token còn hiệu lực với vai trò `super_admin`. HTTP 200 trả `items` với `uid`, `createdAtMs`, `hasTrial`, `state`, `validUntilMs` và `revision` của tài khoản đã khởi tạo. HTTP 401/403 khi không đạt xác thực/phân quyền và 404 khi route chưa bật. Tài khoản đang xóa được bỏ khỏi kết quả.
+`GET /v1/admin/test-accounts` chỉ có trên standalone development/emulator khi `PAYMENTALERT_DEV_TEST_UIDS` chứa các UID tổng hợp đã được cấp phép. Yêu cầu Firebase bearer token còn hiệu lực với vai trò `super_admin`. HTTP 200 trả `items` với `uid`, `createdAtMs`, `hasTrial`, `state`, `validUntilMs`, `revision`, `source`, `trialStartedAtMs`, `trialExpiresAtMs`, `entitlementUpdatedAtMs` và `history` (tối đa 10 revision theo thứ tự mới nhất). HTTP 401/403 khi thiếu xác thực/phân quyền và 404 khi route chưa bật. Tài khoản đang xóa được bỏ khỏi kết quả.

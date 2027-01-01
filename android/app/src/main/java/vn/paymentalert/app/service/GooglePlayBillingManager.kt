@@ -16,6 +16,8 @@ import com.android.billingclient.api.QueryPurchasesParams
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import vn.paymentalert.app.data.remote.AccountIdentity
+import java.security.MessageDigest
 
 data class SubscriptionProductUi(
     val productId: String,
@@ -25,6 +27,28 @@ data class SubscriptionProductUi(
     val basePlanId: String,
 )
 
+internal fun playAccountId(uid: String): String = MessageDigest.getInstance("SHA-256")
+    .digest(uid.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+internal data class BillingPurchaseFlow(val account: AccountIdentity, val productId: String)
+internal data class BillingStatus(val text: String, val account: AccountIdentity? = null)
+
+internal fun billingCallbackAccount(
+    launched: BillingPurchaseFlow?,
+    pending: AccountIdentity?,
+    obfuscatedAccountId: String?,
+    productIds: Set<String>,
+): AccountIdentity? {
+    if (pending != null) return pending.takeIf { playAccountId(it.uid) == obfuscatedAccountId }
+    return launched?.takeIf {
+        it.productId in productIds && playAccountId(it.account.uid) == obfuscatedAccountId
+    }?.account
+}
+
+// Play Billing exposes the product IDs on Purchase through this compatibility accessor.
+@Suppress("DEPRECATION")
+private fun Purchase.subscriptionProductIds(): Set<String> = products.toSet()
+
 /**
  * Direct Google Play Billing Library 9.2.1 manager.
  * - Always displays prices coming from Play Billing [ProductDetails], NEVER hardcoded values.
@@ -32,16 +56,17 @@ data class SubscriptionProductUi(
  * - NEVER grants permanent entitlements on the client: purchase tokens are always forwarded
  *   to backend `POST /v1/purchases/verify` for server-side verification.
  */
-class GooglePlayBillingManager(
+class GooglePlayBillingManager internal constructor(
     context: Context,
+    private val currentAccount: () -> AccountIdentity?,
     private val productPeriods: Map<String, String> = mapOf("paymentalert_monthly" to "P1M", "paymentalert_annual" to "P1Y"),
-    private val onPurchaseTokenReadyForServerVerification: (purchaseToken: String, productId: String) -> Unit = { _, _ -> },
+    private val onPurchaseTokenReadyForServerVerification: (AccountIdentity, purchaseToken: String, productId: String) -> Unit,
 ) {
     private val _products = MutableStateFlow<List<SubscriptionProductUi>>(emptyList())
     val products: StateFlow<List<SubscriptionProductUi>> = _products.asStateFlow()
 
-    private val _statusMessage = MutableStateFlow<String?>(null)
-    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+    private val _statusMessage = MutableStateFlow<BillingStatus?>(null)
+    internal val statusMessage: StateFlow<BillingStatus?> = _statusMessage.asStateFlow()
 
     private data class PlayOffer(val details: ProductDetails, val token: String, val ui: SubscriptionProductUi)
     @Volatile private var offersById = emptyMap<String, PlayOffer>()
@@ -49,16 +74,35 @@ class GooglePlayBillingManager(
     private var catalogGeneration = 0L
     private val connectionLock = Any()
     private val connectedActions = mutableListOf<() -> Unit>()
+    private var purchaseFlow: BillingPurchaseFlow? = null
+    private val pendingAccounts = mutableMapOf<String, AccountIdentity>()
+    private var connectionGeneration = 0L
 
     private val appContext = context.applicationContext
-    @Volatile private var billingClient = createBillingClient()
+    @Volatile private var billingClient = createBillingClient(connectionGeneration)
 
-    private fun createBillingClient(): BillingClient = BillingClient.newBuilder(appContext)
+    private fun createBillingClient(generation: Long): BillingClient = BillingClient.newBuilder(appContext)
         .setListener { billingResult, purchases ->
-            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && purchases != null) {
-                forwardPurchasesForVerification(purchases)
-            } else if (billingResult.responseCode != BillingClient.BillingResponseCode.USER_CANCELED) {
-                _statusMessage.value = "Không thể hoàn tất giao dịch Google Play (mã ${billingResult.responseCode})."
+            handler.post {
+                if (connectionGeneration != generation) return@post
+                val flow = purchaseFlow
+                if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && !purchases.isNullOrEmpty()) {
+                    val bySession = purchases.groupBy { purchase ->
+                        val pending = pendingAccounts[purchase.purchaseToken]
+                        val account = billingCallbackAccount(
+                            flow, pending, purchase.accountIdentifiers?.obfuscatedAccountId, purchase.subscriptionProductIds(),
+                        )
+                        if (account != null && pending == null) purchaseFlow = null
+                        account
+                    }
+                    val active = currentAccount() ?: return@post
+                    bySession[active]?.let { forwardPurchasesForVerification(active, it) }
+                } else {
+                    val account = flow?.account ?: return@post
+                    purchaseFlow = null
+                    if (currentAccount() != account || billingResult.responseCode == BillingClient.BillingResponseCode.USER_CANCELED) return@post
+                    _statusMessage.value = BillingStatus("Không thể hoàn tất giao dịch Google Play. Vui lòng thử lại.", account)
+                }
             }
         }
         .enablePendingPurchases(
@@ -70,17 +114,17 @@ class GooglePlayBillingManager(
         val generation = ++catalogGeneration
         offersById = emptyMap()
         _products.value = emptyList()
-        _statusMessage.value = "Đang tải giá từ Google Play…"
+        _statusMessage.value = BillingStatus("Đang tải giá từ Google Play…")
         handler.postDelayed({
             if (catalogGeneration == generation) {
                 catalogGeneration++
                 if (!billingClient.isReady) resetConnection()
-                _statusMessage.value = "Gói này hiện chưa khả dụng"
+                _statusMessage.value = BillingStatus("Gói này hiện chưa khả dụng")
             }
         }, 12_000)
         ensureConnected {
             if (catalogGeneration != generation) return@ensureConnected
-            _statusMessage.value = "Đang tải giá từ Google Play…"
+            _statusMessage.value = BillingStatus("Đang tải giá từ Google Play…")
             val productList = productPeriods.keys.map { id ->
                 QueryProductDetailsParams.Product.newBuilder()
                     .setProductId(id)
@@ -125,25 +169,27 @@ class GooglePlayBillingManager(
             offersById = offers.associateBy { it.ui.productId }
             _products.value = offers.map { it.ui }
             if (_products.value.isEmpty()) {
-                _statusMessage.value = "Google Play chưa trả về gói tháng hoặc năm khả dụng cho tài khoản này."
+                _statusMessage.value = BillingStatus("Google Play chưa trả về gói tháng hoặc năm khả dụng cho tài khoản này.")
             } else {
                 _statusMessage.value = null
             }
         } else {
             offersById = emptyMap()
             _products.value = emptyList()
-            _statusMessage.value = "Gói này hiện chưa khả dụng"
+            _statusMessage.value = BillingStatus("Gói này hiện chưa khả dụng")
         }
     }
 
-    fun launchSubscriptionPurchase(activity: Activity, product: SubscriptionProductUi, accountId: String): Boolean {
+    fun launchSubscriptionPurchase(activity: Activity, product: SubscriptionProductUi): Boolean {
+        val account = currentAccount() ?: return false
+        if (purchaseFlow != null) return false
         val offer = offersById[product.productId]
         if (offer == null || offer.ui != product) {
-            _statusMessage.value = "Chưa tải được thông tin gói từ Google Play. Vui lòng thử tải lại giá gói."
+            _statusMessage.value = BillingStatus("Chưa tải được thông tin gói từ Google Play. Vui lòng thử tải lại giá gói.", account)
             return false
         }
         val flowParams = BillingFlowParams.newBuilder()
-            .setObfuscatedAccountId(accountId)
+            .setObfuscatedAccountId(playAccountId(account.uid))
             .setProductDetailsParamsList(
                 listOf(
                     BillingFlowParams.ProductDetailsParams.newBuilder()
@@ -153,60 +199,69 @@ class GooglePlayBillingManager(
                 ),
             )
             .build()
+        purchaseFlow = BillingPurchaseFlow(account, product.productId)
         val result = billingClient.launchBillingFlow(activity, flowParams)
         if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-            _statusMessage.value = "Không thể mở thanh toán Google Play (mã ${result.responseCode})."
+            purchaseFlow = null
+            _statusMessage.value = BillingStatus("Không thể mở Google Play. Vui lòng thử lại.", account)
             return false
         }
         return true
     }
 
-    fun showVerificationError(message: String) {
-        _statusMessage.value = message
+    internal fun showVerificationResult(account: AccountIdentity, message: String) {
+        if (currentAccount() != account) return
+        _statusMessage.value = BillingStatus(message, account)
     }
 
     fun restorePurchases() {
+        val account = currentAccount() ?: return
         ensureConnected {
+            if (currentAccount() != account) return@ensureConnected
             val params = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.SUBS)
                 .build()
             billingClient.queryPurchasesAsync(params) { billingResult, purchases ->
-                if (billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
-                    _statusMessage.value = "Không thể khôi phục giao dịch mua (mã ${billingResult.responseCode})."
-                    return@queryPurchasesAsync
-                }
-                if (purchases.isEmpty()) {
-                    _statusMessage.value = "Không tìm thấy gói thuê bao đang hoạt động trên tài khoản Google Play này."
-                } else {
-                    forwardPurchasesForVerification(purchases)
+                handler.post {
+                    if (currentAccount() != account) return@post
+                    if (billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
+                        _statusMessage.value = BillingStatus("Không thể khôi phục gói. Vui lòng thử lại.", account)
+                    } else {
+                        forwardPurchasesForVerification(account, purchases)
+                    }
                 }
             }
         }
     }
 
-    private fun forwardPurchasesForVerification(purchases: List<Purchase>) {
-        var forwarded = 0
-        purchases.forEach { purchase ->
-            if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) {
-                @Suppress("DEPRECATION")
-                val productId = purchase.products.firstOrNull()
-                if (!productId.isNullOrBlank()) {
-                    forwarded++
-                    onPurchaseTokenReadyForServerVerification(purchase.purchaseToken, productId)
-                }
-            } else if (purchase.purchaseState == Purchase.PurchaseState.PENDING) {
-                _statusMessage.value = "Giao dịch đang chờ thanh toán hoàn tất trên Google Play."
+    private fun forwardPurchasesForVerification(account: AccountIdentity, purchases: List<Purchase>) {
+        val expectedAccountId = playAccountId(account.uid)
+        val owned = purchases.filter { it.accountIdentifiers?.obfuscatedAccountId == expectedAccountId }
+        for (purchase in owned) {
+            if (purchase.purchaseState == Purchase.PurchaseState.PENDING) {
+                pendingAccounts.putIfAbsent(purchase.purchaseToken, account)
             }
         }
-        if (forwarded > 0) {
-            _statusMessage.value = "Đã gửi $forwarded giao dịch mua đến máy chủ để xác minh."
+        val purchased = owned.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+        val verifications = purchased.flatMap { purchase ->
+            purchase.subscriptionProductIds().filter { it in productPeriods }.map { purchase.purchaseToken to it }
+        }.distinct()
+        val message = when {
+            verifications.isNotEmpty() -> "Đang xác minh gói với máy chủ…"
+            owned.any { it.purchaseState == Purchase.PurchaseState.PENDING } -> "Giao dịch đang chờ Google Play xác nhận."
+            else -> "Không tìm thấy gói để khôi phục cho tài khoản này."
+        }
+        _statusMessage.value = BillingStatus(message, account)
+        verifications.forEach { (token, productId) ->
+            onPurchaseTokenReadyForServerVerification(account, token, productId)
         }
     }
 
     private fun resetConnection() {
         val previous = synchronized(connectionLock) {
             connectedActions.clear()
-            billingClient.also { billingClient = createBillingClient() }
+            purchaseFlow = null
+            billingClient.also { billingClient = createBillingClient(++connectionGeneration) }
         }
         previous.endConnection()
     }
@@ -224,7 +279,7 @@ class GooglePlayBillingManager(
             return
         }
         if (!shouldConnect) return
-        _statusMessage.value = "Đang kết nối Google Play…"
+        _statusMessage.value = BillingStatus("Đang kết nối Google Play…")
         client.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(result: BillingResult) {
                 val actions = synchronized(connectionLock) {
@@ -234,7 +289,7 @@ class GooglePlayBillingManager(
                 if (result.responseCode == BillingClient.BillingResponseCode.OK) {
                     actions.forEach { it() }
                 } else {
-                    _statusMessage.value = "Chưa kết nối được Google Play Billing (cần cài từ Play Console / tài khoản thử nghiệm)."
+                    _statusMessage.value = BillingStatus("Chưa kết nối được Google Play. Vui lòng thử lại.")
                 }
             }
 
@@ -245,10 +300,11 @@ class GooglePlayBillingManager(
                 }
                 handler.post {
                     if (billingClient !== client) return@post
+                    purchaseFlow = null
                     catalogGeneration++
                     offersById = emptyMap()
                     _products.value = emptyList()
-                    _statusMessage.value = "Gói này hiện chưa khả dụng"
+                    _statusMessage.value = BillingStatus("Gói này hiện chưa khả dụng")
                 }
             }
         })

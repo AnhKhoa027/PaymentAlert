@@ -61,7 +61,6 @@ import vn.paymentalert.engine.speech.SpeechTemplateValidator
 import vn.paymentalert.engine.speech.SpeechVoiceSettings
 import vn.paymentalert.engine.model.EntitlementState
 import java.util.UUID
-import java.security.MessageDigest
 
 data class MainUiState(
     val preferencesLoaded: Boolean = false,
@@ -196,7 +195,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             notificationAccessGranted = access,
             mediaVolumePercent = volume,
             billingProducts = products,
-            billingMessage = billingMsg,
+            billingMessage = billingMsg?.takeIf {
+                val owner = it.account
+                owner == null || (owner.uid == state.accountUid && owner.generation == state.accountGeneration)
+            }?.text,
         )
     }
 
@@ -511,10 +513,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun purchaseSubscription(activity: Activity, product: SubscriptionProductUi) {
-        val uid = app.session.currentUid ?: return
-        val accountId = MessageDigest.getInstance("SHA-256")
-            .digest(uid.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-        app.billingManager.launchSubscriptionPurchase(activity, product, accountId)
+        app.billingManager.launchSubscriptionPurchase(activity, product)
     }
 
     fun restorePurchases() {

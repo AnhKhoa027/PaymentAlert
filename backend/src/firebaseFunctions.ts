@@ -32,14 +32,19 @@ const playAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/andr
 const logger = createSafeLogger({ env: process.env.PAYMENTALERT_ENV ?? "functions" });
 
 function dependencies(): RouterDependencies {
+  const allowedProductIds = parseCsvSet(products.value());
   return {
     store: new FirestoreBackendStore(getFirestore()),
     purchaseVerifier: new GooglePlayDeveloperApiVerifier({
       getAccessToken: async () => (await playAuth.getAccessToken()) ?? "",
     }),
     expectedPackageName: packageName.value(),
-    allowedProductIds: parseCsvSet(products.value()),
-    capabilities: { privilegedWrites: true, accountDeletionQueue: true },
+    allowedProductIds,
+    capabilities: {
+      privilegedWrites: true,
+      accountDeletionQueue: true,
+      playEvents: process.env.FUNCTIONS_EMULATOR !== "true" && allowedProductIds.size > 0,
+    },
   };
 }
 

@@ -49,6 +49,7 @@ import vn.paymentalert.app.data.remote.AccountIdentity
 import vn.paymentalert.app.data.remote.EntitlementApiClient
 import vn.paymentalert.app.data.remote.FirebaseSession
 import vn.paymentalert.engine.model.EntitlementSnapshot
+import vn.paymentalert.engine.model.EntitlementState
 import vn.paymentalert.engine.model.AnnouncementStatus
 import vn.paymentalert.engine.model.PipelineResult
 import vn.paymentalert.app.service.AndroidVietnameseTtsEngine
@@ -193,10 +194,11 @@ class PaymentAlertApplication : Application() {
     }
 
     internal suspend fun requestAccountEntitlement(
+        account: AccountIdentity? = session.currentAccount,
         mutation: (suspend (String) -> ApiResult<EntitlementSnapshot>)? = null,
     ): ApiResult<EntitlementSnapshot> {
-        val account = session.currentAccount
-            ?: return ApiResult.Error("UNAUTHENTICATED", "Vui lòng đăng nhập Google.")
+        if (account == null) return ApiResult.Error("UNAUTHENTICATED", "Vui lòng đăng nhập Google.")
+        if (session.currentAccount != account) return ApiResult.Error("ACCOUNT_CHANGED", "Vui lòng thử lại.")
         val pending = if (mutation == null) _accountSync.updateAndGet {
             AccountSync(account, it.revision + 1)
         } else null
@@ -377,12 +379,17 @@ class PaymentAlertApplication : Application() {
         )
         billingManager = GooglePlayBillingManager(
             context = this,
-            onPurchaseTokenReadyForServerVerification = { purchaseToken, productId ->
+            currentAccount = { session.currentAccount },
+            onPurchaseTokenReadyForServerVerification = { account, purchaseToken, productId ->
                 applicationScope.launch {
-                    val result = requestAccountEntitlement { token ->
+                    val result = requestAccountEntitlement(account) { token ->
                         entitlementApiClient.verifyPurchase(token, purchaseToken, productId, packageName)
                     }
-                    if (result is ApiResult.Error) billingManager.showVerificationError(result.messageVi)
+                    val message = when (result) {
+                        is ApiResult.Success -> EntitlementStateMachine.statusLabelVi(result.data.state)
+                        is ApiResult.Error -> result.messageVi
+                    }
+                    billingManager.showVerificationResult(account, message)
                 }
             },
         )

@@ -120,6 +120,7 @@ data class EntitlementSnapshot(
     val bootCount: Int? = null,
     val cacheSessionKey: String? = null,
     val trialStartedAtUtcMs: Long? = null,
+    val subscriptionStartedAtUtcMs: Long? = null,
 ) {
     companion object {
         const val DEFAULT_MAX_OFFLINE_CACHE_TTL_MS: Long = 24L * 60L * 60L * 1000L // 24 giờ
