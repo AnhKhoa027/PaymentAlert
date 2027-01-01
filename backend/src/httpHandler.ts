@@ -21,7 +21,7 @@ export interface HttpOutgoingResponse {
 }
 
 export interface AuthTokenVerifier {
-  verifyBearerToken(idToken: string): Promise<AuthContext | null>;
+  verifyBearerToken(idToken: string, requireCurrentRole?: boolean): Promise<AuthContext | null>;
 }
 
 export interface RtdnPushVerifier {
@@ -109,15 +109,21 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
         const requestedHeaders = (headers["access-control-request-headers"] ?? "")
           .split(",").map(value => value.trim().toLowerCase()).filter(Boolean);
         res.setHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
-        if (!allowedOrigin || !WEB_METHODS.has(requestedMethod) ||
+        const browserPost = (path === "/v1/account/deletion-requests" || path === "/v1/admin/accounts/search") &&
+          requestedMethod === "POST";
+        if (!allowedOrigin || (!WEB_METHODS.has(requestedMethod) && !browserPost) ||
             !requestedHeaders.every(header => WEB_HEADERS.has(header))) {
           finish(errorResponse(403, "CORS_FORBIDDEN", "Yêu cầu từ trình duyệt không được phép.", requestId));
           return;
         }
         res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
-        res.setHeader("Access-Control-Allow-Methods", "GET, PATCH");
+        res.setHeader("Access-Control-Allow-Methods", browserPost ? "POST" : "GET, PATCH");
         res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
         finish({ status: 204, body: {} });
+        return;
+      }
+      if (origin && !allowedOrigin && (path.startsWith("/v1/admin/") || path === "/v1/account/deletion-requests")) {
+        finish(errorResponse(403, "CORS_FORBIDDEN", "Yêu cầu từ trình duyệt không được phép.", requestId));
         return;
       }
       if (allowedOrigin) res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
@@ -168,7 +174,7 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
           finish(errorResponse(401, "INVALID_AUTH_HEADER", "Thiếu mã xác thực.", requestId));
           return;
         }
-        auth = await deps.authVerifier.verifyBearerToken(token);
+        auth = await deps.authVerifier.verifyBearerToken(token, path.startsWith("/v1/admin/"));
         if (!auth) {
           finish(errorResponse(401, "INVALID_TOKEN", "Phiên đăng nhập không hợp lệ hoặc đã hết hạn.", requestId));
           return;
@@ -179,6 +185,7 @@ export function createHttpHandler(deps: HttpHandlerDependencies) {
       const apiRes = await router({
         method,
         path,
+        query: new URLSearchParams((req.url || "/").slice(path.length + 1)),
         headers,
         body: parsedBody,
         auth,

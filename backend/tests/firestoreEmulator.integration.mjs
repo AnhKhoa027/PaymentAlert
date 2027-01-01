@@ -340,6 +340,10 @@ test("standalone HTTP server persists trial and tickets in Firestore across rest
     PAYMENTALERT_PLAY_PRODUCT_IDS: "paymentalert_monthly",
   });
   const authVerifier = createFirebaseAuthVerifier({
+    async getUser(id) {
+      assert.equal(id, "admin-" + uid);
+      return { customClaims: { role: "super_admin" }, disabled: false };
+    },
     async verifyIdToken(token, checkRevoked) {
       assert.equal(checkRevoked, true);
       if (token === "user-a") return { uid, auth_time: 1_700_000_000 };
@@ -410,9 +414,11 @@ test("standalone HTTP server persists trial and tickets in Firestore across rest
     assert.deepEqual(await store.getTrial(otherUid), replayed);
     const health = await fetch(`http://127.0.0.1:${port2}/health`);
     assert.equal(health.status, 200);
-    const list = await (await fetch(`http://127.0.0.1:${port2}/v1/admin/support`, {
+    const listResponse = await fetch(`http://127.0.0.1:${port2}/v1/admin/support?status=OPEN&limit=10`, {
       headers: { authorization: "Bearer admin" },
-    })).json();
+    });
+    assert.equal(listResponse.status, 200);
+    const list = await listResponse.json();
     assert.ok(list.items.some(item => item.ticketId === ticketId));
   } finally {
     await server2.shutdown("test_done");

@@ -262,28 +262,46 @@ const INVALID_SESSION_ERROR_CODES: ReadonlySet<string> = new Set([
   "auth/user-not-found",
 ]);
 
+export function createAdminIdentityDirectory(auth: Pick<Auth, "getUser" | "getUserByEmail">) {
+  async function lookup(getUser: () => ReturnType<Auth["getUser"]>) {
+    try {
+      const user = await getUser();
+      return { uid: user.uid, email: user.email ?? null, displayName: user.displayName ?? null, disabled: user.disabled };
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === "auth/user-not-found") return null;
+      throw new AuthServiceUnavailableError();
+    }
+  }
+  return {
+    byUid: (uid: string) => lookup(() => auth.getUser(uid)),
+    byEmail: (email: string) => lookup(() => auth.getUserByEmail(email)),
+  };
+}
+
 /**
- * Shared Firebase ID token verifier enforcing revocation check (`checkRevoked = true`)
- * and mapping only allowlisted admin roles from verified custom claims.
- *
- * Firebase session rejections return `null` (HTTP 401). Other verification failures
- * deny the request with HTTP 503 and let clients retain a still-valid offline lease.
+ * Checks revocation and matches admin token claims against the current account role.
+ * Transient Firebase errors return HTTP 503 through the HTTP adapter.
  */
 export function createFirebaseAuthVerifier(
-  auth: Pick<Auth, "verifyIdToken">,
+  auth: Pick<Auth, "verifyIdToken" | "getUser">,
 ): AuthTokenVerifier {
   return {
-    async verifyBearerToken(token) {
+    async verifyBearerToken(token, requireCurrentRole = false) {
       try {
         const decoded = await auth.verifyIdToken(token, true);
         if (typeof decoded.uid !== "string" || decoded.uid.trim().length === 0 ||
             Buffer.byteLength(decoded.uid, "utf8") > 512 || decoded.uid.includes("/") ||
             decoded.uid === "." || decoded.uid === ".." || /^__.*__$/.test(decoded.uid)) return null;
         const rawRole = decoded.role;
-        const role =
+        let role =
           typeof rawRole === "string" && VALID_ADMIN_ROLES.has(rawRole as AdminRole)
             ? (rawRole as AdminRole)
             : undefined;
+        if (requireCurrentRole && role) {
+          const user = await auth.getUser(decoded.uid);
+          if (user.disabled) return null;
+          if (user.customClaims?.role !== role) role = undefined;
+        }
         return {
           uid: decoded.uid,
           email: decoded.email,

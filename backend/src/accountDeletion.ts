@@ -54,6 +54,10 @@ export async function processPendingAccountDeletions(db: Firestore, auth: Deleti
         await processAccountDeletion(db, auth, request.id);
       } catch {
         failures++;
+        await db.runTransaction(async tx => {
+          const latest = await tx.get(request.ref);
+          if (latest.data()?.status === "PROCESSING") tx.update(request.ref, { lastErrorAtMs: Date.now() });
+        }).catch(() => undefined);
       }
     }
     page = await requests.startAfter(page.docs[page.docs.length - 1]!).get();

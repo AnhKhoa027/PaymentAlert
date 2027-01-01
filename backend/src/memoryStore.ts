@@ -2,6 +2,9 @@ import { hasPaidEntitlement, planPurchaseEvent, planTrialActivation } from "./en
 import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
+  AdminCollection,
+  AdminPageQuery,
+  AdminRecord,
   BackendStore,
   BankMetadata,
   DeletionRequest,
@@ -56,6 +59,28 @@ export class InMemoryBackendStore implements BackendStore {
         { bankId: "vietinbank", displayName: "VietinBank", shortName: "CTG", parserVersion: "0.1.0-exp", status: "EXPERIMENTAL", updatedAtMs: nowMs },
       ],
     };
+  }
+
+  async listAdminRecords(collection: AdminCollection, page: AdminPageQuery): Promise<AdminRecord[]> {
+    const records: AdminRecord[] = {
+      users: () => [...this.accounts].map(([id, createdAtMs]) => ({ id, data: { createdAtMs } })),
+      support: () => this.tickets.map(ticket => ({ id: ticket.ticketId, data: { ...ticket } })),
+      adminAudit: () => this.audits.map(event => ({ id: event.eventId, data: { ...event } })),
+      deletionRequests: () => [...this.deletions].map(([id, request]) => ({ id, data: { ...request } })),
+    }[collection]();
+    const { after, afterTime, filter, from, to, chronological } = page;
+    const compareId = (left: string, right: string) => Buffer.compare(Buffer.from(left), Buffer.from(right));
+    return records.filter(row => {
+      const time = Number(row.data.createdAtMs);
+      const direction = chronological ? -1 : 1;
+      const afterCursor = !after || (afterTime === undefined || time === afterTime
+        ? direction * compareId(row.id, after) > 0 : time < afterTime);
+      return afterCursor && (!filter || row.data[filter.field] === filter.value) &&
+        (from === undefined || time >= from) && (to === undefined || time < to);
+    })
+      .sort((left, right) => (chronological ? Number(right.data.createdAtMs) - Number(left.data.createdAtMs) : 0) ||
+        (chronological ? -1 : 1) * compareId(left.id, right.id))
+      .slice(0, page.limit);
   }
 
   async getTrial(uid: string) { return this.trials.get(uid) ?? null; }
@@ -120,6 +145,8 @@ export class InMemoryBackendStore implements BackendStore {
     const idx = this.config.banks.findIndex((b) => b.bankId === bankId);
     if (idx === -1) return null;
     const bank = this.config.banks[idx]!;
+    if (patch.status && !canUpdateBankStatus(bank.status, patch.status)) return "conflict" as const;
+    if (bank.status === "VERIFIED" && !patch.status && patch.parserVersion !== bank.parserVersion) return "conflict" as const;
     if ((patch.status ?? bank.status) === bank.status &&
         (patch.parserVersion ?? bank.parserVersion) === bank.parserVersion) return bank;
     const updated: BankMetadata = { ...bank, ...patch, updatedAtMs: createdAtMs };
@@ -136,13 +163,18 @@ export class InMemoryBackendStore implements BackendStore {
     return ticket;
   }
   async listSupportTickets() { return [...this.tickets]; }
+  async getSupportTicket(ticketId: string) {
+    const ticket = this.tickets.find(item => item.ticketId === ticketId);
+    return ticket && !this.deletions.has(ticket.uid) ? ticket : null;
+  }
   async updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent) {
     if (this.deletions.has(audit.actorUid)) throw new AccountDeletionRequestedError();
     const index = this.tickets.findIndex(ticket => ticket.ticketId === audit.targetId);
     const ticket = this.tickets[index];
     if (!ticket || this.deletions.has(ticket.uid)) return null;
+    if (!canUpdateSupportStatus(ticket.status, status)) return "conflict" as const;
     if (ticket.status === status) return ticket;
-    const updated = { ...ticket, status };
+    const updated = { ...ticket, status, updatedAtMs: audit.createdAtMs };
     this.tickets[index] = updated;
     this.audits.unshift(audit);
     return updated;
@@ -157,16 +189,25 @@ export class InMemoryBackendStore implements BackendStore {
   async listAuditEvents() { return [...this.audits]; }
   async getOverviewStats(nowMs = Date.now()) {
     let activeSubscriptions = 0;
+    let expiredSubscriptions = 0;
+    let revokedSubscriptions = 0;
     for (const ent of this.entitlements.values()) {
-      if (hasPaidEntitlement(ent, nowMs)) {
-        activeSubscriptions++;
-      }
+      if (hasPaidEntitlement(ent, nowMs)) activeSubscriptions++;
+      const { state } = resolveEffectiveEntitlement(ent, nowMs, false);
+      if (state === "SUBSCRIPTION_EXPIRED") expiredSubscriptions++;
+      if (state === "SUBSCRIPTION_REVOKED") revokedSubscriptions++;
     }
+    const activeTrials = [...this.trials.values()].filter(trial => trial.expiresAtMs > nowMs).length;
     return {
       totalTrials: this.trials.size,
+      totalAccounts: this.accounts.size,
+      activeTrials,
+      expiredTrials: this.trials.size - activeTrials,
       activeSubscriptions,
+      expiredSubscriptions,
+      revokedSubscriptions,
       openSupportTickets: this.tickets.filter((t) => t.status === "OPEN").length,
-      pendingDeletionRequests: Array.from(this.deletions.values()).filter((d) => d.status === "PENDING").length,
+      pendingDeletionRequests: Array.from(this.deletions.values()).filter(d => d.status !== "COMPLETED").length,
     };
   }
 }

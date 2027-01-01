@@ -33,12 +33,17 @@ const KNOWN_EXACT_ROUTES: ReadonlySet<string> = new Set([
   "/v1/account/deletion-requests",
   "/v1/admin/session",
   "/v1/admin/overview",
+  "/v1/admin/accounts",
+  "/v1/admin/accounts/search",
+  "/v1/admin/deletion-requests",
+  "/v1/admin/system",
   "/v1/admin/test-accounts",
   "/v1/admin/support",
   "/v1/admin/audit",
 ]);
 
 const KNOWN_PARAM_ROUTES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^\/v1\/admin\/accounts\/[^/]+$/, "/v1/admin/accounts/:uid"],
   [/^\/v1\/admin\/support\/[^/]+$/, "/v1/admin/support/:ticketId"],
   [/^\/v1\/admin\/banks\/[^/]+$/, "/v1/admin/banks/:bankId"],
 ];

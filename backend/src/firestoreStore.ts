@@ -2,6 +2,9 @@ import { hasPaidEntitlement, planPurchaseEvent, planTrialActivation } from "./en
 import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
+  AdminCollection,
+  AdminPageQuery,
+  AdminRecord,
   BackendStore,
   BankMetadata,
   DeletionRequest,
@@ -19,6 +22,7 @@ import type {
  */
 export interface FirestoreDocSnapshotLike {
   exists: boolean;
+  id?: string;
   data(): Record<string, unknown> | undefined;
 }
 
@@ -33,12 +37,21 @@ export interface FirestoreQuerySnapshotLike {
 
 export interface FirestoreQueryLike {
   get(): Promise<FirestoreQuerySnapshotLike>;
+  orderBy?(field: string, direction: "asc" | "desc"): FirestoreOrderedQueryLike;
+  where?(field: string, op: "==" | ">=" | "<", value: string | number): FirestoreQueryLike;
+  select?(...fields: string[]): FirestoreQueryLike;
+  count?(): { get(): Promise<{ data(): { count: number } }> };
+}
+
+interface FirestoreOrderedQueryLike extends FirestoreQueryLike {
+  limit(count: number): FirestoreQueryLike;
+  startAfter?(...values: (number | string)[]): FirestoreOrderedQueryLike;
 }
 
 export interface FirestoreCollectionRefLike extends FirestoreQueryLike {
   doc(id: string): FirestoreDocRefLike;
-  where(field: string, op: "==", value: string): FirestoreQueryLike;
-  orderBy(field: string, direction: "desc"): { limit(count: number): FirestoreQueryLike };
+  where(field: string, op: "==" | ">=" | "<", value: string | number): FirestoreQueryLike;
+  orderBy(field: string, direction: "asc" | "desc"): FirestoreOrderedQueryLike;
 }
 
 export interface FirestoreTransactionLike {
@@ -50,6 +63,11 @@ export interface FirestoreTransactionLike {
 export interface FirestoreLike {
   collection(path: string): FirestoreCollectionRefLike;
   runTransaction<T>(fn: (tx: FirestoreTransactionLike) => Promise<T>): Promise<T>;
+}
+
+async function countRecords(query: FirestoreQueryLike) {
+  if (query.count) return (await query.count().get()).data().count;
+  return (await query.get()).docs.length;
 }
 
 const DEFAULT_BANKS: BankMetadata[] = [
@@ -67,6 +85,20 @@ const DEFAULT_BANKS: BankMetadata[] = [
  */
 export class FirestoreBackendStore implements BackendStore {
   constructor(private readonly db: FirestoreLike) {}
+
+  async listAdminRecords(collection: AdminCollection, page: AdminPageQuery): Promise<AdminRecord[]> {
+    const ref = this.db.collection(collection);
+    let filtered: FirestoreQueryLike | undefined = page.filter ? ref.where(page.filter.field, "==", page.filter.value) : ref;
+    if (page.from !== undefined) filtered = filtered?.where?.("createdAtMs", ">=", page.from);
+    if (page.to !== undefined) filtered = filtered?.where?.("createdAtMs", "<", page.to);
+    if (page.chronological) filtered = filtered?.orderBy?.("createdAtMs", "desc");
+    const ordered = filtered?.orderBy?.("__name__", page.chronological ? "desc" : "asc");
+    const query = page.after
+      ? ordered?.startAfter?.(...(page.afterTime === undefined ? [page.after] : [page.afterTime, page.after])) : ordered;
+    if (!query) throw new Error("Firestore pagination is unavailable.");
+    const snapshot = await query.limit(page.limit).get();
+    return snapshot.docs.flatMap(doc => doc.id ? [{ id: doc.id, data: doc.data() ?? {} }] : []);
+  }
 
   async getTrial(uid: string): Promise<TrialRecord | null> {
     const snap = await this.db.collection("trials").doc(uid).get();
@@ -222,7 +254,7 @@ export class FirestoreBackendStore implements BackendStore {
   async updateBankMetadata(
     patch: Partial<Pick<BankMetadata, "status" | "parserVersion">>,
     audit: AdminAuditEvent,
-  ): Promise<BankMetadata | null> {
+  ): Promise<BankMetadata | "conflict" | null> {
     const { targetId: bankId, createdAtMs: nowMs } = audit;
     const ref = this.db.collection("config").doc("public");
     const auditRef = this.db.collection("adminAudit").doc(audit.eventId);
@@ -245,6 +277,8 @@ export class FirestoreBackendStore implements BackendStore {
       const idx = current.banks.findIndex((b) => b.bankId === bankId);
       if (idx === -1) return null;
       const bank = current.banks[idx]!;
+      if (patch.status && !canUpdateBankStatus(bank.status, patch.status)) return "conflict" as const;
+      if (bank.status === "VERIFIED" && !patch.status && patch.parserVersion !== bank.parserVersion) return "conflict" as const;
       if ((patch.status ?? bank.status) === bank.status &&
           (patch.parserVersion ?? bank.parserVersion) === bank.parserVersion) return bank;
       const updated: BankMetadata = { ...bank, ...patch, updatedAtMs: nowMs };
@@ -276,22 +310,35 @@ export class FirestoreBackendStore implements BackendStore {
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
   }
 
+  async getSupportTicket(ticketId: string) {
+    return this.db.runTransaction(async tx => {
+      const snapshot = await tx.get(this.db.collection("support").doc(ticketId));
+      const ticket = snapshot.data() as SupportTicket | undefined;
+      if (!ticket) return null;
+      if (ticket.uid && (await tx.get(this.db.collection("deletionRequests").doc(ticket.uid))).exists) return null;
+      return ticket;
+    });
+  }
+
   async updateSupportStatus(status: SupportTicket["status"], audit: AdminAuditEvent) {
     const ticketRef = this.db.collection("support").doc(audit.targetId);
     const auditRef = this.db.collection("adminAudit").doc(audit.eventId);
     return this.db.runTransaction(async tx => {
-      const [snapshot, actorDeletion] = await Promise.all([
-        tx.get(ticketRef), tx.get(this.db.collection("deletionRequests").doc(audit.actorUid)),
+      const [snapshot, actorDeletion, existingAudit] = await Promise.all([
+        tx.get(ticketRef), tx.get(this.db.collection("deletionRequests").doc(audit.actorUid)), tx.get(auditRef),
       ]);
       if (actorDeletion.exists) throw new AccountDeletionRequestedError();
       const ticket = snapshot.data() as unknown as SupportTicket | undefined;
       if (!ticket) return null;
       // Legacy tickets without an owner are still visible to authorized support staff.
       if (ticket.uid && (await tx.get(this.db.collection("deletionRequests").doc(ticket.uid))).exists) return null;
+      if (!canUpdateSupportStatus(ticket.status, status)) return "conflict" as const;
       if (ticket.status === status) return ticket;
-      tx.set(ticketRef, { status }, { merge: true });
+      const update = { status, updatedAtMs: audit.createdAtMs };
+      tx.set(ticketRef, update, { merge: true });
+      if (existingAudit.exists) throw new Error("Duplicate audit event ID.");
       tx.set(auditRef, { ...audit });
-      return { ...ticket, status };
+      return { ...ticket, ...update };
     });
   }
 
@@ -320,23 +367,43 @@ export class FirestoreBackendStore implements BackendStore {
   }
 
   async getOverviewStats(nowMs = Date.now()) {
-    const [trials, ents, support, deletions] = await Promise.all([
-      this.db.collection("trials").get(),
-      this.db.collection("entitlements").get(),
-      this.db.collection("support").get(),
-      this.db.collection("deletionRequests").get(),
+    const trialsRef = this.db.collection("trials");
+    const entitlementRef = this.db.collection("entitlements");
+    const deletionRef = this.db.collection("deletionRequests");
+    const [trials, ents, openSupportTickets, pendingDeletionRequests, processingDeletionRequests, totalAccounts] = await Promise.all([
+      (trialsRef.select?.("expiresAtMs") ?? trialsRef).get(),
+      (entitlementRef.select?.("state", "source", "validUntilMs") ?? entitlementRef).get(),
+      countRecords(this.db.collection("support").where("status", "==", "OPEN")),
+      countRecords(deletionRef.where("status", "==", "PENDING")),
+      countRecords(deletionRef.where("status", "==", "PROCESSING")),
+      countRecords(this.db.collection("users")),
     ]);
     let activeSubscriptions = 0;
+    let expiredSubscriptions = 0;
+    let revokedSubscriptions = 0;
     for (const doc of ents.docs) {
-      if (hasPaidEntitlement(doc.data() as unknown as EntitlementRecord, nowMs)) {
-        activeSubscriptions++;
-      }
+      const entitlement = doc.data() as unknown as EntitlementRecord;
+      if (hasPaidEntitlement(entitlement, nowMs)) activeSubscriptions++;
+      const { state } = resolveEffectiveEntitlement(entitlement, nowMs, false);
+      if (state === "SUBSCRIPTION_EXPIRED") expiredSubscriptions++;
+      if (state === "SUBSCRIPTION_REVOKED") revokedSubscriptions++;
     }
     return {
       totalTrials: trials.docs.length,
+      totalAccounts,
+      activeTrials: trials.docs.filter(doc => {
+        const expiresAtMs = doc.data()?.expiresAtMs;
+        return typeof expiresAtMs === "number" && expiresAtMs > nowMs;
+      }).length,
+      expiredTrials: trials.docs.filter(doc => {
+        const expiresAtMs = doc.data()?.expiresAtMs;
+        return typeof expiresAtMs === "number" && expiresAtMs <= nowMs;
+      }).length,
       activeSubscriptions,
-      openSupportTickets: support.docs.filter((d) => d.data()?.status === "OPEN").length,
-      pendingDeletionRequests: deletions.docs.filter(d => d.data()?.status !== "COMPLETED").length,
+      expiredSubscriptions,
+      revokedSubscriptions,
+      openSupportTickets,
+      pendingDeletionRequests: pendingDeletionRequests + processingDeletionRequests,
     };
   }
 }

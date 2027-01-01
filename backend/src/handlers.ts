@@ -9,10 +9,15 @@ import {
 import type {
   AdminRole,
   AdminAuditEvent,
+  AdminCollection,
+  AdminIdentityDirectory,
+  AdminPageQuery,
+  AdminRecord,
   ApiRequest,
   ApiResponse,
   BackendStore,
   ParserStatus,
+  PublicConfig,
   PurchaseVerifier,
   VerifiedPurchaseResult,
   SupportTicket,
@@ -42,6 +47,9 @@ export interface RouterDependencies {
   nowProvider?: () => number;
   devTestUids?: ReadonlySet<string>;
   capabilities?: RouterCapabilities;
+  environment?: string;
+  readiness?: () => Promise<boolean>;
+  adminIdentities?: AdminIdentityDirectory;
 }
 
 function capabilityUnavailable(requestId: string, message: string): ApiResponse {
@@ -55,18 +63,98 @@ const VALID_PARSER_STATUSES: ReadonlySet<ParserStatus> = new Set([
   "DISABLED",
 ]);
 const ADMIN_ROLES: readonly AdminRole[] = ["super_admin", "support_admin", "product_admin", "readonly_analyst"];
+const DASHBOARD_ROLES: readonly AdminRole[] = ["super_admin", "product_admin", "readonly_analyst"];
+const SUPPORT_ROLES: readonly AdminRole[] = ["super_admin", "support_admin"];
+const AUDIT_ACTIONS = new Set(["UPDATE_BANK_METADATA", "UPDATE_SUPPORT_STATUS"]);
+const SUPPORT_STATES = new Set<unknown>(["OPEN", "IN_REVIEW", "CLOSED"]);
+const DELETION_STATES = new Set<unknown>(["PENDING", "PROCESSING", "COMPLETED"]);
+const SUPPORT_VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+
+function safeTimestamp(value: unknown) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15 ? value : null;
+}
+
+function publicFeatureFlags(config: PublicConfig) {
+  return Object.fromEntries(["safeTestMode", "orderAmountMatching"].flatMap(key => {
+    const value = config.featureFlags?.[key];
+    return typeof value === "boolean" ? [[key, value]] : [];
+  }));
+}
+
+function isDocumentId(value: string) {
+  return value.trim().length > 0 && Buffer.byteLength(value, "utf8") <= 512 &&
+    !/[\/\u0000-\u001f\u007f]/.test(value) && value !== "." && value !== ".." && !/^__.*__$/.test(value);
+}
+
+function adminPage(req: ApiRequest, collection: AdminCollection, map: (row: AdminRecord) => unknown, store: BackendStore) {
+  const params = req.query ?? new URLSearchParams(req.path.split("?")[1]);
+  const filterKey = collection === "adminAudit" ? "action" :
+    collection === "support" || collection === "deletionRequests" ? "status" : "";
+  const filters = collection === "adminAudit" ? AUDIT_ACTIONS : collection === "support"
+    ? new Set(["OPEN", "IN_REVIEW", "CLOSED"]) : new Set(["PENDING", "PROCESSING", "COMPLETED"]);
+  const filter = filterKey ? params.get(filterKey) : null;
+  const limit = params.get("limit") ?? "25";
+  const cursor = params.get("cursor");
+  const chronological = collection === "adminAudit" || collection === "support";
+  const fromValue = params.get("from");
+  const toValue = params.get("to");
+  const from = fromValue === null ? undefined : Number(fromValue);
+  const to = toValue === null ? undefined : Number(toValue);
+  const timeFilter = collection === "adminAudit";
+  const validTime = (value: string | null) => value === null || /^\d{1,15}$/.test(value);
+  const prefix = JSON.stringify([collection, filter, from, to]);
+  let after: string | undefined;
+  let afterTime: number | undefined;
+  const valid = [...params.keys()].every(key => (key === filterKey || key === "limit" || key === "cursor" ||
+    (timeFilter && (key === "from" || key === "to"))) &&
+    params.getAll(key).length === 1);
+  if (cursor && /^[A-Za-z0-9_-]{1,1200}$/.test(cursor)) {
+    const decoded = Buffer.from(cursor, "base64url").toString("utf8");
+    if (decoded.startsWith(prefix)) {
+      const data = /^(\d{0,15}):(.+)$/s.exec(decoded.slice(prefix.length));
+      if (data?.[2] && isDocumentId(data[2]) && Boolean(data[1]) === chronological) {
+        after = data[2];
+        afterTime = data[1] ? Number(data[1]) : undefined;
+      }
+    }
+  }
+  if (!valid || !/^(?:[1-9][0-9]?|100)$/.test(limit) || (filter !== null && !filters.has(filter)) ||
+      !validTime(fromValue) || !validTime(toValue) || (from !== undefined && to !== undefined && from >= to) ||
+      (cursor !== null && !after)) {
+    return errorResponse(400, "INVALID_ADMIN_QUERY", "Bộ lọc hoặc phân trang không hợp lệ.", req.requestId);
+  }
+  const size = Number(limit);
+  const page: AdminPageQuery = { limit: size + 1, after, afterTime, chronological, from, to };
+  if (filter && (filterKey === "action" || filterKey === "status")) page.filter = { field: filterKey, value: filter };
+  return store.listAdminRecords(collection, page).then(rows => {
+    const last = rows[size - 1];
+    const time = chronological ? last?.data.createdAtMs : "";
+    return { status: 200, body: {
+      items: rows.slice(0, size).map(map),
+      nextCursor: last && rows.length > size && (!chronological || Number.isSafeInteger(time))
+        ? Buffer.from(`${prefix}${time}:${last.id}`).toString("base64url") : null,
+    } };
+  });
+}
 
 function supportTicketResponse(ticket: SupportTicket) {
   const { ticketId, category, appVersion, status, createdAtMs } = ticket;
   const topic = SUPPORT_TOPICS.get(category);
   return { ticketId, category: topic ? category : "legacy", message: topic ?? "Yêu cầu hỗ trợ cũ",
-    appVersion: isVersionLabel(appVersion) ? appVersion : null, status, createdAtMs };
+    appVersion: topic && typeof appVersion === "string" && SUPPORT_VERSION.test(appVersion) ? appVersion : null,
+    status: SUPPORT_STATES.has(status) ? status : null, createdAtMs: safeTimestamp(createdAtMs), updatedAtMs: safeTimestamp(ticket.updatedAtMs) };
 }
 
 function adminAuditResponse(event: AdminAuditEvent) {
   const { eventId, actorUid, actorRole, action, targetType, targetId, createdAtMs, reason } = event;
-  return { eventId, actorUid, actorRole, action, targetType, targetId, createdAtMs,
-    reason: ADMIN_REASONS.has(reason) ? reason : null };
+  const known = AUDIT_ACTIONS.has(action);
+  const validTarget = known && (targetType === "bank" ? /^[a-z0-9_]{1,40}$/.test(targetId)
+    : targetType === "support" && /^[0-9a-f-]{36}$/.test(targetId));
+  return { eventId, actorUid: typeof actorUid === "string" && isDocumentId(actorUid) ? actorUid : null,
+    actorRole: ADMIN_ROLES.includes(actorRole) ? actorRole : null, action: known ? action : "LEGACY",
+    targetType: validTarget ? targetType : null, targetId: validTarget ? targetId : null, createdAtMs: safeTimestamp(createdAtMs),
+    result: known ? "SUCCEEDED" : null, reason: ADMIN_REASONS.has(reason) ? reason : null,
+    correlationId: typeof event.correlationId === "string" && /^req_[0-9a-f-]{36}$/.test(event.correlationId) ? event.correlationId : null };
 }
 
 function requireAuth(req: ApiRequest): ApiResponse | null {
@@ -107,6 +195,30 @@ export function createApiRouter(deps: RouterDependencies) {
     return errorResponse(503, "PLAY_ACKNOWLEDGEMENT_UNAVAILABLE", "Google Play đang xử lý giao dịch. Vui lòng thử lại.", requestId, true);
   }
 
+  async function readAdminAccount(uid: string) {
+    try {
+      const account = await deps.store.readAccount(uid);
+      if (!account) return null;
+      const { state, validUntilMs, revision, source } =
+        resolveEffectiveEntitlement(account.entitlement, nowMs(), account.hasTrial);
+      const history = await deps.store.listEntitlementChanges(uid);
+      return {
+        uid, createdAtMs: account.createdAtMs, hasTrial: account.hasTrial, state, validUntilMs, revision, source,
+        trialStartedAtMs: account.trial?.activatedAtMs ?? null, trialExpiresAtMs: account.trial?.expiresAtMs ?? null,
+        entitlementStartedAtMs: account.entitlement?.startedAtMs ??
+          (source === "trial" ? account.trial?.activatedAtMs ?? null : null),
+        entitlementUpdatedAtMs: account.entitlement?.updatedAtMs ?? null,
+        history: history.filter(change => change.revision <= (revision ?? 0)).map(change => ({
+          revision: change.revision, state: change.state, source: change.source,
+          validUntilMs: change.validUntilMs, updatedAtMs: change.updatedAtMs,
+        })),
+      };
+    } catch (error) {
+      if (error instanceof AccountDeletionRequestedError) return null;
+      throw error;
+    }
+  }
+
   return async function handle(req: ApiRequest): Promise<ApiResponse> {
     const method = req.method.toUpperCase();
     const path = req.path.split("?")[0] ?? "/";
@@ -114,7 +226,11 @@ export function createApiRouter(deps: RouterDependencies) {
     // Public configuration (non-sensitive)
     if (method === "GET" && path === "/v1/config") {
       const cfg = await deps.store.getPublicConfig();
-      return { status: 200, body: { ...cfg, serverTimeMs: nowMs() } };
+      const { minSupportedVersionCode, latestVersionCode, trialDurationDays, offlineCacheMaxAgeSec, updatedAtMs } = cfg;
+      const banks = cfg.banks.map(({ bankId, displayName, shortName, parserVersion, status, updatedAtMs }) =>
+        ({ bankId, displayName, shortName, parserVersion, status, updatedAtMs }));
+      return { status: 200, body: { minSupportedVersionCode, latestVersionCode, trialDurationDays, offlineCacheMaxAgeSec,
+        updatedAtMs, banks, featureFlags: publicFeatureFlags(cfg), serverTimeMs: nowMs() } };
     }
 
     if (req.auth && !(method === "POST" && path === "/v1/account/deletion-requests") &&
@@ -357,7 +473,8 @@ export function createApiRouter(deps: RouterDependencies) {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const category = typeof body.category === "string" ? body.category.trim() : "";
       const message = typeof body.message === "string" ? body.message.trim() : "";
-      if (body.appVersion !== undefined && !isVersionLabel(body.appVersion)) {
+      if (body.appVersion !== undefined &&
+          (typeof body.appVersion !== "string" || !SUPPORT_VERSION.test(body.appVersion.trim()))) {
         return errorResponse(400, "INVALID_APP_VERSION", "Phiên bản ứng dụng không hợp lệ.", req.requestId);
       }
       const appVersion = body.appVersion?.trim() ?? "unknown";
@@ -449,50 +566,98 @@ export function createApiRouter(deps: RouterDependencies) {
 
     // Admin overview (NO banking transactions exposed)
     if (method === "GET" && path === "/v1/admin/overview") {
-      const roleErr = requireRole(req, ["super_admin", "product_admin", "readonly_analyst"]);
+      const roleErr = requireRole(req, DASHBOARD_ROLES);
       if (roleErr) return roleErr;
-      const overview = await deps.store.getOverviewStats(nowMs());
-      return { status: 200, body: { ...overview, bankingTransactionsAccessible: false } };
+      const [overview, config] = await Promise.all([deps.store.getOverviewStats(nowMs()), deps.store.getPublicConfig()]);
+      return { status: 200, body: { ...overview,
+        verifiedBanks: config.banks.filter(bank => bank.status === "VERIFIED").length,
+        experimentalBanks: config.banks.filter(bank => bank.status === "EXPERIMENTAL").length,
+        bankingTransactionsAccessible: false } };
+    }
+
+    if (method === "GET" && path === "/v1/admin/system") {
+      const roleErr = requireRole(req, DASHBOARD_ROLES);
+      if (roleErr) return roleErr;
+      const config = await deps.store.getPublicConfig();
+      return { status: 200, body: {
+        apiVersion: "v1", environment: deps.environment ?? null, status: "AVAILABLE",
+        ready: deps.readiness ? await deps.readiness() : null,
+        firestore: "AVAILABLE",
+        configurationUpdatedAtMs: config.updatedAtMs || null, minSupportedVersionCode: config.minSupportedVersionCode,
+        latestVersionCode: config.latestVersionCode, featureFlags: publicFeatureFlags(config),
+        capabilities: { accountDeletionQueue: allowDeletionQueue, privilegedWrites: allowPrivilegedWrites, playEvents: allowPlayEvents },
+      } };
+    }
+
+    if (method === "POST" && path === "/v1/admin/accounts/search") {
+      const roleErr = requireRole(req, ["super_admin"]);
+      if (roleErr) return roleErr;
+      const fields = req.body as Record<string, unknown> | null | undefined;
+      const email = fields?.email;
+      if (typeof email !== "string" || Object.keys(fields ?? {}).length !== 1 ||
+          email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return errorResponse(400, "INVALID_EMAIL", "Email không hợp lệ.", req.requestId);
+      }
+      if (!deps.adminIdentities) return capabilityUnavailable(req.requestId, "Chưa thể tra cứu email.");
+      const identity = await deps.adminIdentities.byEmail(email);
+      const account = identity ? await readAdminAccount(identity.uid) : null;
+      return { status: 200, body: { items: account ? [{ uid: account.uid, createdAtMs: account.createdAtMs }] : [], nextCursor: null } };
+    }
+
+    if (method === "GET" && path === "/v1/admin/accounts") {
+      const roleErr = requireRole(req, ["super_admin"]);
+      if (roleErr) return roleErr;
+      return adminPage(req, "users", row => ({
+        uid: row.id, createdAtMs: Number.isSafeInteger(row.data.createdAtMs) ? row.data.createdAtMs : null,
+      }), deps.store);
+    }
+
+    if (method === "GET" && path.startsWith("/v1/admin/accounts/")) {
+      const roleErr = requireRole(req, ["super_admin"]);
+      if (roleErr) return roleErr;
+      let uid: string;
+      try { uid = decodeURIComponent(path.slice("/v1/admin/accounts/".length)); }
+      catch { uid = ""; }
+      if (!isDocumentId(uid)) return errorResponse(400, "INVALID_UID", "UID không hợp lệ.", req.requestId);
+      const deletion = await deps.store.getDeletionRequest(uid);
+      const account = deletion ? null : await readAdminAccount(uid);
+      const identity = account ? await deps.adminIdentities?.byUid(uid) : null;
+      return account || deletion ? { status: 200, body: { uid, account, deletionStatus: deletion?.status ?? null,
+        identity: identity ?? null } }
+        : errorResponse(404, "ACCOUNT_NOT_INITIALIZED", "Tài khoản chưa được khởi tạo.", req.requestId);
+    }
+
+    if (method === "GET" && path === "/v1/admin/deletion-requests") {
+      const roleErr = requireRole(req, ["super_admin"]);
+      if (roleErr) return roleErr;
+      return adminPage(req, "deletionRequests", ({ id, data }) => ({
+        uid: id, status: DELETION_STATES.has(data.status) ? data.status : null,
+        requestedAtMs: safeTimestamp(data.requestedAtMs), lastErrorAtMs: safeTimestamp(data.lastErrorAtMs),
+      }), deps.store);
     }
 
     if (method === "GET" && path === "/v1/admin/test-accounts" && deps.devTestUids?.size) {
       const roleErr = requireRole(req, ["super_admin"]);
       if (roleErr) return roleErr;
-      const t = nowMs();
-      const accounts = await Promise.all([...deps.devTestUids].map(async uid => {
-        try {
-          const account = await deps.store.readAccount(uid);
-          if (!account) return null;
-          const { state, validUntilMs, revision, source } =
-            resolveEffectiveEntitlement(account.entitlement, t, account.hasTrial);
-          const history = await deps.store.listEntitlementChanges(uid);
-          return {
-            uid, createdAtMs: account.createdAtMs, hasTrial: account.hasTrial, state, validUntilMs, revision, source,
-            trialStartedAtMs: account.trial?.activatedAtMs ?? null,
-            trialExpiresAtMs: account.trial?.expiresAtMs ?? null,
-            entitlementUpdatedAtMs: account.entitlement?.updatedAtMs ?? null,
-            history: history.filter(change => change.revision <= (revision ?? 0)).map(change => ({
-              revision: change.revision, state: change.state, source: change.source,
-              validUntilMs: change.validUntilMs, updatedAtMs: change.updatedAtMs,
-            })),
-          };
-        } catch (error) {
-          if (error instanceof AccountDeletionRequestedError) return null;
-          throw error;
-        }
-      }));
+      const accounts = await Promise.all([...deps.devTestUids].map(readAdminAccount));
       return { status: 200, body: { items: accounts.filter(account => account !== null) } };
     }
 
     // Admin support tickets
     if (method === "GET" && path === "/v1/admin/support") {
-      const roleErr = requireRole(req, ["super_admin", "support_admin"]);
+      const roleErr = requireRole(req, SUPPORT_ROLES);
       if (roleErr) return roleErr;
-      const items = await deps.store.listSupportTickets();
-      return { status: 200, body: { items: items.map(supportTicketResponse) } };
+      return adminPage(req, "support", row => supportTicketResponse({ ...row.data, ticketId: row.id } as SupportTicket), deps.store);
     }
 
     const ticketMatch = /^\/v1\/admin\/support\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(path);
+    if (method === "GET" && ticketMatch) {
+      const roleErr = requireRole(req, ["super_admin", "support_admin"]);
+      if (roleErr) return roleErr;
+      const ticket = await deps.store.getSupportTicket(ticketMatch[1]!);
+      return ticket ? { status: 200, body: supportTicketResponse({ ...ticket, ticketId: ticketMatch[1]! }) }
+        : errorResponse(404, "TICKET_NOT_FOUND", "Không tìm thấy yêu cầu hỗ trợ.", req.requestId);
+    }
     if (method === "PATCH" && ticketMatch) {
       const roleErr = requireRole(req, ["super_admin", "support_admin"]);
       if (roleErr) return roleErr;
@@ -504,6 +669,9 @@ export function createApiRouter(deps: RouterDependencies) {
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
       const status = body.status;
+      if (Object.keys(body).some(key => key !== "status" && key !== "reason")) {
+        return errorResponse(400, "INVALID_SUPPORT_PATCH", "Trường cập nhật không hợp lệ.", req.requestId);
+      }
       if (status !== "OPEN" && status !== "IN_REVIEW" && status !== "CLOSED") {
         return errorResponse(400, "INVALID_SUPPORT_STATUS", "Trạng thái yêu cầu hỗ trợ không hợp lệ.", req.requestId);
       }
@@ -518,21 +686,24 @@ export function createApiRouter(deps: RouterDependencies) {
         action: "UPDATE_SUPPORT_STATUS",
         targetType: "support",
         targetId: ticketMatch[1]!,
+        correlationId: req.requestId,
         reason,
         createdAtMs: nowMs(),
       });
       if (!updated) {
         return errorResponse(404, "TICKET_NOT_FOUND", "Không tìm thấy yêu cầu hỗ trợ.", req.requestId);
       }
-      return { status: 200, body: supportTicketResponse(updated) };
+      if (updated === "conflict") {
+        return errorResponse(409, "INVALID_SUPPORT_TRANSITION", "Không thể chuyển yêu cầu sang trạng thái này.", req.requestId);
+      }
+      return { status: 200, body: supportTicketResponse({ ...updated, ticketId: ticketMatch[1]! }) };
     }
 
     // Admin audit logs
     if (method === "GET" && path === "/v1/admin/audit") {
       const roleErr = requireRole(req, ["super_admin", "readonly_analyst"]);
       if (roleErr) return roleErr;
-      const items = await deps.store.listAuditEvents();
-      return { status: 200, body: { items: items.map(adminAuditResponse) } };
+      return adminPage(req, "adminAudit", row => adminAuditResponse({ ...row.data, eventId: row.id } as AdminAuditEvent), deps.store);
     }
 
     // Admin bank metadata update (requires reason + writes append-only audit event)
@@ -548,6 +719,9 @@ export function createApiRouter(deps: RouterDependencies) {
       }
       const bankId = bankMatch[1]!;
       const body = (req.body ?? {}) as Record<string, unknown>;
+      if (Object.keys(body).some(key => key !== "status" && key !== "parserVersion" && key !== "reason")) {
+        return errorResponse(400, "INVALID_BANK_PATCH", "Trường cập nhật không hợp lệ.", req.requestId);
+      }
       const reason = body.reason;
       if (typeof reason !== "string" || !ADMIN_REASONS.has(reason)) {
         return errorResponse(400, "REASON_REQUIRED", "Vui lòng chọn lý do cập nhật.", req.requestId);
@@ -580,12 +754,16 @@ export function createApiRouter(deps: RouterDependencies) {
         actorRole: req.auth!.role!,
         action: "UPDATE_BANK_METADATA",
         targetType: "bank",
+        correlationId: req.requestId,
         targetId: bankId,
         reason,
         createdAtMs: t,
       });
       if (!updated) {
         return errorResponse(404, "BANK_NOT_FOUND", "Không tìm thấy ngân hàng.", req.requestId);
+      }
+      if (updated === "conflict") {
+        return errorResponse(409, "INVALID_BANK_TRANSITION", "Trạng thái nguồn cần được xác minh trước khi mở lại.", req.requestId);
       }
 
       return { status: 200, body: updated };
