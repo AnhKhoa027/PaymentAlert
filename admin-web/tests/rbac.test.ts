@@ -3,6 +3,20 @@ import { createAdminApiClient } from "../src/api";
 import { canAccessTab } from "../src/rbac";
 
 describe("admin RBAC & authenticated API client", () => {
+  it("keeps exact account identifiers in the POST body and scopes pagination to the filters", async () => {
+    const mockFetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ items: [], nextCursor: null }) }));
+    const client = createAdminApiClient("https://api.example.com", mockFetch);
+    const filters = { accountStatus: "DISABLED", trialStatus: "EXPIRED", from: 100, to: 200 };
+    const signal = new AbortController().signal;
+    await client.getAccounts("synthetic-token", "page", signal, filters);
+    await client.getAccounts("synthetic-token", undefined, signal, filters, { email: "user@example.test" });
+    expect(mockFetch).toHaveBeenNthCalledWith(1,
+      "https://api.example.com/v1/admin/accounts?cursor=page&accountStatus=DISABLED&trialStatus=EXPIRED&from=100&to=200",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(mockFetch).toHaveBeenNthCalledWith(2,
+      "https://api.example.com/v1/admin/accounts/search?accountStatus=DISABLED&trialStatus=EXPIRED&from=100&to=200",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ email: "user@example.test" }), signal: expect.any(AbortSignal) }));
+  });
   it("accepts only server-confirmed admin roles for the current session", async () => {
     const mockFetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ role: "support_admin" }) }));
     const client = createAdminApiClient("https://api.example.com", mockFetch);

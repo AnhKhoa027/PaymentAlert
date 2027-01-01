@@ -8,7 +8,7 @@ import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { createAccountDeletionJobRunner } from "../dist/src/eventAdapters.js";
 import { FirestoreBackendStore } from "../dist/src/firestoreStore.js";
-import { createFirebaseAuthVerifier, loadRuntimeConfig } from "../dist/src/runtimeConfig.js";
+import { createAdminIdentityDirectory, createFirebaseAuthVerifier, loadRuntimeConfig } from "../dist/src/runtimeConfig.js";
 import { createStandaloneServer } from "../dist/src/standalone.js";
 
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -77,11 +77,13 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
   const supportBody = JSON.stringify({ category: "setup", message: "Cần hướng dẫn cài đặt", appVersion: "0.1.0" });
   let ticketId;
   let auditId;
+  const legacyAuditId = `legacy-${randomUUID()}`;
   let originalTrial;
   const server1 = createStandaloneServer({
     config,
     store,
     authVerifier: createFirebaseAuthVerifier(auth),
+    adminIdentities: createAdminIdentityDirectory(auth),
   });
   const { port: port1 } = await server1.listen();
   const base1 = `http://127.0.0.1:${port1}`;
@@ -144,9 +146,26 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     assert.equal((await fetch(`${base1}/v1/admin/overview`, {
       headers: { authorization: `Bearer ${userToken}` },
     })).status, 403);
-    assert.equal((await fetch(`${base1}/v1/admin/overview`, {
-      headers: { authorization: `Bearer ${adminToken}` },
-    })).status, 200);
+    const adminHeaders = { authorization: `Bearer ${adminToken}`, "content-type": "application/json" };
+    const overview = await fetch(`${base1}/v1/admin/overview`, { headers: adminHeaders });
+    assert.equal(overview.status, 200);
+    assert.deepEqual(await overview.json(), {
+      totalAccounts: 1, totalTrials: 1, activeTrials: 1, expiredTrials: 0, activeSubscriptions: 0,
+      expiredSubscriptions: 0, revokedSubscriptions: 0, openSupportTickets: 0, pendingDeletionRequests: 0,
+      verifiedBanks: 0, experimentalBanks: 5,
+      bankingTransactionsAccessible: false,
+    });
+    const filters = "accountStatus=ACTIVE&trialStatus=ACTIVE&entitlementState=TRIAL_ACTIVE&deletionStatus=NONE";
+    const matched = { items: [{ uid: user.uid, createdAtMs: a.createdAtMs, accountStatus: "ACTIVE",
+      trialStatus: "ACTIVE", entitlementState: "TRIAL_ACTIVE", deletionStatus: "NONE" }], nextCursor: null };
+    const list = await fetch(`${base1}/v1/admin/accounts?${filters}`, { headers: adminHeaders });
+    assert.equal(list.status, 200);
+    assert.deepEqual(await list.json(), matched);
+    const search = await fetch(`${base1}/v1/admin/accounts/search?${filters}`, {
+      method: "POST", headers: adminHeaders, body: JSON.stringify({ email: userEmail }),
+    });
+    assert.equal(search.status, 200);
+    assert.deepEqual(await search.json(), matched);
     assert.equal((await fetch(`${base1}/v1/admin/test-accounts`, { headers: accountHeaders })).status, 403);
     const testAccounts = await fetch(`${base1}/v1/admin/test-accounts`, {
       headers: { authorization: `Bearer ${adminToken}` },
@@ -170,16 +189,29 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     });
     assert.equal(supportRes.status, 201);
     ticketId = (await supportRes.json()).ticketId;
-    const adminHeaders = { authorization: `Bearer ${adminToken}`, "content-type": "application/json" };
+    const openOverview = await fetch(`${base1}/v1/admin/overview`, { headers: adminHeaders });
+    assert.equal((await openOverview.json()).openSupportTickets, 1);
     const updated = await fetch(`${base1}/v1/admin/support/${ticketId}`, {
       method: "PATCH", headers: adminHeaders, body: JSON.stringify({ status: "CLOSED", reason: "RESOLUTION" }),
     });
     assert.equal(updated.status, 200);
-    const audit = await fetch(`${base1}/v1/admin/audit`, { headers: adminHeaders });
+    await firestore.doc(`adminAudit/${legacyAuditId}`).set({ action: "UPDATE_SUPPORT_STATUS", reason: "legacy private text" });
+    const auditQuery = new URLSearchParams({ action: "UPDATE_SUPPORT_STATUS", actor: admin.uid, target: ticketId, result: "SUCCEEDED" });
+    const audit = await fetch(`${base1}/v1/admin/audit?${auditQuery}`, { headers: adminHeaders });
     assert.equal(audit.status, 200);
     const event = (await audit.json()).items.find(item => item.targetId === ticketId);
     assert.equal(event?.actorUid, admin.uid);
     auditId = event.eventId;
+    const allAudit = await fetch(`${base1}/v1/admin/audit`, { headers: adminHeaders });
+    const legacy = (await allAudit.json()).items.find(item => item.eventId === legacyAuditId);
+    assert.equal(legacy?.createdAtMs, null);
+    assert.equal(legacy?.result, null);
+    assert.equal(legacy?.reason, null);
+    auditQuery.set("from", String(a.createdAtMs));
+    auditQuery.set("to", String(Date.now() + 1000));
+    const datedAudit = await fetch(`${base1}/v1/admin/audit?${auditQuery}`, { headers: adminHeaders });
+    assert.equal(datedAudit.status, 200);
+    assert.deepEqual((await datedAudit.json()).items.map(item => item.eventId), [auditId]);
 
     // Revoke strictly after auth_time second so revocation check is deterministic
     await waitPastAuthTimeSecond(decodedUser.auth_time);
@@ -189,12 +221,16 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
     });
     assert.equal(revokedRes.status, 401);
     assert.equal((await revokedRes.json()).code, "INVALID_TOKEN");
+    await auth.setCustomUserClaims(admin.uid, { role: "support_admin" });
+    assert.equal((await fetch(`${base1}/v1/admin/overview`, { headers: adminHeaders })).status, 403);
+    await auth.setCustomUserClaims(admin.uid, { role: "super_admin" });
     await auth.updateUser(admin.uid, { disabled: true });
     const disabled = await fetch(`${base1}/v1/admin/test-accounts`, { headers: adminHeaders });
     assert.equal(disabled.status, 401);
     await auth.updateUser(admin.uid, { disabled: false });
   } finally {
     await server1.shutdown("emulator_restart");
+    await firestore.doc(`adminAudit/${legacyAuditId}`).delete();
   }
 
   // Restart standalone server and verify persisted ticket is readable from Firestore Emulator

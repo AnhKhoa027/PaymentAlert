@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #30
+
+`PARTIALLY_COMPLETE_BLOCKED`. Pipeline #30 tiếp tục từ `692c12c8cdabe55f16dbbe4349b75016959c0ec1`. Bộ lọc tài khoản, audit và trang 404 đã được triển khai. Android Auth Emulator đã đăng nhập và cấp quyền dùng thử 7 ngày qua Backend và Firestore trên AVD. B01–B03 còn mở. [Hồ sơ nghiệm thu](docs/PIPELINE_30_ACCEPTANCE.md)
+
 ## Pipeline #29 · Admin Web và Landing Web
 
 **`PARTIALLY_COMPLETE_BLOCKED`**. Portal quản trị dùng Firebase Auth và API đã kiểm quyền, có tài khoản và thuê bao, nguồn ngân hàng, ticket, audit, theo dõi xóa và cấu hình vận hành. Landing dùng thương hiệu Payment Alert, cấu hình công khai và luồng tự yêu cầu xóa bằng Google. Baseline cục bộ `4a9a3ff` chứa đủ 37 tệp #28. Kiểm chứng remote PR #22 và gate Android còn mở. [Kết quả kiểm thử](docs/TEST_RESULTS.md) · [Kiến trúc Admin](docs/ADMIN_PORTAL_ARCHITECTURE.md) · [Hướng dẫn Landing](docs/LANDING_WEB_GUIDE.md)

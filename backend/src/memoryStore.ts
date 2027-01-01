@@ -86,6 +86,11 @@ export class InMemoryBackendStore implements BackendStore {
       .slice(0, page.limit);
   }
 
+  async getAdminUser(uid: string): Promise<AdminRecord | null> {
+    const createdAtMs = this.accounts.get(uid);
+    return createdAtMs === undefined ? null : { id: uid, data: { createdAtMs } };
+  }
+
   async getTrial(uid: string) { return this.trials.get(uid) ?? null; }
   async readEntitlement(uid: string) {
     if (this.deletions.has(uid)) throw new AccountDeletionRequestedError();

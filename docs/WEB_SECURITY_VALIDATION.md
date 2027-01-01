@@ -1,5 +1,12 @@
 # Kiểm tra bảo mật Web · Pipeline #29
 
+## Pipeline #30
+
+- Tìm tài khoản dùng POST qua API đã kiểm quyền. Giới hạn trang 100, giới hạn đọc lọc mỗi lượt 100 và cursor gắn với bộ lọc. Test xác nhận cursor khác bộ lọc bị từ chối.
+- Audit dùng danh sách trường cho phép, ẩn định danh actor/target với `readonly_analyst`, loại lý do tự do từ dữ liệu cũ và dùng mã lý do chuẩn. Auth/Firestore Emulator chạy bằng project `demo-*` và fixture tổng hợp.
+- Advisory Critical của Vitest 2.1.8 và High của Vite 6.0.5 vẫn mở. Vitest chạy `run --pool=threads`. Mạng npm bị `EACCES`, yêu cầu phê duyệt bổ sung trả `approval request failed`. Gate dependency và Node 24 còn thiếu. [Vitest](https://github.com/vitest-dev/vitest/security/advisories/GHSA-9crc-q9x8-hgqq) · [Vite](https://github.com/advisories/GHSA-p9ff-h696-f583)
+- Android cung cấp định danh SDK cục bộ khi hội đủ cờ Emulator, build Debug, project `demo-*`, API loopback ảo và không có tài nguyên Firebase thật. Test kiểm tra cấu hình Release, URL ngoài và tài nguyên Firebase thật đều bị từ chối ở nhánh này. [Tài liệu Firebase Emulator](https://firebase.google.com/docs/emulator-suite/connect_auth)
+
 | Ranh giới | Bảo vệ trong mã và test |
 | --- | --- |
 | Xác thực | SDK Firebase với Google popup. Backend xác minh ID token và thu hồi. Mỗi API Admin đối chiếu vai trò trong token với vai trò hiện tại khi token mang quyền Admin. |

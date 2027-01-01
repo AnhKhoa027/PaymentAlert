@@ -175,6 +175,7 @@ export interface AdminAuditEvent {
   reason: string;
   createdAtMs: number;
   correlationId?: string;
+  result?: "SUCCEEDED" | "FAILED";
 }
 
 export interface VerifiedPurchaseResult {
@@ -228,6 +229,7 @@ export interface AdminIdentityDirectory {
 
 export interface BackendStore {
   listAdminRecords(collection: AdminCollection, query: AdminPageQuery): Promise<AdminRecord[]>;
+  getAdminUser(uid: string): Promise<AdminRecord | null>;
   readEntitlement(uid: string): Promise<EntitlementRead>;
   readAccount(uid: string, initializeAtMs?: number, autoTrial?: boolean): Promise<AccountRead | null>;
   getTrial(uid: string): Promise<TrialRecord | null>;

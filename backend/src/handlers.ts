@@ -66,8 +66,23 @@ const ADMIN_ROLES: readonly AdminRole[] = ["super_admin", "support_admin", "prod
 const DASHBOARD_ROLES: readonly AdminRole[] = ["super_admin", "product_admin", "readonly_analyst"];
 const SUPPORT_ROLES: readonly AdminRole[] = ["super_admin", "support_admin"];
 const AUDIT_ACTIONS = new Set(["UPDATE_BANK_METADATA", "UPDATE_SUPPORT_STATUS"]);
+const AUDIT_RESULTS = new Set<unknown>(["SUCCEEDED", "FAILED"]);
+const AUDIT_IDENTIFIER = /^[A-Za-z0-9_-]{1,128}$/;
 const SUPPORT_STATES = new Set<unknown>(["OPEN", "IN_REVIEW", "CLOSED"]);
 const DELETION_STATES = new Set<unknown>(["PENDING", "PROCESSING", "COMPLETED"]);
+const ENTITLEMENT_STATES = new Set<unknown>([
+  "TRIAL_ELIGIBLE", "TRIAL_ACTIVE", "TRIAL_EXPIRED", "SUBSCRIPTION_PENDING", "SUBSCRIPTION_ACTIVE",
+  "SUBSCRIPTION_GRACE_PERIOD", "SUBSCRIPTION_ON_HOLD", "SUBSCRIPTION_CANCELED", "SUBSCRIPTION_EXPIRED",
+  "SUBSCRIPTION_REVOKED", "ENTITLEMENT_UNKNOWN",
+]);
+const ACCOUNT_FILTERS = {
+  accountStatus: new Set<unknown>(["ACTIVE", "DISABLED"]),
+  trialStatus: new Set<unknown>(["NONE", "ACTIVE", "EXPIRED"]),
+  entitlementState: ENTITLEMENT_STATES,
+  deletionStatus: new Set<unknown>(["NONE", ...DELETION_STATES]),
+};
+const ACCOUNT_FILTER_KEYS = Object.keys(ACCOUNT_FILTERS) as (keyof typeof ACCOUNT_FILTERS)[];
+const ACCOUNT_SCAN_LIMIT = 100;
 const SUPPORT_VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
 function safeTimestamp(value: unknown) {
@@ -86,7 +101,38 @@ function isDocumentId(value: string) {
     !/[\/\u0000-\u001f\u007f]/.test(value) && value !== "." && value !== ".." && !/^__.*__$/.test(value);
 }
 
-function adminPage(req: ApiRequest, collection: AdminCollection, map: (row: AdminRecord) => unknown, store: BackendStore) {
+function readAccountQuery(req: ApiRequest, search: boolean) {
+  const params = req.query ?? new URLSearchParams(req.path.split("?")[1]);
+  if ([...params.keys()].some(key => params.getAll(key).length !== 1 ||
+      !(Object.hasOwn(ACCOUNT_FILTERS, key) || key === "from" || key === "to" ||
+        (!search && (key === "limit" || key === "cursor"))))) return null;
+
+  const filters = ACCOUNT_FILTER_KEYS.map(key => [key, params.get(key)] as const);
+  if (filters.some(([key, value]) => value !== null && !ACCOUNT_FILTERS[key].has(value))) return null;
+  const from = params.get("from");
+  const to = params.get("to");
+  const limit = params.get("limit") ?? "25";
+  if ([from, to].some(value => value !== null && !/^\d{1,15}$/.test(value)) ||
+      (from !== null && to !== null && Number(from) >= Number(to)) ||
+      !/^(?:[1-9][0-9]?|100)$/.test(limit)) return null;
+
+  const scope = JSON.stringify(["accounts", filters, from, to]);
+  const cursor = params.get("cursor");
+  let after: string | undefined;
+  if (cursor !== null) {
+    if (!/^[A-Za-z0-9_-]{1,1300}$/.test(cursor)) return null;
+    const decoded = Buffer.from(cursor, "base64url").toString("utf8");
+    if (!decoded.startsWith(scope) || !isDocumentId(decoded.slice(scope.length))) return null;
+    after = decoded.slice(scope.length);
+  }
+  return {
+    filters, from: from === null ? null : Number(from), to: to === null ? null : Number(to),
+    size: Number(limit), after, cursorFor: (uid: string) => Buffer.from(scope + uid).toString("base64url"),
+  };
+}
+
+async function adminPage<T>(req: ApiRequest, collection: AdminCollection, map: (row: AdminRecord) => T, store: BackendStore,
+  auditMatch?: (row: T, filters: { result: string | null; actor: string | null; target: string | null }) => boolean) {
   const params = req.query ?? new URLSearchParams(req.path.split("?")[1]);
   const filterKey = collection === "adminAudit" ? "action" :
     collection === "support" || collection === "deletionRequests" ? "status" : "";
@@ -95,46 +141,68 @@ function adminPage(req: ApiRequest, collection: AdminCollection, map: (row: Admi
   const filter = filterKey ? params.get(filterKey) : null;
   const limit = params.get("limit") ?? "25";
   const cursor = params.get("cursor");
-  const chronological = collection === "adminAudit" || collection === "support";
   const fromValue = params.get("from");
   const toValue = params.get("to");
   const from = fromValue === null ? undefined : Number(fromValue);
   const to = toValue === null ? undefined : Number(toValue);
   const timeFilter = collection === "adminAudit";
+  // Firestore orderBy excludes missing timestamps. For unbounded dates use document IDs, including legacy rows.
+  const chronological = collection === "support" || (timeFilter && (from !== undefined || to !== undefined));
+  const result = params.get("result");
+  const actor = params.get("actor");
+  const target = params.get("target");
+  if (timeFilter && (actor !== null || target !== null) && req.auth?.role !== "super_admin") {
+    return errorResponse(403, "FORBIDDEN", "Bạn không có quyền lọc theo định danh audit.", req.requestId);
+  }
   const validTime = (value: string | null) => value === null || /^\d{1,15}$/.test(value);
-  const prefix = JSON.stringify([collection, filter, from, to]);
+  const prefix = JSON.stringify(timeFilter ? [collection, filter, from, to, result, actor, target] : [collection, filter, from, to]);
   let after: string | undefined;
   let afterTime: number | undefined;
   const valid = [...params.keys()].every(key => (key === filterKey || key === "limit" || key === "cursor" ||
-    (timeFilter && (key === "from" || key === "to"))) &&
+    (timeFilter && ["from", "to", "result", "actor", "target"].includes(key))) &&
     params.getAll(key).length === 1);
   if (cursor && /^[A-Za-z0-9_-]{1,1200}$/.test(cursor)) {
     const decoded = Buffer.from(cursor, "base64url").toString("utf8");
     if (decoded.startsWith(prefix)) {
-      const data = /^(\d{0,15}):(.+)$/s.exec(decoded.slice(prefix.length));
+      const data = /^((?:\d+(?:\.\d+)?(?:e[-+]?\d+)?)?):(.+)$/s.exec(decoded.slice(prefix.length));
       if (data?.[2] && isDocumentId(data[2]) && Boolean(data[1]) === chronological) {
-        after = data[2];
-        afterTime = data[1] ? Number(data[1]) : undefined;
+        const time = Number(data[1]);
+        if (Number.isFinite(time) && time <= 8.64e15 && (timeFilter || Number.isSafeInteger(time))) {
+          after = data[2];
+          afterTime = chronological ? time : undefined;
+        }
       }
     }
   }
   if (!valid || !/^(?:[1-9][0-9]?|100)$/.test(limit) || (filter !== null && !filters.has(filter)) ||
+      (result !== null && !AUDIT_RESULTS.has(result)) ||
+      [actor, target].some(value => value !== null && !AUDIT_IDENTIFIER.test(value)) ||
       !validTime(fromValue) || !validTime(toValue) || (from !== undefined && to !== undefined && from >= to) ||
       (cursor !== null && !after)) {
     return errorResponse(400, "INVALID_ADMIN_QUERY", "Bộ lọc hoặc phân trang không hợp lệ.", req.requestId);
   }
   const size = Number(limit);
-  const page: AdminPageQuery = { limit: size + 1, after, afterTime, chronological, from, to };
+  const scan = auditMatch && (result !== null || actor !== null || target !== null);
+  const scanLimit = scan ? 100 : size;
+  const page: AdminPageQuery = { limit: scanLimit + 1, after, afterTime, chronological,
+    from: timeFilter && chronological ? from ?? 0 : from, to: timeFilter && chronological ? to ?? 1e15 : to };
   if (filter && (filterKey === "action" || filterKey === "status")) page.filter = { field: filterKey, value: filter };
-  return store.listAdminRecords(collection, page).then(rows => {
-    const last = rows[size - 1];
-    const time = chronological ? last?.data.createdAtMs : "";
-    return { status: 200, body: {
-      items: rows.slice(0, size).map(map),
-      nextCursor: last && rows.length > size && (!chronological || Number.isSafeInteger(time))
-        ? Buffer.from(`${prefix}${time}:${last.id}`).toString("base64url") : null,
-    } };
-  });
+  const rows = await store.listAdminRecords(collection, page);
+  const items: T[] = [];
+  let index = 0;
+  for (; index < Math.min(scanLimit, rows.length) && items.length < size; index++) {
+    const row = rows[index]!;
+    if (timeFilter && chronological && safeTimestamp(row.data.createdAtMs) === null) continue;
+    const mapped = map(row);
+    if (!scan || auditMatch(mapped, { result, actor, target })) items.push(mapped);
+  }
+  const last = rows[index - 1];
+  const time = chronological ? last?.data.createdAtMs : "";
+  return { status: 200, body: {
+    items, nextCursor: last && rows.length > index && (!chronological ||
+        (timeFilter ? Number.isFinite(time) : Number.isSafeInteger(time)))
+      ? Buffer.from(`${prefix}${time}:${last.id}`).toString("base64url") : null,
+  } };
 }
 
 function supportTicketResponse(ticket: SupportTicket) {
@@ -145,15 +213,15 @@ function supportTicketResponse(ticket: SupportTicket) {
     status: SUPPORT_STATES.has(status) ? status : null, createdAtMs: safeTimestamp(createdAtMs), updatedAtMs: safeTimestamp(ticket.updatedAtMs) };
 }
 
-function adminAuditResponse(event: AdminAuditEvent) {
+function adminAuditResponse(event: AdminAuditEvent, showIdentifiers: boolean) {
   const { eventId, actorUid, actorRole, action, targetType, targetId, createdAtMs, reason } = event;
   const known = AUDIT_ACTIONS.has(action);
   const validTarget = known && (targetType === "bank" ? /^[a-z0-9_]{1,40}$/.test(targetId)
-    : targetType === "support" && /^[0-9a-f-]{36}$/.test(targetId));
-  return { eventId, actorUid: typeof actorUid === "string" && isDocumentId(actorUid) ? actorUid : null,
+    : targetType === "support" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(targetId));
+  return { eventId, actorUid: showIdentifiers && typeof actorUid === "string" && AUDIT_IDENTIFIER.test(actorUid) ? actorUid : null,
     actorRole: ADMIN_ROLES.includes(actorRole) ? actorRole : null, action: known ? action : "LEGACY",
-    targetType: validTarget ? targetType : null, targetId: validTarget ? targetId : null, createdAtMs: safeTimestamp(createdAtMs),
-    result: known ? "SUCCEEDED" : null, reason: ADMIN_REASONS.has(reason) ? reason : null,
+    targetType: validTarget ? targetType : null, targetId: showIdentifiers && validTarget ? targetId : null, createdAtMs: safeTimestamp(createdAtMs),
+    result: known && AUDIT_RESULTS.has(event.result) ? event.result : null, reason: ADMIN_REASONS.has(reason) ? reason : null,
     correlationId: typeof event.correlationId === "string" && /^req_[0-9a-f-]{36}$/.test(event.correlationId) ? event.correlationId : null };
 }
 
@@ -217,6 +285,81 @@ export function createApiRouter(deps: RouterDependencies) {
       if (error instanceof AccountDeletionRequestedError) return null;
       throw error;
     }
+  }
+
+  async function summarizeAccount(row: AdminRecord, now: number) {
+    const uid = row.id;
+    const identity = await deps.adminIdentities?.byUid(uid);
+    const accountStatus = identity ? identity.disabled ? "DISABLED" : "ACTIVE" : null;
+    const base = { uid, createdAtMs: safeTimestamp(row.data.createdAtMs), accountStatus };
+    try {
+      const account = await deps.store.readAccount(uid);
+      const expiry = safeTimestamp(account?.trial?.expiresAtMs);
+      const start = safeTimestamp(account?.trial?.activatedAtMs);
+      const trialStatus = !account ? null : !account.hasTrial ? "NONE"
+        : expiry === null || start === null || start > now || expiry <= start ? null
+          : expiry > now ? "ACTIVE" : "EXPIRED";
+      const effective = account && resolveEffectiveEntitlement(account.entitlement, now, account.hasTrial);
+      const validExpiry = effective && (effective.validUntilMs === null || safeTimestamp(effective.validUntilMs) !== null);
+      const entitlementState = validExpiry && ENTITLEMENT_STATES.has(effective.state) ? effective.state : null;
+      return { ...base, trialStatus, entitlementState, deletionStatus: account ? "NONE" : null };
+    } catch (error) {
+      if (!(error instanceof AccountDeletionRequestedError)) throw error;
+      const deletion = await deps.store.getDeletionRequest(uid);
+      return { ...base, trialStatus: null, entitlementState: null,
+        deletionStatus: deletion && DELETION_STATES.has(deletion.status) ? deletion.status : null };
+    }
+  }
+
+  async function listAccounts(req: ApiRequest, search: boolean): Promise<ApiResponse> {
+    const query = readAccountQuery(req, search);
+    if (!query) return errorResponse(400, "INVALID_ADMIN_QUERY", "Bộ lọc hoặc phân trang không hợp lệ.", req.requestId);
+    const { filters, from, to, size, after, cursorFor } = query;
+    const now = nowMs();
+    async function matchingAccount(record: AdminRecord) {
+      const created = safeTimestamp(record.data.createdAtMs);
+      if ((from !== null && (created === null || created < from)) ||
+          (to !== null && (created === null || created >= to))) return null;
+      const summary = await summarizeAccount(record, now);
+      return filters.every(([key, value]) => value === null || value === summary[key]) ? summary : null;
+    }
+
+    if (search) {
+      const fields = req.body as Record<string, unknown> | undefined;
+      if (!fields || typeof fields !== "object" || Array.isArray(fields) || Object.keys(fields).length !== 1) {
+        return errorResponse(400, "INVALID_ACCOUNT_SEARCH", "Nhập một email hoặc UID.", req.requestId);
+      }
+      let uid: string | undefined;
+      if (typeof fields.email === "string" && fields.email.length <= 254 && /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+\.[^\s@\p{Cc}]+$/u.test(fields.email)) {
+        if (!deps.adminIdentities) return capabilityUnavailable(req.requestId, "Chưa thể tra cứu email.");
+        uid = (await deps.adminIdentities.byEmail(fields.email))?.uid;
+      } else if (typeof fields.uid === "string" && fields.uid.length <= 128 && isDocumentId(fields.uid)) {
+        uid = fields.uid;
+      } else {
+        return errorResponse(400, "INVALID_ACCOUNT_SEARCH", "Email hoặc UID không hợp lệ.", req.requestId);
+      }
+      const record = uid && isDocumentId(uid) ? await deps.store.getAdminUser(uid) : null;
+      const item = record ? await matchingAccount(record) : null;
+      return { status: 200, body: { items: item ? [item] : [], nextCursor: null } };
+    }
+
+    const items: NonNullable<Awaited<ReturnType<typeof matchingAccount>>>[] = [];
+    const scanLimit = filters.some(([, value]) => value !== null) || from !== null || to !== null ? ACCOUNT_SCAN_LIMIT : size;
+    const records = await deps.store.listAdminRecords("users", { limit: scanLimit + 1, after, chronological: false });
+    for (let offset = 0; offset < Math.min(scanLimit, records.length); offset += 10) {
+      const batch = records.slice(offset, Math.min(offset + 10, scanLimit));
+      const matches = await Promise.all(batch.map(matchingAccount));
+      for (const [index, match] of matches.entries()) {
+        if (!match) continue;
+        items.push(match);
+        if (items.length === size) {
+          const nextCursor = records.length > offset + index + 1 ? cursorFor(match.uid) : null;
+          return { status: 200, body: { items, nextCursor } };
+        }
+      }
+    }
+    const nextCursor = records.length > scanLimit ? cursorFor(records[scanLimit - 1]!.id) : null;
+    return { status: 200, body: { items, nextCursor } };
   }
 
   return async function handle(req: ApiRequest): Promise<ApiResponse> {
@@ -603,24 +746,13 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "POST" && path === "/v1/admin/accounts/search") {
       const roleErr = requireRole(req, ["super_admin"]);
       if (roleErr) return roleErr;
-      const fields = req.body as Record<string, unknown> | null | undefined;
-      const email = fields?.email;
-      if (typeof email !== "string" || Object.keys(fields ?? {}).length !== 1 ||
-          email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return errorResponse(400, "INVALID_EMAIL", "Email không hợp lệ.", req.requestId);
-      }
-      if (!deps.adminIdentities) return capabilityUnavailable(req.requestId, "Chưa thể tra cứu email.");
-      const identity = await deps.adminIdentities.byEmail(email);
-      const account = identity ? await readAdminAccount(identity.uid) : null;
-      return { status: 200, body: { items: account ? [{ uid: account.uid, createdAtMs: account.createdAtMs }] : [], nextCursor: null } };
+      return listAccounts(req, true);
     }
 
     if (method === "GET" && path === "/v1/admin/accounts") {
       const roleErr = requireRole(req, ["super_admin"]);
       if (roleErr) return roleErr;
-      return adminPage(req, "users", row => ({
-        uid: row.id, createdAtMs: Number.isSafeInteger(row.data.createdAtMs) ? row.data.createdAtMs : null,
-      }), deps.store);
+      return listAccounts(req, false);
     }
 
     if (method === "GET" && path.startsWith("/v1/admin/accounts/")) {
@@ -695,6 +827,7 @@ export function createApiRouter(deps: RouterDependencies) {
         actorUid: req.auth!.uid,
         actorRole: req.auth!.role!,
         action: "UPDATE_SUPPORT_STATUS",
+        result: "SUCCEEDED",
         targetType: "support",
         targetId: ticketMatch[1]!,
         correlationId: req.requestId,
@@ -714,7 +847,10 @@ export function createApiRouter(deps: RouterDependencies) {
     if (method === "GET" && path === "/v1/admin/audit") {
       const roleErr = requireRole(req, ["super_admin", "readonly_analyst"]);
       if (roleErr) return roleErr;
-      return adminPage(req, "adminAudit", row => adminAuditResponse({ ...row.data, eventId: row.id } as AdminAuditEvent), deps.store);
+      return adminPage(req, "adminAudit", row => adminAuditResponse({ ...row.data, eventId: row.id } as AdminAuditEvent,
+        req.auth?.role === "super_admin"), deps.store, (row, { actor, target, result }) =>
+        (actor === null || row.actorUid === actor) && (target === null || row.targetId === target) &&
+        (result === null || row.result === result));
     }
 
     // Admin bank metadata update (requires reason + writes append-only audit event)
@@ -764,6 +900,7 @@ export function createApiRouter(deps: RouterDependencies) {
         actorUid: req.auth!.uid,
         actorRole: req.auth!.role!,
         action: "UPDATE_BANK_METADATA",
+        result: "SUCCEEDED",
         targetType: "bank",
         correlationId: req.requestId,
         targetId: bankId,

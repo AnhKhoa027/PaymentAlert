@@ -1,7 +1,10 @@
 export const SITE_PAGES = ["home", "privacy", "terms", "delete-account", "support"] as const;
 
-export function pageFromHash(hash: string) {
-  return SITE_PAGES.find(page => `#${page}` === hash) ?? "home";
+const HOME_SECTIONS = new Set(["", "#features", "#guide", "#banks", "#plans", "#faq", "#content"]);
+
+export function pageFromHash(hash: string, pathname = "/", base = "/") {
+  if (pathname !== base && pathname !== `${base}index.html`) return "not-found";
+  return SITE_PAGES.find(page => `#${page}` === hash) ?? (HOME_SECTIONS.has(hash) ? "home" : "not-found");
 }
 
 export function getSiteLinks(email: string, storeUrl: string) {
