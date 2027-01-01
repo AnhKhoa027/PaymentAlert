@@ -1,4 +1,17 @@
-# Ma trận blocker Release Candidate · Pipeline #30
+# Ma trận blocker Release Candidate
+
+## Pipeline #31
+
+| Hạng mục | Loại | Điều kiện đóng |
+| --- | --- | --- |
+| B01 | Nghiệm thu ngoài | Mẫu ngân hàng đã ẩn danh, được phép dùng, cùng package và signer đã xác minh. |
+| B02 | Cấu hình và nghiệm thu ngoài | Debug JSON đúng package, OAuth và SHA-256. Thử Google Sign-In và backend HTTPS trên môi trường được cấp. |
+| B03 | Nghiệm thu ngoài | Play sandbox, Android Publisher API và RTDN với tài khoản thử được phép. |
+| Audit và baseline remote | Quyền môi trường | Registry audit cho cả ba lockfile, PR #24 và file patch #30. |
+| E2E và UI | Bằng chứng kiểm thử | Khép kín A–E qua các module, UI Android theo vòng đời và trợ năng, nghiệm thu Web còn thiếu. |
+| Bàn giao | Quyền ghi | Hai thư mục D mặc định từ chối ghi. Đã dùng đường dẫn build được Git bỏ qua trong worktree. |
+
+## Pipeline #30
 
 | Hạng mục | Trạng thái | Bằng chứng hoặc điều kiện đóng |
 | --- | --- | --- |

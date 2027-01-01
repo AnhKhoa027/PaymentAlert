@@ -94,8 +94,8 @@ internal fun screenHorizontalPadding(): Dp = if (isCompactWidth()) 16.dp else 18
  */
 @Composable
 internal fun PaymentAlertLogo(
-    size: Dp = 40.dp,
     modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
 ) {
     Image(
         painter = painterResource(R.drawable.payment_alert_logo),
@@ -208,8 +208,8 @@ internal fun PaBrandHeader(
 internal fun PaAvatar(
     photoUrl: String?,
     displayName: String?,
-    size: Dp = 40.dp,
     modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
 ) {
     val paColors = LocalPaColors.current
     var bitmap by remember(photoUrl) { mutableStateOf<Bitmap?>(null) }
@@ -324,9 +324,9 @@ internal fun PaIconButton(
 internal fun PrimaryButton(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    modifier: Modifier = Modifier,
 ) {
     val paColors = LocalPaColors.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -363,9 +363,9 @@ internal fun PrimaryButton(
 internal fun PaSecondaryButton(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
@@ -400,9 +400,9 @@ internal fun PaSecondaryButton(
 internal fun PaSoftButton(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    modifier: Modifier = Modifier,
 ) {
     val paColors = LocalPaColors.current
     val colors = MaterialTheme.colorScheme
@@ -434,9 +434,9 @@ internal fun PaSoftButton(
 internal fun PaDangerButton(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    modifier: Modifier = Modifier,
 ) {
     val paColors = LocalPaColors.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -467,9 +467,9 @@ internal fun PaDangerButton(
 internal fun PaHeroButton(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Button(
@@ -559,8 +559,8 @@ internal fun PaHero(
 
 @Composable
 internal fun PaDashedDivider(
-    color: Color = PaHeroDashed,
     modifier: Modifier = Modifier,
+    color: Color = PaHeroDashed,
 ) {
     Canvas(modifier.fillMaxWidth().height(1.dp)) {
         drawLine(
@@ -669,8 +669,8 @@ internal fun PaBadge(
 @Composable
 internal fun PaNotice(
     label: String,
-    warning: Boolean = false,
     modifier: Modifier = Modifier,
+    warning: Boolean = false,
 ) {
     val paColors = LocalPaColors.current
     val bg = if (warning) paColors.warningBg else paColors.infoBg
@@ -809,9 +809,9 @@ internal fun PaPill(
 @Composable
 internal fun PaSectionHeader(
     title: String,
+    modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     val paColors = LocalPaColors.current
     Row(
@@ -845,13 +845,13 @@ internal fun PaSectionHeader(
 @Composable
 internal fun PaListRow(
     title: String,
-    subtitle: String? = null,
     leading: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     showChevron: Boolean = onClick != null && trailing == null,
     backgroundColor: Color = Color.Transparent,
-    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(

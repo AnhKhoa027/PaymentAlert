@@ -223,69 +223,78 @@ if (devLanAddress != null) androidComponents.onVariants { variant ->
 }
 
 if (requireGoogleServices) androidComponents.onVariants { variant ->
-    val taskName = "process${variant.name.replaceFirstChar(Char::uppercaseChar)}GoogleServices"
     val variantName = variant.name
+    val taskSuffix = variantName.replaceFirstChar(Char::uppercaseChar)
+    val packageName = variant.applicationId
+    val profile = buildProfile ?: "configured Firebase"
     val signing = if (variantName == "debug") android.signingConfigs.getByName("debug")
         else android.signingConfigs.findByName("release")
     val variantConfig = layout.projectDirectory.file("src/$variantName/google-services.json").asFile
     val input = firebaseConfigDir.orNull?.let { file(it).resolve("$variantName/google-services.json") } ?: variantConfig
-    tasks.named<GoogleServicesTask>(taskName) {
+    val processGoogleServices = tasks.named<GoogleServicesTask>("process${taskSuffix}GoogleServices") {
         val stagedConfig = temporaryDir.resolve("google-services.json")
         googleServicesJsonFiles.set(listOf(stagedConfig))
         outputs.upToDateWhen { false }
         outputs.doNotCacheIf("Validate Firebase OAuth against the current signing key") { true }
         doFirst {
-            require(input.isFile) { "Missing Firebase JSON for $variantName. Set PAYMENTALERT_FIREBASE_CONFIG_DIR or provide src/$variantName/google-services.json." }
+            val expectedPackage = packageName.get()
+            val context = "$profile/$variantName ($expectedPackage)"
+            require(input.isFile) { "$context: missing Firebase config at $input. Set PAYMENTALERT_FIREBASE_CONFIG_DIR." }
             val json = input.readBytes()
             val document = runCatching { JsonSlurper().parseText(json.decodeToString().removePrefix("\uFEFF")) as? Map<*, *> }.getOrNull()
             val project = document?.get("project_info") as? Map<*, *>
             val projectNumber = project?.get("project_number") as? String
             require(project?.get("project_id") == "paymentalert-dfcad" && projectNumber?.matches(Regex("[0-9]+")) == true) {
-                "Firebase JSON must identify project paymentalert-dfcad."
+                "$context: Firebase config must identify project paymentalert-dfcad."
             }
-            val packageName = applicationId.get()
             val client = (document?.get("client") as? List<*>)?.filterIsInstance<Map<*, *>>()?.singleOrNull {
                 val info = it["client_info"] as? Map<*, *>
-                (info?.get("android_client_info") as? Map<*, *>)?.get("package_name") == packageName
+                (info?.get("android_client_info") as? Map<*, *>)?.get("package_name") == expectedPackage
             }
-            val info = client?.get("client_info") as? Map<*, *>
+            requireNotNull(client) { "$context: Firebase config must contain exactly one Android client for $expectedPackage." }
+            val info = client["client_info"] as? Map<*, *>
             val appId = info?.get("mobilesdk_app_id") as? String
             require(appId?.matches(Regex("1:$projectNumber:android:[0-9a-f]+")) == true) {
-                "Missing or invalid Firebase App ID for $packageName."
+                "$context: missing or invalid Firebase App ID."
             }
-            val apiKeys = (client?.get("api_key") as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+            val apiKeys = (client["api_key"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
             val apiKey = apiKeys.firstOrNull()?.get("current_key") as? String
-            require(apiKey?.matches(Regex("AIza[a-zA-Z0-9_-]{35}")) == true) { "Missing or invalid Firebase API key for $packageName." }
-            val oauth = (client?.get("oauth_client") as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
+            require(apiKey?.matches(Regex("AIza[a-zA-Z0-9_-]{35}")) == true) { "$context: missing or invalid Firebase API key." }
+            val oauth = (client["oauth_client"] as? List<*>)?.filterIsInstance<Map<*, *>>().orEmpty()
             val clientIdPattern = Regex("$projectNumber-[a-zA-Z0-9_-]+\\.apps\\.googleusercontent\\.com")
             val webClient = oauth.firstOrNull { it["client_type"] == 3 }?.get("client_id") as? String
-            require(webClient?.matches(clientIdPattern) == true) { "Missing or invalid web OAuth client for $packageName." }
+            require(webClient?.matches(clientIdPattern) == true) { "$context: missing or invalid web OAuth client (default_web_client_id)." }
             val cert = runCatching {
                 val config = checkNotNull(signing)
                 val store = checkNotNull(config.storeFile)
                 KeyStore.getInstance(store, config.storePassword?.toCharArray())
                     .getCertificate(config.keyAlias).encoded
             }.getOrNull()
-            require(cert != null) { "Signing certificate unavailable for $variantName. Configure the authorized keystore before building." }
+            require(cert != null) { "$context: signing certificate unavailable. Use the authorized keystore." }
             val sha1 = MessageDigest.getInstance("SHA-1").digest(cert).joinToString("") { "%02x".format(it) }
             val sha256 = MessageDigest.getInstance("SHA-256").digest(cert).joinToString("") { "%02x".format(it) }
             if (variantName == "debug") {
                 require(sha256 == "718cc8aa42b2834a1364e2e6bebbc10967081c6dc2d0dc0086c2c82eb60e7c16") {
-                    "Debug signing SHA-256 differs from the authorized Firebase certificate."
+                    "$context: signing SHA-256 $sha256 differs from the authorized Firebase Debug certificate."
                 }
             } else {
                 require(sha256 == releaseSigningSha256) {
-                    "Set PAYMENTALERT_RELEASE_SIGNING_SHA256 to the registered Release SHA-256 and use its signing key."
+                    "$context: signing SHA-256 $sha256 does not match PAYMENTALERT_RELEASE_SIGNING_SHA256. Use the registered Release certificate."
                 }
             }
             require(oauth.any {
                 val androidInfo = it["android_info"] as? Map<*, *>
                 it["client_type"] == 1 && (it["client_id"] as? String)?.matches(clientIdPattern) == true &&
-                    androidInfo?.get("package_name") == packageName &&
+                    androidInfo?.get("package_name") == expectedPackage &&
                     (androidInfo?.get("certificate_hash") as? String)?.equals(sha1, ignoreCase = true) == true
-            }) { "No Android OAuth client matches $packageName and its signing SHA-1." }
+            }) { "$context: no Android OAuth client matches signing SHA-1 $sha1." }
             stagedConfig.writeBytes(json)
         }
+    }
+    tasks.register("preflight${taskSuffix}Firebase") {
+        group = "verification"
+        description = "Validate the $profile Firebase configuration and generate $variantName Google Services resources."
+        dependsOn(processGoogleServices)
     }
 }
 

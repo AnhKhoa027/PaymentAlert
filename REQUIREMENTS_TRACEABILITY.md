@@ -1,5 +1,14 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #31
+
+| Yêu cầu | Bằng chứng |
+| --- | --- |
+| Runtime và dependency Web | Manifest, lockfile, Node 24 trong CI và [kết quả chạy](docs/TEST_RESULTS.md). |
+| OAuth và APK Android | `android/app/build.gradle.kts`, [checklist Firebase](docs/FIREBASE_SETUP_CHECKLIST.md), log preflight và manifest APK. |
+| Browser, trial, ticket, audit, xóa tài khoản | `backend/tests/webBrowser.integration.mjs` và [ma trận E2E](docs/PIPELINE_31_ACCEPTANCE.md). |
+| Chuẩn bị môi trường #32 | [Hồ sơ triển khai](docs/DEPLOYMENT_READINESS.md) và [checklist bên ngoài](docs/EXTERNAL_ACCEPTANCE_CHECKLIST.md). |
+
 ## Pipeline #30
 
 | Yêu cầu | Bằng chứng |
