@@ -1,5 +1,22 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #30
+
+| Gate | Lệnh và kết quả |
+| --- | --- |
+| Backend · Node 22.13 | `npm.cmd ci --offline --no-audit --no-fund` cài 208 gói, `npm.cmd run build` đạt, `npm.cmd test` 67/67, 0 bỏ qua. |
+| Auth và Firestore | `firebase emulators:exec --only auth,firestore` chạy hai suite theo thứ tự, 13/13, 0 bỏ qua. Project demo, dữ liệu tổng hợp. |
+| Android build và unit | Gradle 8.13, JDK 21.0.13.1, SDK 36, offline. Preview `build lint --continue` và `:app:assembleDebug` đạt. Engine 51/51, Debug 82/82 và Release 82/82, 0 bỏ qua. Lint Debug 0 lỗi/28 cảnh báo, Release 0 lỗi/30 cảnh báo. Profile Emulator `:app:assembleDebug` đạt, Debug 82/82. |
+| Android instrumentation | AVD API 36 cô lập trên D. Runner dùng dữ liệu tổng hợp, 3 ca migration, cách ly tài khoản/ghi đồng thời và pipeline thông báo, 0 lỗi. |
+| Android UI smoke | `node android/tools/ui-smoke.cjs` đạt trên AVD API 36. Kiểm tra Welcome, Home, QR, lịch sử, thống kê, ngân hàng, gói sử dụng, chẩn đoán, Dark Mode và bố cục 320dp với font 130%. Có 15 ảnh. TalkBack và ma trận font 200% chưa chạy. |
+| Android → Backend → Firestore → Admin API | Tái hiện lỗi Auth Emulator thiếu định danh SDK trên AVD. Sau bản sửa, Android đăng nhập, kích hoạt trial 7 ngày, Firestore lưu entitlement, màn thiết lập hiển thị trial và Admin API tìm đúng UID. Nghiệm thu Admin Web bằng browser còn thiếu. |
+| Firebase-only Debug | `:app:processDebugGoogleServices` từ chối với `Missing Firebase JSON for debug`. JSON tìm thấy thuộc `vn.paymentalert.app` và có Android OAuth/Web OAuth, nên chỉ có bằng chứng kiểm tra cấu trúc của cấu hình Release. |
+| Admin Web | `npm.cmd ci --offline --no-audit --no-fund`, build đạt trên Node 22.13, `npm.cmd test -- --pool=threads` 16/16. Gate Node ≥24.12 chưa chạy. |
+| Landing Web | `npm.cmd ci --offline --no-audit --no-fund`, build đạt trên Node 22.13, `npm.cmd test -- --pool=threads` 6/6. Gate Node ≥24.12 chưa chạy. |
+| Browser | Chrome và Edge headless lỗi `GPU process isn't usable`. E2E, ảnh và kiểm tra responsive/keyboard trên browser chưa chạy. |
+
+Hai ca Web cho request lọc tài khoản và route 404 đỏ trước bản sửa. Ca audit legacy đỏ trước bản sửa vì API trả `400` khi nhận bộ lọc định danh. [Nghiệm thu #30](PIPELINE_30_ACCEPTANCE.md)
+
 ## Pipeline #29 · Admin Web và Landing Web
 
 **`PARTIALLY_COMPLETE_BLOCKED`**. Worktree `aio/job-29` bắt đầu sạch tại `4a9a3ff5a7e0c83818d0c6d11d2f708344302b16`, trùng với `main` cục bộ. Merge có đúng 37 tệp so với parent thứ nhất. `git diff --quiet 256ce20 HEAD` thoát 0 ở baseline. Ref `origin/main` cục bộ tại `282099c` chậm 40 commit. PR #22 và ref từ xa chưa xác minh.

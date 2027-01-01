@@ -1,5 +1,11 @@
 # Ma trận quyền Admin · Pipeline #29
 
+## Bổ sung Pipeline #30
+
+- `GET /v1/admin/accounts` và `POST /v1/admin/accounts/search` yêu cầu `super_admin`. Tìm email hoặc UID chính xác qua body. Kết quả chỉ gồm tài khoản đã khởi tạo, với tình trạng Firebase Auth và quyền thuê bao ở các trường riêng.
+- `GET /v1/admin/audit` cho `super_admin` và `readonly_analyst`. `super_admin` được xem và lọc định danh actor, target. Backend trả `403` khi `readonly_analyst` gửi hai bộ lọc này.
+- Audit ngày dùng khoảng UTC `[from,to)`. Khi không lọc ngày, thứ tự theo ID để giữ bản ghi thiếu timestamp. Bộ lọc kết quả chỉ dùng giá trị lưu rõ trong audit.
+
 | Tuyến API | Phương thức và hành động | Vai trò | Phạm vi | Audit |
 | --- | --- | --- | --- | --- |
 | `/v1/admin/session` | GET phiên | Bốn vai trò Admin | Vai trò khớp giữa token và danh tính Firebase hiện hành | Không |

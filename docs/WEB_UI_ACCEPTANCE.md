@@ -1,5 +1,9 @@
 # Nghiệm thu giao diện Web · Pipeline #29
 
+## Pipeline #30
+
+Admin bổ sung nhãn cho trường lọc tài khoản và audit, trạng thái tải/rỗng/lỗi, điều khiển phân trang và phần tử `details` mở bằng bàn phím. Landing hiển thị 404 dùng bố cục hiện có và dẫn về trang chủ. Unit test và build đã chạy trên Node 22.13. Kiểm tra trực quan, keyboard/focus, contrast và sáu kích thước màn hình vẫn chưa nghiệm thu vì Chrome headless dừng lúc khởi động GPU.
+
 Admin bố trí sidebar desktop, menu danh mục trên màn hình nhỏ, chế độ sáng/tối và trạng thái tải, lỗi, dữ liệu rỗng. Các thao tác đổi trạng thái dùng xác nhận trình duyệt. Trang tổng quan hiển thị số liệu Backend. Danh mục tài khoản và thuê bao dùng luồng xem chi tiết trong trang.
 
 Landing dùng bố cục mobile-first và điều hướng đoạn. Trang chính hiển thị trạng thái nguồn từ cấu hình công khai khi có kết nối. FAQ, hướng dẫn, Privacy, Terms và biểu mẫu xóa có liên kết trực tiếp bằng fragment. Tiêu đề và mô tả tìm kiếm dùng nội dung sản phẩm.

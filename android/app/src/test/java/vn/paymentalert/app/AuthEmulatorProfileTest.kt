@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import vn.paymentalert.app.data.remote.authEmulatorSdkOptions
 import vn.paymentalert.app.data.remote.awaitEmulatorIdentityChoice
 import vn.paymentalert.app.data.remote.isAuthEmulatorProfile
 
@@ -59,6 +60,19 @@ class AuthEmulatorProfileTest {
         assertTrue(isAuthEmulatorProfile(true, true, "demo-paymentalert-local", false, apiBaseUrl))
         assertFalse(isAuthEmulatorProfile(true, true, "demo-paymentalert-local", true, apiBaseUrl))
         assertFalse(isAuthEmulatorProfile(true, true, "demo-paymentalert-local", false, "https://api.example.invalid"))
+    }
+
+    @Test fun `only the isolated emulator supplies its own SDK identifiers`() {
+        val projectId = "demo-paymentalert-local"
+        val local = checkNotNull(authEmulatorSdkOptions(true, true, projectId, false, apiBaseUrl))
+        assertEquals(projectId, local.projectId)
+        assertTrue(local.applicationId.isNotBlank())
+        assertEquals("demo-key", local.apiKey)
+        assertNull(authEmulatorSdkOptions(false, true, projectId, false, apiBaseUrl))
+        assertNull(authEmulatorSdkOptions(true, false, projectId, false, apiBaseUrl))
+        assertNull(authEmulatorSdkOptions(true, true, projectId, true, apiBaseUrl))
+        assertNull(authEmulatorSdkOptions(true, true, "paymentalert-dfcad", false, apiBaseUrl))
+        assertNull(authEmulatorSdkOptions(true, true, projectId, false, "https://example.invalid"))
     }
 
     @Test fun `emulator mode accepts trailing slash and rejects malformed project ids or endpoints`() {

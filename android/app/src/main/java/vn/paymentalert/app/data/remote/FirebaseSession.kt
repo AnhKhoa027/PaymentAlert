@@ -36,7 +36,8 @@ import kotlin.coroutines.resume
 internal class FirebaseSession(context: Context) {
     private val credentials = CredentialManager.create(context)
     private val resourceOptions = FirebaseOptions.fromResource(context)
-    private val emulator = isAuthEmulatorBuild(resourceOptions != null)
+    private val emulatorOptions = authEmulatorSdkOptions(resourceOptions != null)
+    private val emulator = emulatorOptions != null
     private val serverClientId = googleServerClientId(
         webClientResource(context), BuildConfig.GOOGLE_WEB_CLIENT_ID, resourceOptions != null,
     )
@@ -126,7 +127,9 @@ internal class FirebaseSession(context: Context) {
 
     private fun initializeAuth(context: Context): FirebaseAuth? {
         if (BuildConfig.AUTH_EMULATOR_ENABLED && !emulator) return null
-        val options = resourceOptions ?: legacyFirebaseOptions() ?: return null
+        val options = emulatorOptions?.let {
+            FirebaseOptions.Builder().setApplicationId(it.applicationId).setApiKey(it.apiKey).setProjectId(it.projectId).build()
+        } ?: resourceOptions ?: legacyFirebaseOptions() ?: return null
         if (options.apiKey.isNullOrBlank() || options.projectId.isNullOrBlank()) return null
         if (!emulator && options.projectId?.startsWith("demo-") == true) return null
         val app = FirebaseApp.initializeApp(context, options, "paymentalert")
@@ -155,7 +158,21 @@ internal fun isAuthEmulatorProfile(
 ): Boolean = debug && enabled && !hasFirebaseResources &&
     projectId.matches(Regex("demo-[a-z0-9-]+")) && apiBaseUrl.trimEnd('/') == "http://10.0.2.2:8787"
 
-private fun isAuthEmulatorBuild(hasFirebaseResources: Boolean): Boolean = isAuthEmulatorProfile(
+internal data class EmulatorSdkOptions(val applicationId: String, val apiKey: String, val projectId: String)
+
+internal fun authEmulatorSdkOptions(
+    debug: Boolean,
+    enabled: Boolean,
+    projectId: String,
+    hasFirebaseResources: Boolean,
+    apiBaseUrl: String,
+): EmulatorSdkOptions? {
+    if (!isAuthEmulatorProfile(debug, enabled, projectId, hasFirebaseResources, apiBaseUrl)) return null
+    // Firebase Auth requires nonempty SDK identifiers even against a local demo project.
+    return EmulatorSdkOptions("1:0:android:0000000000000000", "demo-key", projectId)
+}
+
+private fun authEmulatorSdkOptions(hasFirebaseResources: Boolean): EmulatorSdkOptions? = authEmulatorSdkOptions(
     debug = BuildConfig.DEBUG,
     enabled = BuildConfig.AUTH_EMULATOR_ENABLED,
     projectId = BuildConfig.FIREBASE_PROJECT_ID,
@@ -164,7 +181,7 @@ private fun isAuthEmulatorBuild(hasFirebaseResources: Boolean): Boolean = isAuth
 )
 
 internal fun signInActionLabel(context: Context): String =
-    if (isAuthEmulatorBuild(FirebaseOptions.fromResource(context) != null)) "Đăng nhập thử (Emulator)"
+    if (authEmulatorSdkOptions(FirebaseOptions.fromResource(context) != null) != null) "Đăng nhập thử (Emulator)"
     else "Tiếp tục với Google"
 
 private enum class EmulatorIdentity(val id: String, val label: String) {

@@ -126,6 +126,18 @@ test("admin responses omit legacy ticket text and legacy audit reasons", async (
   await store.updateSupportStatus("IN_REVIEW", { eventId: "old", actorUid: "admin", actorRole: "super_admin",
     action: "UPDATE_SUPPORT_STATUS", targetType: "support", targetId: ticketId, reason: legacy, createdAtMs: 1 });
   const base = { headers: {}, auth: { uid: "admin", role: "super_admin" as const, authTimeSeconds: 1 }, requestId: "legacy" };
+    const adminAudit = await router({ ...base, method: "GET", path: "/v1/admin/audit?action=UPDATE_SUPPORT_STATUS&actor=admin&target=" + ticketId });
+    assert.equal(adminAudit.status, 200);
+    assert.deepEqual((adminAudit.body as { items: unknown[] }).items, [ {
+      eventId: "old", actorUid: "admin", actorRole: "super_admin", action: "UPDATE_SUPPORT_STATUS",
+      targetType: "support", targetId: ticketId, createdAtMs: 1, result: null, reason: null, correlationId: null,
+    } ]);
+    const analyst = { ...base, auth: { ...base.auth, role: "readonly_analyst" as const }, method: "GET" };
+    assert.equal((await router({ ...analyst, path: "/v1/admin/audit?actor=admin" })).status, 403);
+    const redacted = await router({ ...analyst, path: "/v1/admin/audit" });
+    assert.match(JSON.stringify(redacted.body), /"actorUid":null.*"targetId":null/);
+    const successes = await router({ ...base, method: "GET", path: "/v1/admin/audit?result=SUCCEEDED" });
+    assert.deepEqual(successes.body, { items: [], nextCursor: null });
   for (const result of [await router({ ...base, method: "GET", path: "/v1/admin/support" }),
     await router({ ...base, method: "GET", path: "/v1/admin/audit" }),
     await router({ ...base, method: "PATCH", path: `/v1/admin/support/${ticketId}`,
@@ -745,11 +757,50 @@ test("account pagination is bounded, role-gated and scoped to initialized accoun
   const page = first.body as { items: { uid: string }[]; nextCursor: string };
   assert.deepEqual(page.items.map(row => row.uid), ["synthetic-a"]);
   const second = await router({ ...request, auth, path: `${request.path}&cursor=${page.nextCursor}` });
-  assert.deepEqual(second.body, { items: [{ uid: "synthetic-b", createdAtMs: 200 }], nextCursor: null });
+  assert.deepEqual(second.body, { items: [{ uid: "synthetic-b", createdAtMs: 200,
+    accountStatus: null, trialStatus: "NONE", entitlementState: "TRIAL_ELIGIBLE", deletionStatus: "NONE",
+  }], nextCursor: null });
   assert.equal((await router({ ...request, auth, path: `/v1/admin/audit?cursor=${page.nextCursor}` })).status, 400);
   assert.equal((await router({ ...request, auth, path: "/v1/admin/accounts?limit=101" })).status, 400);
   assert.equal((await router({ ...request, auth, path: "/v1/admin/accounts/%2F" })).status, 400);
   assert.equal((await router({ ...request, auth, path: "/v1/admin/accounts/uninitialized" })).status, 404);
+});
+
+test("admin account filters join identity, trial and deletion without skipping empty scan pages", async () => {
+  const store = new InMemoryBackendStore();
+  for (let index = 0; index < 100; index++) {
+    await store.readAccount(`a-${String(index).padStart(3, "0")}`, 100);
+  }
+  await store.readAccount("member", 200, true);
+  const member = { uid: "member", disabled: true, email: "member@example.test", displayName: null };
+  const router = createApiRouter({
+    store, expectedPackageName: "vn.paymentalert.app", allowedProductIds: new Set(),
+    purchaseVerifier: { verifySubscription: async () => { throw new Error("Unused"); } },
+    nowProvider: () => 250,
+    adminIdentities: {
+      byUid: async uid => uid === member.uid ? member : null,
+      byEmail: async email => email === member.email ? member : null,
+    },
+  });
+  const auth = { uid: "synthetic-admin", role: "super_admin" as const, authTimeSeconds: 1 };
+  const base = { method: "GET", headers: {}, requestId: "synthetic", auth };
+  const path = "/v1/admin/accounts?limit=1&accountStatus=DISABLED&trialStatus=ACTIVE&entitlementState=TRIAL_ACTIVE&deletionStatus=NONE&from=100&to=201";
+  const first = await router({ ...base, path });
+  assert.equal(first.status, 200);
+  const page = first.body as { items: unknown[]; nextCursor: string };
+  assert.deepEqual(page.items, []);
+  assert.ok(page.nextCursor);
+  const expected = { items: [{
+    uid: "member", createdAtMs: 200, accountStatus: "DISABLED", trialStatus: "ACTIVE",
+    entitlementState: "TRIAL_ACTIVE", deletionStatus: "NONE",
+  }], nextCursor: null };
+  assert.deepEqual((await router({ ...base, path: `${path}&cursor=${page.nextCursor}` })).body, expected);
+  assert.equal((await router({ ...base, path: `${path.replace("DISABLED", "ACTIVE")}&cursor=${page.nextCursor}` })).status, 400);
+  for (const body of [{ uid: "member" }, { email: member.email }]) {
+    assert.deepEqual((await router({ ...base, method: "POST", path: "/v1/admin/accounts/search?accountStatus=DISABLED", body })).body, expected);
+  }
+  assert.equal((await router({ ...base, path: "/v1/admin/accounts?accountStatus=TRIAL_ACTIVE" })).status, 400);
+  assert.equal((await router({ ...base, method: "POST", path: "/v1/admin/accounts/search", body: { uid: "member", email: member.email } })).status, 400);
 });
 
 test("admin session reports only the role of the verified identity", async () => {

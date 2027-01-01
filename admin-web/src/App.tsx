@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { ADMIN_REASON_LABELS, createAdminApiClient, isAdminReason, SUPPORT_STATUSES, type AccountDetail, type AccountRow, type AdminApiResult, type DeletionRow, type OverviewStats, type SupportStatus, type SupportTicketItem, type SystemInfo, type TestAccount } from "./api";
+import { ADMIN_REASON_LABELS, createAdminApiClient, isAdminReason, SUPPORT_STATUSES, type AccountDetail, type AccountFilters, type AccountRow, type AccountSearch, type AdminApiResult, type DeletionRow, type OverviewStats, type SupportStatus, type SupportTicketItem, type SystemInfo, type TestAccount } from "./api";
 import { createFirebaseAdminSession, isFirebaseAdminConfigured, isLocalAdminEndpoint, type AdminSession } from "./firebaseSession";
 import { canAccessTab, ROLE_LABELS_VI, type AdminTab, type AuditEvent, type BankMetadata } from "./rbac";
 import { bankLogo, logo } from "../../web-brand";
@@ -52,7 +52,14 @@ const ENTITLEMENT_LABELS: Readonly<Record<string, string>> = {
 };
 const DATE_TIME = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
 const DELETION_LABELS = { PENDING: "Chờ xử lý", PROCESSING: "Đang xử lý", COMPLETED: "Đã hoàn tất" };
+const ACCOUNT_COLUMNS = [
+  { key: "accountStatus", label: "Trạng thái tài khoản", values: { ACTIVE: "Đang hoạt động", DISABLED: "Đã vô hiệu hóa" } },
+  { key: "trialStatus", label: "Dùng thử", values: { NONE: "Chưa dùng thử", ACTIVE: "Đang dùng thử", EXPIRED: "Hết hạn" } },
+  { key: "entitlementState", label: "Quyền sử dụng", values: { ...ENTITLEMENT_LABELS, ENTITLEMENT_UNKNOWN: "Chưa xác định" } },
+  { key: "deletionStatus", label: "Yêu cầu xóa", values: { NONE: "Chưa yêu cầu", ...DELETION_LABELS } },
+] as const satisfies readonly { key: keyof AccountFilters; label: string; values: Readonly<Record<string, string>> }[];
 const AUDIT_LABELS = { UPDATE_BANK_METADATA: "Cập nhật ngân hàng", UPDATE_SUPPORT_STATUS: "Cập nhật hỗ trợ" };
+const AUDIT_RESULT_LABELS: Readonly<Record<string, string>> = { SUCCEEDED: "Thành công", FAILED: "Thất bại" };
 
 function formatDate(value: number | null | undefined) {
   return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8.64e15
@@ -79,14 +86,16 @@ export function App() {
   const [filter, setFilter] = useState("");
   const [auditFrom, setAuditFrom] = useState("");
   const [auditTo, setAuditTo] = useState("");
+  const [auditFilters, setAuditFilters] = useState<{ actor?: string; target?: string; result?: string }>();
   const [ticketSearch, setTicketSearch] = useState("");
   const [cursor, setCursor] = useState<string | undefined>();
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
+  const [accountFilters, setAccountFilters] = useState<AccountFilters>();
+  const [accountSearch, setAccountSearch] = useState<AccountSearch>();
   const [deletions, setDeletions] = useState<DeletionRow[]>([]);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [account, setAccount] = useState<AccountDetail | null>(null);
-  const [lookupUid, setLookupUid] = useState("");
   const [lookupBusy, setLookupBusy] = useState(false);
   const accountRequest = useRef<AbortController | null>(null);
 
@@ -117,12 +126,15 @@ export function App() {
     setAudits([]);
     setTestAccounts([]);
     setAccounts([]);
+    setAccountFilters(undefined);
+    setAccountSearch(undefined);
     setDeletions([]);
     setSystem(null);
     resetAccount();
     setFilter("");
     setAuditFrom("");
     setAuditTo("");
+    setAuditFilters(undefined);
     setTicketSearch("");
     setCursor(undefined);
     setNextCursor(null);
@@ -204,7 +216,7 @@ export function App() {
     }
 
     switch (tab) {
-      case "overview": void load(authenticated(session, api.getOverview), setOverview); break;
+      case "overview": void load(authenticated(session, token => api.getOverview(token, request.signal)), setOverview); break;
       case "banks": void load(api.getPublicConfig(), data => setBanks(Array.isArray(data.banks) ? data.banks : [])); break;
       case "support":
         if (ticketSearch) void load(authenticated(session, token => api.getSupportTicket(token, ticketSearch, request.signal)), data => applyPage({ items: [data], nextCursor: null }, setTickets));
@@ -213,22 +225,21 @@ export function App() {
       case "audit": {
         const from = auditFrom ? Date.parse(`${auditFrom}T00:00:00+07:00`) : undefined;
         const to = auditTo ? Date.parse(`${auditTo}T00:00:00+07:00`) + 86_400_000 : undefined;
-        void load(authenticated(session, token => api.getAuditLogs(token, cursor, filter, request.signal, from, to)), data => applyPage(data, setAudits));
+        void load(authenticated(session, token => api.getAuditLogs(token, cursor, filter, request.signal, from, to, auditFilters)), data => applyPage(data, setAudits));
         break;
       }
-      case "accounts": void load(authenticated(session, token => api.getAccounts(token, cursor, request.signal)), data => applyPage(data, setAccounts)); break;
+      case "accounts": void load(authenticated(session, token => api.getAccounts(token, cursor, request.signal, accountFilters, accountSearch)), data => applyPage(data, setAccounts)); break;
       case "deletions": void load(authenticated(session, token => api.getDeletions(token, cursor, filter, request.signal)), data => applyPage(data, setDeletions)); break;
       case "system": void load(authenticated(session, token => api.getSystem(token, request.signal)), setSystem); break;
       case "test-accounts": void load(authenticated(session, api.getTestAccounts), data => setTestAccounts(data.items)); break;
     }
     return () => { active = false; request.abort(); };
-  }, [reload, session, tab, cursor, filter, auditFrom, auditTo, ticketSearch]);
+  }, [reload, session, tab, cursor, filter, auditFrom, auditTo, auditFilters, ticketSearch, accountFilters, accountSearch]);
 
   function resetAccount() {
     accountRequest.current?.abort();
     accountRequest.current = null;
     setAccount(null);
-    setLookupUid("");
     setLookupBusy(false);
   }
 
@@ -242,7 +253,10 @@ export function App() {
       setFilter("");
       setAuditFrom("");
       setAuditTo("");
+      setAuditFilters(undefined);
       setTicketSearch("");
+      setAccountFilters(undefined);
+      setAccountSearch(undefined);
       setCursor(undefined);
       setNextCursor(null);
       resetAccount();
@@ -259,28 +273,34 @@ export function App() {
     loadTab(tab);
   }
 
+  function applyAccountFilters(form: HTMLFormElement, reset = false) {
+    if (reset) form.reset();
+    const fields = new FormData(form);
+    const text = (key: string) => String(fields.get(key) ?? "").trim();
+    const fromDate = text("accountFrom");
+    const toDate = text("accountTo");
+    if (fromDate && toDate && fromDate > toDate) {
+      setErrorMsg("Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.");
+      return;
+    }
+    const from = fromDate ? Math.max(0, Date.parse(`${fromDate}T00:00:00+07:00`)) : undefined;
+    const to = toDate ? Date.parse(`${toDate}T00:00:00+07:00`) + 86_400_000 : undefined;
+    setAccountFilters({ ...Object.fromEntries(ACCOUNT_COLUMNS.map(({ key }) => [key, text(key)])), from, to });
+    const lookup = text("lookup");
+    setAccountSearch(lookup ? (text("lookupType") === "email" ? { email: lookup } : { uid: lookup }) : undefined);
+    resetAccount();
+    changePage();
+  }
+
   async function viewAccount(uid: string) {
     if (!session || !canAccessTab(session.role, "accounts")) return;
     accountRequest.current?.abort();
     const request = new AbortController();
     accountRequest.current = request;
-    setLookupUid(uid);
     setAccount(null);
     setErrorMsg(null);
     setLookupBusy(true);
-    let accountId = uid;
-    if (uid.includes("@")) {
-      const search = await authenticated(session, token => api.findAccountByEmail(token, uid, request.signal));
-      if (request.signal.aborted || sessionRef.current !== session) return;
-      if (!search.ok || !search.data.items[0]) {
-        setLookupBusy(false);
-        if (!search.ok) showError(search);
-        else setErrorMsg("Chưa tìm thấy tài khoản đã khởi tạo với email này.");
-        return;
-      }
-      accountId = search.data.items[0].uid;
-    }
-    const result = await authenticated(session, token => api.getAccount(token, accountId, request.signal));
+    const result = await authenticated(session, token => api.getAccount(token, uid, request.signal));
     if (request.signal.aborted || sessionRef.current !== session) return;
     setLookupBusy(false);
     if (result.ok) setAccount(result.data);
@@ -473,6 +493,28 @@ export function App() {
                   min={auditFrom || undefined} onChange={event => { setAuditTo(event.target.value); changePage(); }} />
               </label>
             </div>}
+            {tab === "audit" && <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              setAuditFilters(Object.fromEntries([...fields].map(([key, value]) => [key, String(value).trim()])));
+              changePage();
+            }}>
+              <label className="grid gap-1 text-sm">Kết quả
+                <select name="result" className="rounded border border-slate-300 px-2 py-1">
+                  <option value="">Tất cả</option>
+                  {Object.entries(AUDIT_RESULT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              {session.role === "super_admin" && <>
+                <label className="grid gap-1 text-sm">UID người thực hiện
+                  <input name="actor" maxLength={128} className="rounded border border-slate-300 px-2 py-1" />
+                </label>
+                <label className="grid gap-1 text-sm">Mã đối tượng
+                  <input name="target" maxLength={128} className="rounded border border-slate-300 px-2 py-1" />
+                </label>
+              </>}
+              <button className="rounded border border-slate-300 px-3 py-1">Áp dụng bộ lọc kết quả</button>
+            </form>}
             {tab === "support" && <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
               event.preventDefault();
               const id = new FormData(event.currentTarget).get("ticket");
@@ -486,6 +528,39 @@ export function App() {
               {ticketSearch && <button type="reset" className="text-sm underline"
                 onClick={() => { setTicketSearch(""); changePage(); }}>Xóa tìm kiếm</button>}
             </form>}
+
+            {tab === "accounts" && (
+              <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+                event.preventDefault();
+                applyAccountFilters(event.currentTarget);
+              }}>
+                <label className="grid gap-1 text-sm">Tìm theo
+                  <select name="lookupType" className="rounded-lg border border-slate-300 px-3 py-2">
+                    <option value="uid">UID</option><option value="email">Email</option>
+                  </select>
+                </label>
+                <label className="grid min-w-0 gap-1 text-sm">UID hoặc email
+                  <input name="lookup" className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2" maxLength={254} />
+                </label>
+                {ACCOUNT_COLUMNS.map(({ key, label, values }) => <label className="grid max-w-full gap-1 text-sm" key={key}>
+                  {label}
+                  <select name={key} className="min-w-0 rounded-lg border border-slate-300 px-3 py-2">
+                    <option value="">Tất cả</option>
+                    {Object.entries(values).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+                  </select>
+                </label>)}
+                <label className="grid gap-1 text-sm">Tạo từ ngày
+                  <input name="accountFrom" type="date" min="1970-01-01" className="rounded-lg border border-slate-300 px-3 py-2" />
+                </label>
+                <label className="grid gap-1 text-sm">Tạo đến ngày
+                  <input name="accountTo" type="date" min="1970-01-01" className="rounded-lg border border-slate-300 px-3 py-2" />
+                </label>
+                <button className="rounded-lg bg-merchant px-3 py-2 text-white">Áp dụng bộ lọc</button>
+                <button type="button" className="rounded-lg border border-slate-300 px-3 py-2" onClick={event => {
+                  if (event.currentTarget.form) applyAccountFilters(event.currentTarget.form, true);
+                }}>Đặt lại</button>
+              </form>
+            )}
 
             {loading ? (
               <p role="status" className="text-sm text-slate-600">Đang tải dữ liệu từ máy chủ...</p>
@@ -506,16 +581,6 @@ export function App() {
               </section>
             ) : tab === "accounts" ? (
               <section aria-label="Tài khoản đã khởi tạo" className="space-y-4">
-                <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
-                  event.preventDefault();
-                  if (lookupUid.trim()) void viewAccount(lookupUid.trim());
-                }}>
-                  <label className="grid gap-1 text-sm">Tìm theo UID hoặc email
-                    <input className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2"
-                      value={lookupUid} onChange={event => setLookupUid(event.target.value)} required maxLength={254} />
-                  </label>
-                  <button className="rounded-lg bg-merchant px-3 py-2 text-white" disabled={lookupBusy}>Tìm</button>
-                </form>
                 {lookupBusy && <p role="status">Đang tải chi tiết tài khoản…</p>}
                 {account && <section className="rounded-xl border border-slate-200 bg-white p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -531,13 +596,20 @@ export function App() {
                   {account.deletionStatus && <p>Yêu cầu xóa · {DELETION_LABELS[account.deletionStatus]}</p>}
                   {account.account && <AccountEntitlement account={account.account} />}
                 </section>}
-                {accounts.length === 0 ? <p>Chưa có tài khoản đã khởi tạo.</p> :
+                {accounts.length === 0 ? <p>{nextCursor ? "Chưa có kết quả ở trang này. Có thể xem tiếp trang sau." : "Chưa có tài khoản phù hợp."}</p> :
                   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white" tabIndex={0} role="region" aria-label="Bảng tài khoản">
                     <table className="w-full text-left text-sm">
-                      <thead><tr><th className="p-3" scope="col">UID</th><th className="p-3" scope="col">Ngày tạo</th></tr></thead>
+                      <thead><tr><th className="p-3" scope="col">UID</th><th className="p-3" scope="col">Ngày tạo</th>
+                        {ACCOUNT_COLUMNS.map(({ key, label }) => <th key={key} className="p-3" scope="col">{label}</th>)}
+                      </tr></thead>
                       <tbody>{accounts.map(row => <tr key={row.uid} className="border-t border-slate-200">
                         <td className="p-3"><button type="button" className="break-all text-left text-merchant underline" onClick={() => void viewAccount(row.uid)}>{row.uid}</button></td>
                         <td className="p-3">{formatDate(row.createdAtMs)}</td>
+                        {ACCOUNT_COLUMNS.map(({ key, values }) => {
+                          const value = row[key];
+                          const labels: Readonly<Record<string, string>> = values;
+                          return <td key={key} className="p-3">{value && Object.hasOwn(labels, value) ? labels[value] : "Chưa có dữ liệu"}</td>;
+                        })}
                       </tr>)}</tbody>
                     </table>
                   </div>}
@@ -708,19 +780,21 @@ export function App() {
               <section className="rounded-2xl border border-slate-200 bg-white p-6">
                 <h2 className="text-lg font-semibold">Nhật ký audit (append-only)</h2>
                 {audits.length === 0 ? (
-                  <p className="mt-2 text-sm text-slate-600">Chưa có bản ghi audit nào.</p>
+                  <p className="mt-2 text-sm text-slate-600">{nextCursor ? "Chưa có kết quả ở trang này. Có thể xem tiếp trang sau." : "Chưa có bản ghi audit phù hợp."}</p>
                 ) : (
                   <ul className="mt-4 space-y-3">
                     {audits.map((a) => (
                       <li key={a.eventId} className="rounded-xl border border-slate-200 p-4 text-sm">
-                        <p className="break-all font-semibold">
-                          {Object.hasOwn(AUDIT_LABELS, a.action) ? AUDIT_LABELS[a.action as keyof typeof AUDIT_LABELS] : "Bản ghi cũ"}
-                          {a.targetId ? ` · ${a.targetId}` : ""}
-                        </p>
-                        <p className="mt-1 break-words text-slate-700">Lý do: {isAdminReason(a.reason) ? ADMIN_REASON_LABELS[a.reason] : "Bản ghi cũ"}</p>
-                        <p className="mt-1 break-words text-xs text-slate-500">Người thực hiện · {a.actorRole ?? "Chưa có vai trò"}{a.actorUid && ` (${a.actorUid})`}</p>
-                        <p className="mt-1 text-xs text-slate-600">{formatDate(a.createdAtMs)} · {a.result === "SUCCEEDED" ? "Thành công" : "Chưa có kết quả"}</p>
-                        {a.correlationId && <p className="break-all text-xs text-slate-600">{a.correlationId}</p>}
+                        <details>
+                          <summary className="cursor-pointer break-all font-semibold">
+                            {Object.hasOwn(AUDIT_LABELS, a.action) ? AUDIT_LABELS[a.action as keyof typeof AUDIT_LABELS] : "Bản ghi cũ"}
+                            {a.targetId ? ` · ${a.targetId}` : ""}
+                          </summary>
+                          <p className="mt-1 break-words text-slate-700">Lý do: {isAdminReason(a.reason) ? ADMIN_REASON_LABELS[a.reason] : "Bản ghi cũ"}</p>
+                          <p className="mt-1 break-words text-xs text-slate-500">Người thực hiện · {a.actorRole ?? "Chưa có vai trò"}{a.actorUid && ` (${a.actorUid})`}</p>
+                          <p className="mt-1 text-xs text-slate-600">{formatDate(a.createdAtMs)} · {a.result && Object.hasOwn(AUDIT_RESULT_LABELS, a.result) ? AUDIT_RESULT_LABELS[a.result] : "Chưa có kết quả"}</p>
+                          {a.correlationId && <p className="break-all text-xs text-slate-600">{a.correlationId}</p>}
+                        </details>
                       </li>
                     ))}
                   </ul>
