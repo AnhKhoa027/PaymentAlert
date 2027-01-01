@@ -1,0 +1,20 @@
+# Payment Alert v1.0 · Checklist chủ dự án
+
+## Thứ tự thực hiện
+
+1. **Chốt ứng viên nội bộ.** AI Office đối chiếu SHA và artifact, chạy Quality Gate, ghi bằng chứng E2E A–E bằng dữ liệu tổng hợp và chuẩn bị hồ sơ quay lui. Nếu runner bị chặn, chủ dự án cấp phiên thực thi được duyệt có quyền đọc SDK/cache Android và truy cập GitHub, npm registry. Cần kết quả audit thực tế và review độc lập trên hồ sơ ứng viên trước khi gắn nhãn RC.
+2. **Nghiệm thu B02.** Khôi phục Firebase-only Debug trước, sau đó kiểm thử Android, Backend, Firestore và Admin Web cùng nhau trong môi trường HTTPS được cấp quyền. B01 có thể chuẩn bị song song.
+3. **Nghiệm thu B01 và B03.** Chốt từng nguồn ngân hàng theo bằng chứng riêng. Chạy Billing sandbox sau khi định danh, quyền và đường đồng bộ trên môi trường thử đã đạt B02. Chủ dự án duyệt kết quả trước mọi thao tác phát hành.
+
+| Mục | Chủ dự án và quyền cần cấp | AI Office kiểm tra và tiêu chí đạt |
+| --- | --- | --- |
+| **B02 · OAuth Debug** | Qua kênh được duyệt, cung cấp Firebase JSON của `paymentalert-dfcad` cho `vn.paymentalert.app.debug` tại `<thư mục cấu hình trên D>/debug/google-services.json`. Cho phép dùng lại keystore đã đăng ký qua cơ chế quản lý bí mật và xác nhận SHA-1/SHA-256 trên Firebase Console. Thiếu JSON Debug hoặc cấu hình OAuth khớp signer thì ghi `FIREBASE_DEBUG_CONFIG_BLOCKED`. | Dùng `PAYMENTALERT_FIREBASE_CONFIG_DIR`. Chạy `:app:preflightDebugFirebase -PpaymentalertBuildProfile=firebase-only`, so khớp Android OAuth theo SHA-1, SHA-256 của APK và `default_web_client_id` theo Web OAuth. Google Sign-In thành công trên thiết bị thử và tài khoản xuất hiện trong đúng Firebase Auth project. Release dùng client riêng cho `vn.paymentalert.app`. |
+| **B02 · Tích hợp HTTPS** | Cấp URL thử có TLS hợp lệ, origin Web được duyệt, tài khoản tổng hợp, danh tính runtime và quyền tối thiểu trên Firebase/Firestore. Xác nhận môi trường và người vận hành. Nếu thiếu HTTPS, preflight Development từ chối build. `/ready` trả `503` khi hạ tầng bắt buộc chưa sẵn sàng. | Đối chiếu project, Rules, index, CORS, authorized domains và IAM. Chạy đăng nhập, trial 7 ngày, đồng bộ quyền, hỗ trợ và xóa bằng cùng bộ tài khoản thử. Kiểm tra quyền ghi collection đặc quyền, audit, worker xóa và HTTP 404 trên host. [Cấu hình](ENVIRONMENT_CONFIGURATION.md) · [Firebase](FIREBASE_SETUP_CHECKLIST.md) · [Sẵn sàng triển khai](DEPLOYMENT_READINESS.md) |
+| **B01 · Nguồn ngân hàng** | Cấp mẫu thông báo được phép dùng và đã ẩn danh, nguồn cài đã xác minh và fingerprint chứng thư của ứng dụng ngân hàng. Thiếu chứng cứ thì nguồn giữ `EXPERIMENTAL`. | So khớp package và chữ ký, kiểm consent, quyền, chống trùng, tiền vào và ca từ chối OTP/quảng cáo/tiền ra/số dư/mơ hồ. Chỉ đánh dấu `VERIFIED` cho nguồn có bằng chứng đạt trên thiết bị. [Ma trận nguồn](BANK_VERIFICATION_MATRIX.md) |
+| **B03 · Billing sandbox** | Cấp Play test track, tài khoản license tester, mã gói đã duyệt, quyền Publisher API và môi trường RTDN thử. Thiếu quyền hoặc cấu hình thử thì B03 tiếp tục mở. | Kiểm tra giá/gói, mua thử, khôi phục, hủy, thu hồi, retry RTDN, revision và hiệu lực sau đồng bộ bằng tài khoản thử. [Checklist Billing](BILLING_EXTERNAL_VALIDATION.md) |
+
+## Chi phí, dữ liệu và quay lui
+
+- Chủ dự án xác nhận hạn mức và chi phí có thể phát sinh của HTTPS/hosting, Firebase Auth, Firestore, backup và Pub/Sub trước khi cho phép sử dụng. Lượt chuẩn bị nội bộ dùng Emulator và fixture tổng hợp.
+- Cấp quyền qua cơ chế của môi trường. Giữ mật khẩu, OTP, token, private key và thông tin ký ngoài Git và ngoài chat. Dữ liệu ngân hàng thô và lịch sử giao dịch ở trên thiết bị.
+- Ghim SHA, checksum, signer, cấu hình và phiên bản Rules/indexes trước mỗi lượt thử. Nếu lỗi, dừng lưu lượng vào phiên bản lỗi, quay lại artifact và cấu hình đã duyệt, rồi chạy readiness và smoke test. Giữ audit nối tiếp. Restore dữ liệu cần phê duyệt riêng và phải đối chiếu yêu cầu xóa trước khi mở lại lưu lượng. Ngừng thử B01 với nguồn không khớp chứng thư và dừng đợt thử B03 nếu cấu hình vượt phạm vi sandbox. [Vận hành](OPERATIONS_RUNBOOK.md) · [Sao lưu và quay lui](BACKUP_AND_ROLLBACK.md) · [Nghiệm thu ngoài](EXTERNAL_ACCEPTANCE_CHECKLIST.md)
