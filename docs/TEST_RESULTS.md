@@ -1,5 +1,37 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #31
+
+Baseline Git `914e726ca57666d30611864e4755036ff1e2de96`. SHA của checkpoint, danh sách tệp và log theo lệnh có trong `build/pipeline31/handoff`. Kết quả dưới đây dùng source của #31.
+
+| Gate | Runtime và lệnh | Kết quả |
+| --- | --- | --- |
+| Backend | Node `22.13.0`, npm `10.9.2`. `npm ci --offline --no-audit --no-fund`, `npm run build:prod`, `npm test`. | PASS · 0/0/0 · 67/67 test, 0 bỏ qua. |
+| Auth, Firestore, Rules | Firebase CLI `15.39.0`, Java 25. `emulators:exec --project demo-paymentalert-p31 --only auth,firestore "node --test --test-concurrency=1 tests/authEmulator.integration.mjs tests/firestoreEmulator.integration.mjs"`. | PASS · 0 · 13/13, 0 bỏ qua. |
+| Admin Web | Node `24.21.0`, npm `10.9.2`. `npm ci --offline --engine-strict --no-audit --no-fund`, `npm run build`, `npm test`. | PASS · 0/0/0 · 16/16. |
+| Landing Web | Node `24.21.0`, npm `10.9.2`. Cùng các lệnh Admin Web. | PASS · 0/0/0 · 6/6. |
+| npm audit | `npm audit --json` cho Backend, Admin và Landing. | BLOCKED · 1/1/1 · endpoint bị chặn. Yêu cầu mở quyền trả `approval request failed`. |
+| Browser | Chrome `159.0.8154.113`; hai lượt liên tiếp của `node tests/webBrowser.integration.mjs` trong cùng phiên Auth/Firestore Emulator. | PASS · 0 · 28 ảnh của lượt sau, 6 viewport, Admin và Landing, audit và worker xóa. |
+| Android Preview | Gradle `8.13`, JDK 21, SDK/API 36. `build :engine:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest --offline`; chạy lại riêng ba task JUnit với `--rerun`. | PASS · 0/0 · Engine 51/51, Debug 82/82, Release 82/82. Lint 0 lỗi, 17 Debug và 19 Release. |
+| Android Emulator | Cùng toolchain. `PAYMENTALERT_AUTH_EMULATOR=true`, project `demo-paymentalert-p31`, API `http://10.0.2.2:8787`. `:app:testDebugUnitTest :app:assembleDebug --offline`. | PASS · 0 · 82/82 và APK Debug. |
+| Android instrumentation và UI | AVD API 36 trên D. `adb shell am instrument -w -r vn.paymentalert.app.debug.test/vn.paymentalert.app.LocalDatabaseTestRunner` và script smoke Preview với font `2.0`. | PASS · 3/3 sau khi thử lại · `INSTRUMENTATION_CODE: -1`. Smoke 0, 15 ảnh. |
+| Firebase-only Debug | `:app:preflightDebugFirebase -PpaymentalertBuildProfile=firebase-only --offline`. | BLOCKED · 1 · Thiếu `debug/google-services.json` của `vn.paymentalert.app.debug`. Kiểm tra fail-closed tái hiện được. |
+| Firebase-only/Development thực | Cấu hình Debug, chứng thực Google, readiness HTTPS và môi trường development. | NOT_EXECUTED · Chờ B02. |
+
+### Android lint
+
+Pipeline #30 ghi 28 Debug và 30 Release. Mã #31 chuẩn hóa thứ tự tham số `Modifier` và kiểm lại trên hai biến thể, còn tổng 36 cảnh báo. Báo cáo XML/TXT chỉ ghi các nhóm dưới đây.
+
+| Kiểm tra | Nhóm | Debug / Release | Lý do giữ |
+| --- | --- | --- | --- |
+| `ConfigurationScreenWidthHeight` | Compatibility | 1 / 1 | Thay API đo chiều rộng có thể đổi breakpoint theo inset/cửa sổ. Cần nghiệm thu trên nhiều kiểu cửa sổ trước khi đổi cách đo. |
+| `ObsoleteSdkInt` | Compatibility | 1 / 1 | Hai tài nguyên adaptive icon còn cùng tên ở `mipmap-anydpi` và `mipmap-anydpi-v26`. Gộp thư mục thay đổi ưu tiên tài nguyên của launcher. |
+| `IconLauncherShape` | Cosmetic | 10 / 10 | Hai biểu tượng bitmap được duyệt, mỗi loại có 5 density. |
+| `IconDuplicates` | Cosmetic | 5 / 5 | Biểu tượng legacy và round chứa cùng bitmap tại 5 density, phục vụ khai báo tài nguyên hiện hành. |
+| `MonochromeLauncherIcon` | Compatibility/cosmetic | 0 / 2 | Hai adaptive icon chưa có lớp themed icon. Cần thiết kế lớp monochrome đã duyệt. |
+
+Các báo cáo không có warning phân loại bảo mật, correctness, accessibility, performance hoặc deprecated API. Bằng chứng UI chi tiết và các mục chưa chạy ở [nghiệm thu #31](PIPELINE_31_ACCEPTANCE.md).
+
 ## Pipeline #30
 
 | Gate | Lệnh và kết quả |
