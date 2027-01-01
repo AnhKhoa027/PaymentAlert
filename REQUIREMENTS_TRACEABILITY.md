@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #30
+
+| Yêu cầu | Bằng chứng |
+| --- | --- |
+| Tìm và lọc tài khoản, phân trang, RBAC | `backend/tests/backend.test.ts`, `backend/tests/authEmulator.integration.mjs`, `admin-web/tests/rbac.test.ts` |
+| Lọc audit, bảo vệ định danh, dữ liệu cũ | `backend/tests/backend.test.ts`, `backend/tests/authEmulator.integration.mjs` |
+| Số liệu Dashboard và trạng thái số 0 | `backend/tests/authEmulator.integration.mjs` đối chiếu fixture Auth/Firestore |
+| Trang 404 và phân giải đường dẫn hợp lệ | `landing-web/tests/content.test.ts` |
+| Các gate RC | [Ma trận nghiệm thu #30](docs/PIPELINE_30_ACCEPTANCE.md) |
+
 ## Pipeline #29
 
 | Yêu cầu | Bằng chứng |

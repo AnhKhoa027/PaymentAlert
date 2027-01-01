@@ -1,5 +1,14 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #30
+
+| Hạng mục | Trạng thái |
+| --- | --- |
+| Baseline 52 tệp và cây nguồn #29 trong Git cục bộ | `IMPLEMENTED_AND_VERIFIED` |
+| Admin tài khoản, audit và tải lại dashboard | `PARTIALLY_IMPLEMENTED` · API và unit đã chạy, browser còn mở |
+| Landing 404 và nội dung theo baseline | `IMPLEMENTED_NOT_VERIFIED` · build và unit đạt trên Node 22, browser và runtime CI còn mở |
+| Android, E2E thiết bị, audit dependency, review độc lập | [Ma trận nghiệm thu #30](docs/PIPELINE_30_ACCEPTANCE.md) |
+
 ## Pipeline #29
 
 | Hạng mục | Kết quả |

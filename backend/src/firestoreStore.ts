@@ -100,6 +100,11 @@ export class FirestoreBackendStore implements BackendStore {
     return snapshot.docs.flatMap(doc => doc.id ? [{ id: doc.id, data: doc.data() ?? {} }] : []);
   }
 
+  async getAdminUser(uid: string): Promise<AdminRecord | null> {
+    const snap = await this.db.collection("users").doc(uid).get();
+    return snap.exists ? { id: uid, data: snap.data() ?? {} } : null;
+  }
+
   async getTrial(uid: string): Promise<TrialRecord | null> {
     const snap = await this.db.collection("trials").doc(uid).get();
     return snap.exists ? (snap.data() as unknown as TrialRecord) : null;

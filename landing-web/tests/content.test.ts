@@ -30,7 +30,12 @@ describe("landing site content honesty and completeness", () => {
     expect(pageFromHash("#delete-account")).toBe("delete-account");
     expect(pageFromHash("#privacy")).toBe("privacy");
     expect(pageFromHash("#terms")).toBe("terms");
-    expect(pageFromHash("#other")).toBe("home");
+    expect(pageFromHash("")).toBe("home");
+    for (const section of ["#features", "#guide", "#banks", "#plans", "#faq"]) {
+      expect(pageFromHash(section)).toBe("home");
+    }
+    expect(pageFromHash("#other")).toBe("not-found");
+    expect(pageFromHash("#home", "/other")).toBe("not-found");
   });
 
   it("only exposes a configured support mailbox and an official Play Store link", () => {

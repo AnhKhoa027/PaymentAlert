@@ -93,7 +93,23 @@ export interface SupportTicketItem {
 }
 
 export interface Page<T> { items: T[]; nextCursor: string | null }
-export interface AccountRow { uid: string; createdAtMs: number | null }
+export interface AccountRow {
+  uid: string;
+  createdAtMs: number | null;
+  accountStatus?: string | null;
+  trialStatus?: string | null;
+  entitlementState?: string | null;
+  deletionStatus?: string | null;
+}
+export interface AccountFilters {
+  accountStatus?: string;
+  trialStatus?: string;
+  entitlementState?: string;
+  deletionStatus?: string;
+  from?: number;
+  to?: number;
+}
+export type AccountSearch = { uid: string } | { email: string };
 export interface DeletionRow {
   uid: string;
   status: "PENDING" | "PROCESSING" | "COMPLETED" | null;
@@ -227,12 +243,13 @@ export function createAdminApiClient(
   }
 
   function getPage<T>(path: string, token: string | null, cursor?: string, filter?: [string, string], signal?: AbortSignal,
-    range?: { from?: number; to?: number }) {
+    range?: { from?: number; to?: number }, audit?: { actor?: string; target?: string; result?: string }) {
     const params = new URLSearchParams();
     if (cursor) params.set("cursor", cursor);
     if (filter?.[1]) params.set(...filter);
     if (range?.from !== undefined) params.set("from", String(range.from));
     if (range?.to !== undefined) params.set("to", String(range.to));
+    for (const [key, value] of Object.entries(audit ?? {})) if (value) params.set(key, value);
     const query = params.toString();
     return request<Page<T>>(query ? `${path}?${query}` : path, token, { signal });
   }
@@ -247,7 +264,7 @@ export function createAdminApiClient(
       return { ok: true, data: { role: result.data.role } };
     },
     getPublicConfig: () => request<{ banks: BankMetadata[] }>("/v1/config", null, undefined, false),
-    getOverview: (idToken: string | null) => request<OverviewStats>("/v1/admin/overview", idToken),
+    getOverview: (idToken: string | null, signal?: AbortSignal) => request<OverviewStats>("/v1/admin/overview", idToken, { signal }),
     getTestAccounts: async (idToken: string | null): Promise<AdminApiResult<{ items: TestAccount[] }>> => {
       const result = await request<{ items: unknown }>("/v1/admin/test-accounts", idToken);
       if (!result.ok) return result;
@@ -257,10 +274,17 @@ export function createAdminApiClient(
       }
       return { ok: true, data: { items } };
     },
-    getAccounts: (token: string | null, cursor?: string, signal?: AbortSignal) =>
-      getPage<AccountRow>("/v1/admin/accounts", token, cursor, undefined, signal),
-    findAccountByEmail: (token: string | null, email: string, signal?: AbortSignal) =>
-      request<Page<AccountRow>>("/v1/admin/accounts/search", token, { method: "POST", body: { email }, signal }),
+    getAccounts: (token: string | null, cursor?: string, signal?: AbortSignal, filters?: AccountFilters, search?: AccountSearch) => {
+      const params = new URLSearchParams();
+      if (cursor && !search) params.set("cursor", cursor);
+      for (const [key, value] of Object.entries(filters ?? {})) {
+        if (value !== undefined && value !== "") params.set(key, String(value));
+      }
+      const query = params.size ? `?${params}` : "";
+      return search
+        ? request<Page<AccountRow>>(`/v1/admin/accounts/search${query}`, token, { method: "POST", body: search, signal })
+        : request<Page<AccountRow>>(`/v1/admin/accounts${query}`, token, { signal });
+    },
     getAccount: (token: string | null, uid: string, signal?: AbortSignal) =>
       request<AccountDetail>(`/v1/admin/accounts/${encodeURIComponent(uid)}`, token, { signal }),
     getDeletions: (token: string | null, cursor?: string, status = "", signal?: AbortSignal) =>
@@ -291,8 +315,9 @@ export function createAdminApiClient(
         body: { status, reason },
       });
     },
-    getAuditLogs: (token: string | null, cursor?: string, action = "", signal?: AbortSignal, from?: number, to?: number) =>
-      getPage<AuditEvent>("/v1/admin/audit", token, cursor, ["action", action], signal, { from, to }),
+    getAuditLogs: (token: string | null, cursor?: string, action = "", signal?: AbortSignal, from?: number, to?: number,
+      filters?: { actor?: string; target?: string; result?: string }) =>
+      getPage<AuditEvent>("/v1/admin/audit", token, cursor, ["action", action], signal, { from, to }, filters),
     updateBankMetadata: (
       idToken: string | null,
       bankId: string,

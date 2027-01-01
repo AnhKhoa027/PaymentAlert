@@ -21,7 +21,9 @@ const DeletionForm = lazy(() => import("./DeletionForm"));
 
 export function App() {
   const [hash, setHash] = useState(() => window.location.hash);
-  const page = pageFromHash(hash);
+  const base = import.meta.env.BASE_URL;
+  const page = pageFromHash(hash, window.location.pathname, base);
+  const pageLink = (id: string) => page === "not-found" ? `${base}#${id}` : `#${id}`;
   const [menu, setMenu] = useState(false);
   const [config, setConfig] = useState<SiteConfig | null>(null);
   const [loadingConfig, setLoadingConfig] = useState(Boolean(API_BASE));
@@ -39,8 +41,8 @@ export function App() {
       ? document.getElementById(section) : null;
     if (destination) destination.scrollIntoView();
     else if (hash) window.scrollTo(0, 0);
-    if (hash) (destination ?? mainRef.current)?.focus({ preventScroll: true });
-  }, [hash]);
+    if (hash || page === "not-found") (destination ?? mainRef.current)?.focus({ preventScroll: true });
+  }, [hash, page]);
   useEffect(() => {
     if (!API_BASE) return;
     const controller = new AbortController();
@@ -58,12 +60,12 @@ export function App() {
     }}>Đến nội dung</a>
     <header className="site-header">
       <div className="wrap header-inner">
-        <a className="brand" href="#home"><img src={logo} width="48" height="48" alt="" />Payment Alert</a>
+        <a className="brand" href={pageLink("home")}><img src={logo} width="48" height="48" alt="" />Payment Alert</a>
         <button type="button" className="menu-button" aria-expanded={menu} aria-controls="main-nav"
           onClick={() => setMenu(open => !open)}>{menu ? "Đóng menu" : "Menu"}</button>
         <nav id="main-nav" aria-label="Điều hướng chính" className={menu ? "nav open" : "nav"}>
-          {SECTIONS.map(([id, label]) => <a key={id} href={`#${id}`}
-            aria-current={hash === `#${id}` || (!hash && id === "home") ? "location" : undefined}
+          {SECTIONS.map(([id, label]) => <a key={id} href={pageLink(id)}
+            aria-current={page !== "not-found" && (hash === `#${id}` || (!hash && id === "home")) ? "location" : undefined}
             onClick={() => setMenu(false)}>{label}</a>)}
         </nav>
       </div>
@@ -157,11 +159,16 @@ export function App() {
           {SITE_INFO.supportEmail && <p>Email hỗ trợ <a href={`mailto:${SITE_INFO.supportEmail}`}>{SITE_INFO.supportEmail}</a></p>}
           <p><a href="#faq">Câu hỏi thường gặp</a> · <a href="#delete-account">Yêu cầu xóa tài khoản</a></p>
         </>}
+        {page === "not-found" && <>
+          <h1>Không tìm thấy trang</h1>
+          <p>Kiểm tra lại địa chỉ hoặc quay về trang chủ Payment Alert.</p>
+          <p><a className="button primary" href={pageLink("home")}>Về trang chủ</a></p>
+        </>}
       </article>}
     </main>
     <footer><div className="wrap footer-inner">
       <p>© Payment Alert{config ? ` · Mã phiên bản Android ${config.latestVersionCode}` : ""}</p>
-      <nav aria-label="Thông tin hỗ trợ">{LEGAL.map(([id, label]) => <a href={`#${id}`} key={id}
+      <nav aria-label="Thông tin hỗ trợ">{LEGAL.map(([id, label]) => <a href={pageLink(id)} key={id}
         aria-current={page === id ? "page" : undefined}>{label}</a>)}</nav>
     </div></footer>
   </>;

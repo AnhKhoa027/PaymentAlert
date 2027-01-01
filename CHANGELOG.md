@@ -1,5 +1,12 @@
 # CHANGELOG.md
 
+## Pipeline #30
+
+- Admin có bộ lọc trạng thái tài khoản, trial, quyền sử dụng, xóa tài khoản và ngày tạo. Kết quả tìm email hoặc UID áp dụng cùng bộ lọc phía server.
+- Audit lọc kết quả và giới hạn định danh actor, target theo vai trò. Bản ghi cũ thiếu ngày hoặc kết quả tiếp tục tra cứu được khi không lọc tương ứng.
+- Landing hiển thị trang 404 và liên kết quay về trang chủ khi đường dẫn hoặc fragment không hợp lệ.
+- Android Emulator khởi tạo Firebase Auth bằng định danh SDK dùng riêng cho project `demo-*` và endpoint cục bộ đã xác minh. Cập nhật smoke test theo các nhãn hiện hành trong Emerald Studio.
+
 ## Pipeline #20
 
 - Bổ sung profile Gradle Dev, Firebase-only, Preview và cách lấy cấu hình ngoài Git theo biến thể. Build có URL HTTPS bắt buộc xác minh OAuth và chứng thư.
