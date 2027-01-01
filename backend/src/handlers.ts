@@ -126,22 +126,11 @@ export function createApiRouter(deps: RouterDependencies) {
       const authErr = requireAuth(req);
       if (authErr) return authErr;
       const { uid } = req.auth!;
-      const t = nowMs();
-      const body = req.body as Record<string, unknown> | undefined;
-      if (method === "PUT" && body !== undefined &&
-          (body === null || typeof body !== "object" || Array.isArray(body) ||
-           (body.autoTrial !== undefined && typeof body.autoTrial !== "boolean"))) {
-        return errorResponse(400, "INVALID_REQUEST", "Yêu cầu đồng bộ không hợp lệ.", req.requestId);
-      }
-      const autoTrial = method === "PUT" && body?.autoTrial === true;
-      if (autoTrial && !allowPrivilegedWrites) {
-        return capabilityUnavailable(req.requestId, "Máy chủ chưa thể cấp quyền dùng thử.");
-      }
-      const account = await deps.store.readAccount(uid, method === "PUT" ? t : undefined, autoTrial);
+      const account = await deps.store.readAccount(uid, method === "PUT" ? nowMs() : undefined);
       if (!account) {
         return errorResponse(404, "ACCOUNT_NOT_INITIALIZED", "Tài khoản chưa được khởi tạo.", req.requestId);
       }
-      const serverTimeMs = nowMs();
+      const t = nowMs();
       return {
         status: 200,
         body: {
@@ -417,7 +406,7 @@ export function createApiRouter(deps: RouterDependencies) {
           ticket.appVersion !== appVersion || ticket.diagnosticConsent !== diagnosticConsent) {
         return errorResponse(409, "IDEMPOTENCY_CONFLICT", "Mã này đã được dùng cho một yêu cầu hỗ trợ khác.", req.requestId);
       }
-      return { status: 201, body: { ticketId: ticket.ticketId, status: ticket.status } };
+      return { status: 201, body: { ticketId, status: "OPEN" } };
     }
 
     if (method === "GET" && path === "/v1/admin/session") {

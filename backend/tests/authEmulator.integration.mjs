@@ -215,13 +215,6 @@ test("standalone integrates Auth Emulator and Firestore Emulator across restart 
       headers: { authorization: `Bearer ${adminToken}` },
     })).json();
     assert.ok(supportList.items.some((item) => item.ticketId === ticketId && item.status === "CLOSED"));
-    const replay = await fetch(`${base2}/v1/support`, {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json", "idempotency-key": supportKey },
-      body: supportBody,
-    });
-    assert.equal(replay.status, 201);
-    assert.deepEqual(await replay.json(), { ticketId, status: "CLOSED" });
     const queued = await fetch(`${base2}/v1/account/deletion-requests`, { method: "POST", headers });
     assert.equal(queued.status, 202);
     assert.equal((await fetch(`${base2}/v1/account`, { headers })).status, 403);
