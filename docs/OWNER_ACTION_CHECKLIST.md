@@ -1,5 +1,12 @@
 # Payment Alert v1.0 · Checklist chủ dự án
 
+## Pipeline #36
+
+1. Dùng APK và checksum tại build/pipeline36/handoff/ trên D. Cài đè trên thiết bị thử cùng LAN, chọn tài khoản Google trực tiếp. Kiểm Firebase Auth, giữ phiên, logout, đổi UID, tái tạo tiến trình và reconnect. Giữ mật khẩu, OTP và token ngoài chat.
+2. Dùng UID thử mới và Admin đã được cấp quyền. Trỏ VITE_API_BASE_URL tới https://192.168.1.203:8443, dùng cấu hình Firebase Web của paymentalert-dfcad và origin HTTPS đã nằm trong allowlist. Xác nhận browser tin CA nội bộ theo chính sách đã duyệt. Đối chiếu UID/revision/hạn 7 ngày và retry trên Android, Firestore và Admin. Kiểm dashboard, tài khoản, health, ticket và audit trong phạm vi thử.
+3. Chạy bài đo âm thanh vi-VN với entitlement tổng hợp đã duyệt. Ghi ba mốc UTC khi commit revision, Android áp dụng và âm thanh dừng. Xóa tài khoản live cần môi trường cô lập và UID được phê duyệt riêng.
+4. Chạy ba lượt npm audit trên runner được phép theo SECURITY_AUDIT_REPORT.md. Gửi kết quả đã lọc và hồ sơ cho Reviewer/Security. Xác minh PR #29 và SHA của bản backend đang chạy trên host nếu có log triển khai.
+
 ## Pipeline #35
 
 `OWNER_ACTION_REQUIRED`. Dùng host, thiết bị và UID thử đã được duyệt. Lưu bằng chứng đã lọc trên D.

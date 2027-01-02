@@ -1,5 +1,10 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #36
+
+- **B02 mở · OWNER_ACTION_REQUIRED.** HTTPS backend và readiness đã đạt trên host. APK Dev LAN đã xác minh. Chờ Google Sign-In/Firebase Auth thực tế, Android TLS, UID/trial Cloud Firestore và Admin live, xác minh IAM/Rules/indexes đã triển khai, cùng vòng đời phiên và âm thanh TTS thật. Xóa tài khoản đã thử với UID tổng hợp trên Emulator. Hàng đợi Development tiếp tục tắt, xóa live cần môi trường cô lập và UID được duyệt riêng.
+- Advisory npm cho cả ba lockfile và review độc lập còn mở. [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-36)
+
 ## Pipeline #35
 
 - **B01 mở.** Giữ trạng thái các nguồn ngân hàng hiện hành. Cần mẫu ẩn danh được phép, package và signer đã xác minh.
