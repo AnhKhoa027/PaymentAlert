@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #35
+
+`PARTIALLY_COMPLETE_BLOCKED` · `OWNER_ACTION_REQUIRED`. Baseline cục bộ `af44ac4f670cfdf629119fcb896370580818cd13` có đủ 9 Markdown của #34. Mã chạy và lockfile khớp #32. Backend build đạt, 67/67 test, `/health` 200 trên loopback và `/ready` 503. Admin Web và Landing Web build đạt, lần lượt 16/16 và 6/6 test. ADC/Auth gặp `EACCES`, Firestore hết thời gian chờ và Caddy báo `Access is denied`. B01–B03 đều mở. Bàn giao ở `build/pipeline35/handoff/` trên D. [Kết quả](docs/TEST_RESULTS.md#pipeline-35) · [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-35)
+
 ## Pipeline #34
 
 `PARTIALLY_COMPLETE_BLOCKED` · `OWNER_ACTION_REQUIRED`. Firebase Debug preflight và APK Firebase-only đạt. APK dùng đúng signer #32 và có `default_web_client_id` từ cấu hình ổn định trên D. Hồ sơ bàn giao tại `build/pipeline34/handoff/` trên D do đường dẫn bàn giao chỉ định bị từ chối quyền ghi. Audit advisory, xác minh PR #27 từ xa và nghiệm thu trên thiết bị/HTTPS còn mở. B01–B03 tiếp tục mở. [Kết quả kiểm thử](docs/TEST_RESULTS.md#pipeline-34) · [Checklist nghiệm thu](docs/OWNER_ACTION_CHECKLIST.md)

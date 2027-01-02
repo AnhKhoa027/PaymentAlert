@@ -1,5 +1,24 @@
 # Payment Alert v1.0 · Checklist chủ dự án
 
+## Pipeline #35
+
+`OWNER_ACTION_REQUIRED`. Dùng host, thiết bị và UID thử đã được duyệt. Lưu bằng chứng đã lọc trên D.
+
+1. Khôi phục `PaymentAlert-P34-Firebase-Only.apk` từ bàn giao đã duyệt. Xác minh SHA-256 `9ec8c658d3c3c22d25859e852762f0b1b2c6107d899267fdbfc8bb5f2c3b8fa8` và signer #34 trước khi cài đè trên thiết bị thử. Tại Welcome, chọn tài khoản thử qua Google, xác nhận Firebase Authentication của `paymentalert-dfcad`, rồi thử mở lại tiến trình, đăng xuất và đổi tài khoản. Gửi kết quả từng bước đã lọc. Giữ mật khẩu, OTP và token ngoài chat.
+2. Trên host Dev LAN đã được phép chạy Caddy và dùng ADC hiện có, xác nhận IAM tối thiểu, đúng Firebase project, vắng biến Emulator và origin HTTPS Admin đã duyệt. Dùng Node 22. Nếu cần đầu ra Backend, chạy `npm.cmd ci` với cache trên D và `npm.cmd run build:prod` trong `backend`. Từ gốc repo, dùng địa chỉ IPv4 hiện tại của giao diện cùng LAN với thiết bị:
+
+   ```powershell
+   $LanAddress = Read-Host 'IPv4 rieng hien tai cua host'
+   powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\backend\scripts\start-dev-lan.ps1 -LanAddress $LanAddress
+   powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\backend\scripts\test-dev-lan.ps1
+   ```
+
+   Ghi Caddy version, `/health`, `/ready`, chain/hostname TLS và CORS với origin hợp lệ và origin ngoài allowlist. Kiểm TLS từ thiết bị thử với CA Development đã duyệt. [Runbook Dev LAN](PIPELINE_21_DEV_LAN.md)
+3. Khi HTTPS đạt, chạy `:app:preflightDebugFirebase` cùng profile `dev-lan` và signer đã đăng ký. Dùng Gradle 8.13. Lượt `firebase-only` dùng lại bản Gradle trên ổ D sau khi bản trên C gặp lỗi quyền. Sau preflight `dev-lan`, đóng gói APK #35, xác minh signer/SHA-256 và thử cài đè khi được phép. Chạy E2E 01–09 với UID thử trên cùng môi trường Android/Firestore/Admin Web. E2E 10 dùng UID riêng. Chỉ bật worker khi toàn bộ hàng đợi mà worker có thể xử lý thuộc phạm vi được phép.
+4. Trên runner có quyền, đối chiếu HEAD `main`, merge và changed files của PR #28. Trong từng thư mục `backend`, `admin-web`, `landing-web`, chạy `npm.cmd audit --json --include=prod --include=dev --include=optional --include=peer --cache D:\PaymentAlert-DevCache\npm`. Dùng Node 22 cho Backend và Node 24.21.0 cho Web. Lưu kết quả kèm ngày, nguồn advisory, exit code và SHA-256 lockfile. Gửi hồ sơ cho Code Reviewer và Security Agent.
+
+Bắt đầu #36 khi có bằng chứng chốt các gate bắt buộc #35 hoặc chủ dự án quyết định rõ phạm vi #36 dựa trên các blocker còn mở. B01 và B03 có các bước nghiệm thu riêng bên dưới.
+
 **Pipeline #34.** Đã tiếp nhận cấu hình Debug tại `D:\PaymentAlert-Config\debug\google-services.json` và xác minh preflight với signer khớp APK #32. Chuyển cấu hình qua kênh đã duyệt. Giữ token, mật khẩu và kho khóa ngoài Git và ngoài chat.
 
 | Thứ tự | Mục đích và điều kiện cần cấp | Hạng mục mở khóa và cách kiểm thành công | Rủi ro khi còn thiếu |
