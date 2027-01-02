@@ -41,52 +41,9 @@ $env:VITE_API_BASE_URL = 'http://127.0.0.1:8787'
 npm.cmd run dev
 ```
 
-Để tạo APK Emulator, dùng một phiên PowerShell riêng. Profile này bỏ qua các tệp Google Services thật và dùng thư mục build `android/app/build/emulator`. Auth Emulator, Firestore Emulator và standalone dùng project `demo-paymentalert-local`.
-
-```powershell
-Set-Location android
-$env:PAYMENTALERT_AUTH_EMULATOR = 'true'
-$env:PAYMENTALERT_FIREBASE_PROJECT_ID = 'demo-paymentalert-local'
-$env:PAYMENTALERT_FIREBASE_APP_ID = '1:123456789:android:0123456789abcdef'
-$env:PAYMENTALERT_FIREBASE_API_KEY = 'fake-api-key'
-$env:PAYMENTALERT_API_BASE_URL = 'http://10.0.2.2:8787'
-.\gradlew.bat :app:assembleDebug
-```
-
-Build APK dev trong một phiên PowerShell khác theo [README](../README.md). Dùng AVD riêng cho mỗi môi trường để cô lập trạng thái ứng dụng.
-
-## Chọn hosting HTTPS cho development
-
-| Phương án | Tiến trình, giới hạn và chi phí |
-| --- | --- |
-| Máy chủ dev sẵn có đã được phép dùng | Chạy Node.js 22 hoặc container dưới trình giám sát tiến trình, khởi động lại tự động và chuyển tiếp qua reverse proxy HTTPS. Giới hạn RAM/CPU ở mức phù hợp với máy chủ. API không ngủ khi máy chủ hoạt động. Chi phí biên có thể bằng 0 nếu tài nguyên, tên miền và danh tính runtime đã có. |
-| Render Free Web Service | Đóng gói Node.js standalone và có HTTPS quản lý. Dùng chung 750 giờ/tháng mỗi workspace, filesystem tạm, tạm dừng sau 15 phút không có truy cập và có thể mất khoảng một phút để mở lại. API Android đọc mỗi lần tối đa 20 giây, nên phải đo lần gọi đầu sau khi ngủ và xử lý hạn mức băng thông/build trước khi chọn. Cần xác nhận cách cấp ADC ngắn hạn tại runtime và kiểm soát truy cập `/ready` trước khi triển khai. [Render Free](https://render.com/docs/free) |
-| Cloud Run trong project hosting riêng đã có billing | Container Node.js nhận HTTPS và dùng danh tính dịch vụ gắn vào runtime. Có thể scale về 0 và gặp cold start. Giới hạn số instance, RAM và CPU theo ngân sách đã duyệt. Tính phí theo mức dùng sau hạn mức miễn phí, gồm chi phí triển khai liên quan. Ràng buộc IAM từ project hosting đến Firebase dev Spark cần được phê duyệt. [Cloud Run tính phí](https://cloud.google.com/run/pricing), [Danh tính Cloud Run](https://cloud.google.com/run/docs/securing/service-identity) |
-
-Ưu tiên máy chủ dev sẵn có nếu chủ dự án có DNS, TLS và ADC phù hợp. Firebase Auth và Firestore trong hạn mức Spark chạy độc lập với nơi đặt Node.js. Giữ `paymentalert-dfcad` ở Spark. Hạ tầng chạy ngoài Google Cloud cần nguồn danh tính máy đã được cấp phép để cấu hình WIF. [Firebase Spark](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans), [Thiết lập WIF](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-providers)
-
-### Chạy trên máy chủ đã được cấp phép
-
-1. Từ `backend/`, chạy `npm ci --no-audit --no-fund`, `npm test`, `npm run build:prod`. Dùng `npm start` với Node.js 22. Với Docker, build bằng `docker build --target runtime -t paymentalert-backend:<revision> .` và lưu digest. Docker context dùng danh sách tệp cho phép.
-2. Cấu hình `NODE_ENV=production`, `PAYMENTALERT_ENV=development`, `FIREBASE_PROJECT_ID=paymentalert-dfcad`, `PORT=8080`, `PAYMENTALERT_API_BASE_URL=https://<api-dev>` và `PAYMENTALERT_ADMIN_WEB_ORIGINS=https://<admin-dev>`. Trên máy chủ trực tiếp đặt `HOST=127.0.0.1`. Trong container đặt `HOST=0.0.0.0` và chuyển cổng chỉ về `127.0.0.1:8080` của máy chủ hoặc mạng riêng của proxy. Giữ các biến emulator trống. Dùng `PAYMENTALERT_TRUST_PROXY=false` nếu proxy chưa ghi đè an toàn IP nguồn. Giới hạn lưu lượng ở proxy bằng IP kết nối.
-3. Gắn danh tính API với ADC. Kiểm tra startup và gọi `http://127.0.0.1:8080/health` và `/ready` trên máy chủ. Đặt giới hạn probe tại mạng vận hành để bảo vệ hạn mức Firebase. Ví dụ Caddy nhận TLS cho tên miền đã trỏ DNS về máy chủ và dành probe cho loopback.
-
-   ```caddyfile
-   api-dev.example.invalid {
-       @probes path /health /ready
-       respond @probes 404
-       reverse_proxy 127.0.0.1:8080
-   }
-   ```
-
-   Khi Node chạy với `PAYMENTALERT_TRUST_PROXY=false`, các kết nối đi qua Caddy dùng chung hạn mức IP của proxy. Bật `PAYMENTALERT_TRUST_PROXY=true` chỉ khi origin chỉ mở trên loopback hoặc mạng riêng, Caddy là edge duy nhất và tạo `X-Forwarded-For` từ địa chỉ kết nối đã xác minh. [Cách Caddy xử lý header](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#defaults)
-
-4. Kiểm tra HTTPS đúng hostname/chứng thư, `GET /v1/config`, yêu cầu thiếu token trả 401, CORS đúng origin, rồi chạy luồng Android/Admin Web bằng tài khoản tổng hợp. Dùng thử lần đầu để kiểm quyền ghi thực tế. Khởi động lại riêng API và kiểm tra cùng UID, trial và revision còn nguyên. Ghi thời gian phản hồi cold/warm nếu hosting có chế độ ngủ.
-5. Khi rollback, dừng chuyển lưu lượng đến phiên bản lỗi và chuyển lại digest đã kiểm chứng với cùng môi trường. Chạy `/ready`, API tổng hợp và kiểm tra trial lại trước khi mở lưu lượng. Giữ Workload Identity/ADC ngoài image và frontend.
+APK debug chạy trên Android Emulator có thể dùng `PAYMENTALERT_API_BASE_URL=http://10.0.2.2:8787`. Profile Auth Emulator của Android dùng `PAYMENTALERT_AUTH_EMULATOR=true` cùng cấu hình public project demo. Google OAuth trên thiết bị cần bộ cấu hình Firebase dev, chứng thư ký đã đăng ký và URL API HTTPS.
 
 ## Cấu hình và kiểm tra trước khi đưa lên máy chủ dev
-
-Máy chủ Node.js 22 có thể cài bằng `npm ci`, build bằng `npm run build:prod` và chạy `npm start` trong `backend`. Với container, chạy `docker build --target runtime -t paymentalert-backend:dev .` từ `backend`. Đặt biến trong `.env.example` qua hosting và gắn ADC/WIF. Chạy `npm run worker:deletions` ở job riêng. Cho proxy kiểm tra `GET /health` và `GET /ready` trước khi chuyển lưu lượng.
 
 - [ ] Chuẩn bị Firebase project dev, Firestore database và Google provider. Cấp `google-services.json` cho biến thể Android dev qua kênh cấu hình ngoài Git. Đăng ký Android package và SHA-1/SHA-256 của chứng thư dev. Xác nhận OAuth web client ID khớp cấu hình Firebase Auth.
 - [ ] Gắn danh tính ADC/WIF riêng cho API và worker. Cấp quyền Firestore ở database dev và quyền Firebase Auth theo thao tác cần thiết. Chạy bộ kiểm thử IAM với đúng danh tính sẽ vận hành. [Tích hợp Firebase](FIREBASE_INTEGRATION.md)

@@ -1,8 +1,5 @@
-import {
-  ADMIN_ENTITLEMENT_HISTORY_LIMIT, entitlementChange, hasPaidEntitlement, planAutomaticTrial,
-  planPurchaseEvent, planTrialActivation, resolveEffectiveEntitlement,
-} from "./entitlement.js";
-import { AccountDeletionRequestedError, canUpdateBankStatus, canUpdateSupportStatus } from "./types.js";
+import { hasPaidEntitlement, planPurchaseEvent, planTrialActivation } from "./entitlement.js";
+import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
   AdminCollection,
@@ -128,13 +125,13 @@ export class FirestoreBackendStore implements BackendStore {
     });
   }
 
-  async readAccount(uid: string, initializeAtMs?: number, autoTrial = false) {
+  async readAccount(uid: string, initializeAtMs?: number) {
     const accountRef = this.db.collection("users").doc(uid);
-    const entitlementRef = this.db.collection("entitlements").doc(uid);
-    const trialRef = this.db.collection("trials").doc(uid);
     return this.db.runTransaction(async tx => {
       const [account, entitlement, trial, deletion] = await Promise.all([
-        tx.get(accountRef), tx.get(entitlementRef), tx.get(trialRef),
+        tx.get(accountRef),
+        tx.get(this.db.collection("entitlements").doc(uid)),
+        tx.get(this.db.collection("trials").doc(uid)),
         tx.get(this.db.collection("deletionRequests").doc(uid)),
       ]);
       if (deletion.exists) throw new AccountDeletionRequestedError();
@@ -143,12 +140,6 @@ export class FirestoreBackendStore implements BackendStore {
       const createdAtMs = knownCreatedAt ? stored : initializeAtMs;
       if (createdAtMs === undefined) return null;
       if (!knownCreatedAt) tx.set(accountRef, { createdAtMs }, { merge: true });
-      if (autoTrial && initializeAtMs !== undefined && !trial.exists && !entitlement.exists) {
-        const result = planAutomaticTrial(uid, initializeAtMs);
-        tx.set(trialRef, { ...result.trial });
-        this.writeEntitlement(tx, entitlementRef, result.entitlement);
-        return { createdAtMs, entitlement: result.entitlement, hasTrial: true, trial: result.trial };
-      }
       return {
         createdAtMs,
         entitlement: entitlement.exists ? entitlement.data() as unknown as EntitlementRecord : null,
