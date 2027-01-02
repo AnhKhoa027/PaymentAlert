@@ -1,5 +1,16 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #35 · Backend HTTPS và đồng bộ Development
+
+| Hạng mục | Kết quả |
+| --- | --- |
+| Baseline | Đủ 9 Markdown #34, 13/13 checksum #32 khớp. HEAD GitHub và PR #28 bị chặn. |
+| Android Firebase | Compile Debug, preflight `firebase-only`, App test 82/82 và lint 0 lỗi đạt với Gradle 8.13 trên D và signer #34. APK #34 vắng ở thư mục bàn giao. Chưa có thiết bị ADB. |
+| Backend và Web | Backend build đạt, 67/67 test. Health 200 loopback, xác thực và CORS đạt phạm vi cục bộ. Admin và Landing build đạt, lần lượt 16/16 và 6/6 test. |
+| HTTPS, Firestore và APK #35 | Readiness 503. Caddy, ADC/Auth và Firestore bị chặn. APK #35 chờ gate HTTPS. |
+| Tài khoản, trial, Admin và TTS | Có test nội bộ. E2E 01–10 Development đều BLOCKED. |
+| Audit và review | Chờ runner đọc advisory và xác minh GitHub, cùng review độc lập. |
+
 ## Pipeline #34 · Firebase và nghiệm thu bên ngoài
 
 | Hạng mục | Kết quả |

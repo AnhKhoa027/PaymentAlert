@@ -1,5 +1,12 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #35
+
+- **B01 mở.** Giữ trạng thái các nguồn ngân hàng hiện hành. Cần mẫu ẩn danh được phép, package và signer đã xác minh.
+- **B02 mở.** Backend Development qua kiểm tra HTTP trên loopback. Còn thiếu Google Sign-In, Firebase Auth của tài khoản thử, Caddy/TLS trên host và thiết bị, ADC/IAM, Firestore đọc/ghi, ID token thật, tạo tài khoản, đồng bộ trial và đối chiếu Admin Web. APK #35 chờ gate HTTPS.
+- **B03 mở.** Chờ Billing sandbox đã được duyệt.
+- **`DEPENDENCY_AUDIT_EXTERNAL_BLOCKED`.** Ba lockfile khớp #32. Cần advisory từ runner được phép. GitHub #35 và probe Firebase ngoài sandbox nhận `approval request failed`. [Việc cần chủ dự án](docs/OWNER_ACTION_CHECKLIST.md#pipeline-35)
+
 ## Pipeline #34
 
 - `FIREBASE_DEBUG_CONFIG_BLOCKED` **đóng**. Preflight và APK Firebase-only khớp project, OAuth, tài nguyên và chữ ký tại chỗ.
