@@ -11,12 +11,13 @@ import vn.paymentalert.app.data.remote.ApiResult
 import vn.paymentalert.app.ui.DiagnosticStatus
 import vn.paymentalert.app.ui.backendReading
 import vn.paymentalert.app.ui.bankAppInstalled
+import vn.paymentalert.app.ui.bankSupportReading
 import vn.paymentalert.app.ui.listenerStatus
 
 class DiagnosticStatusTest {
     @Test fun listenerRequiresActualPermissionEvenWithStaleConnection() {
-        assertEquals(DiagnosticStatus.NOT_APPLICABLE, listenerStatus(false, true))
-        assertEquals(DiagnosticStatus.NOT_APPLICABLE, listenerStatus(false, false))
+        assertEquals(DiagnosticStatus.BLOCKED, listenerStatus(false, true))
+        assertEquals(DiagnosticStatus.BLOCKED, listenerStatus(false, false))
     }
 
     @Test fun grantedListenerShowsConnectionState() {
@@ -51,5 +52,11 @@ class DiagnosticStatusTest {
         assertNull(bankAppInstalled(setOf("active"), null))
         assertEquals(false, bankAppInstalled(setOf("active"), setOf("inactive")))
         assertEquals(true, bankAppInstalled(setOf("active"), setOf("active", "inactive")))
+    }
+
+    @Test fun bankSupportDistinguishesUnverifiedAndDisabledSources() {
+        assertEquals(DiagnosticStatus.NOT_VERIFIED, bankSupportReading(false, false).status)
+        assertEquals(DiagnosticStatus.NOT_CONFIGURED, bankSupportReading(true, false).status)
+        assertEquals(DiagnosticStatus.READY, bankSupportReading(true, true).status)
     }
 }

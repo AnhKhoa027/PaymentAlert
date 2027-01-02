@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.database.sqlite.SQLiteDatabase
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.room.Room
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -22,30 +23,45 @@ import vn.paymentalert.engine.model.NotificationPayload
 import vn.paymentalert.engine.model.ParserStatus
 import vn.paymentalert.engine.model.PipelineResult
 import vn.paymentalert.engine.model.RecordedTransaction
+import vn.paymentalert.engine.parser.BankNotificationParser
 import vn.paymentalert.engine.parser.BankRegistry
 import vn.paymentalert.engine.parser.ExperimentalVietnameseBankParser
 import vn.paymentalert.engine.pipeline.NotificationProcessingPipeline
 import vn.paymentalert.engine.pipeline.NotificationText
 import vn.paymentalert.engine.pipeline.PipelineContext
 import vn.paymentalert.engine.pipeline.RecordResult
+import vn.paymentalert.engine.pipeline.TransactionStore
 import vn.paymentalert.engine.speech.SpeechItem
 import vn.paymentalert.engine.speech.SpeechQueueCoordinator
 import vn.paymentalert.engine.speech.SpeechSink
 import java.util.UUID
 
 class LocalDatabaseTestRunner : Instrumentation() {
+    private var performanceEvidence = ""
+    private var rebootPhase: String? = null
+
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        rebootPhase = arguments?.getString("rebootPhase")
         start()
     }
 
     override fun onStart() {
         val summary = Bundle()
-        val tests = listOf(::migratesExistingDatabase, ::isolatesAccountsAndSerializesWrites, ::processesSyntheticPayment)
+        val tests = when (rebootPhase) {
+            null -> listOf(::migratesExistingDatabase, ::isolatesAccountsAndSerializesWrites, ::processesSyntheticPayment)
+            "seed" -> listOf(::seedBeforeReboot)
+            "replay" -> listOf(::verifyAfterReboot)
+            else -> {
+                summary.putString("stream", "Invalid rebootPhase")
+                finish(Activity.RESULT_CANCELED, summary)
+                return
+            }
+        }
         val failures = tests.mapNotNull { test ->
             runCatching { test() }.exceptionOrNull()?.let { "${test.name}: ${it.stackTraceToString()}" }
         }
-        summary.putString("stream", "\nTests: ${tests.size}; failures: ${failures.size}\n${failures.joinToString("\n")}")
+        summary.putString("stream", "\nTests: ${tests.size}; failures: ${failures.size}\n$performanceEvidence\n${failures.joinToString("\n")}")
         finish(if (failures.isEmpty()) Activity.RESULT_OK else Activity.RESULT_CANCELED, summary)
     }
 
@@ -124,6 +140,28 @@ class LocalDatabaseTestRunner : Instrumentation() {
         announcementStatus = AnnouncementStatus.QUEUED,
     )
 
+    private fun seedBeforeReboot() = runBlocking {
+        Room.databaseBuilder(targetContext, PaymentAlertDatabase::class.java, REBOOT_DATABASE).build().useRoom { db ->
+            val repository = PaymentAlertRepository(db)
+            val result = repository.recordIfNew(REBOOT_ACCOUNT, record("before-reboot"), listOf("event-one")) { true }
+            check(result is RecordResult.Inserted || result == RecordResult.Duplicate)
+            check(repository.transactionsFlow(REBOOT_ACCOUNT).first().single().id == "before-reboot")
+        }
+    }
+
+    private fun verifyAfterReboot() = runBlocking {
+        check(targetContext.getDatabasePath(REBOOT_DATABASE).isFile)
+        Room.databaseBuilder(targetContext, PaymentAlertDatabase::class.java, REBOOT_DATABASE).build().useRoom { db ->
+            val repository = PaymentAlertRepository(db)
+            check(repository.recordIfNew(REBOOT_ACCOUNT, record("replayed"), listOf("event-one")) { true } == RecordResult.Duplicate)
+            check(repository.recordIfNew(REBOOT_ACCOUNT, record("after-reboot"), listOf("event-two")) { true } is RecordResult.Inserted)
+            val history = repository.transactionsFlow(REBOOT_ACCOUNT).first()
+            check(history.map { it.id }.toSet() == setOf("before-reboot", "after-reboot"))
+            check(history.all { it.amountVnd == 100_000L })
+        }
+        check(targetContext.deleteDatabase(REBOOT_DATABASE))
+    }
+
     private fun processesSyntheticPayment() = runBlocking {
         Room.inMemoryDatabaseBuilder(targetContext, PaymentAlertDatabase::class.java).build().useRoom { db ->
             val uid = "synthetic-a"
@@ -133,8 +171,26 @@ class LocalDatabaseTestRunner : Instrumentation() {
                 mapOf(source to setOf(cert)), "", notificationKeyIdentifiesTransaction = true)
             val now = 1_700_000_000_000L
             val repository = PaymentAlertRepository(db)
+            repository.startMerchantSession(uid, now)
+            val shift = checkNotNull(repository.latestSessionFlow(uid).first())
+            val marks = LongArray(6)
+            val timings = mutableListOf<List<Long>>()
+            val parser = ExperimentalVietnameseBankParser(bank)
+            val timedParser = object : BankNotificationParser by parser {
+                override fun parse(payload: NotificationPayload) =
+                    parser.parse(payload).also { marks[2] = SystemClock.elapsedRealtimeNanos() }
+            }
+            val timedStore = object : TransactionStore by repository {
+                override suspend fun recordIfNew(
+                    accountUid: String,
+                    transaction: RecordedTransaction,
+                    dedupKeys: List<String>,
+                    stillAuthorized: () -> Boolean,
+                ) = repository.recordIfNew(accountUid, transaction, dedupKeys, stillAuthorized)
+                    .also { marks[3] = SystemClock.elapsedRealtimeNanos() }
+            }
             val pipeline = NotificationProcessingPipeline(
-                BankRegistry(listOf(bank)), { ExperimentalVietnameseBankParser(bank) }, repository, { now },
+                BankRegistry(listOf(bank)), { timedParser }, timedStore, { now },
             )
             val context = PipelineContext(
                 consentGranted = true,
@@ -151,18 +207,32 @@ class LocalDatabaseTestRunner : Instrumentation() {
             val payload = NotificationPayload(source, cert, "test-event", "", "", postTimeMs = now)
             val phrases = mutableListOf<String>()
             val sink = object : SpeechSink {
-                override fun start(utteranceId: String, text: String) = CompletableDeferred(true).also { phrases.add(text) }
+                override fun start(utteranceId: String, text: String): CompletableDeferred<Boolean> {
+                    marks[5] = SystemClock.elapsedRealtimeNanos()
+                    phrases.add(text)
+                    return CompletableDeferred(true)
+                }
                 override fun stop() = Unit
             }
             val queue = SpeechQueueCoordinator()
             val signals = mutableListOf<AcceptedEventSignal>()
             suspend fun post(notification: NotificationPayload, input: PipelineContext, read: () -> NotificationText): PipelineResult {
-                val result = pipeline.process(notification, input, read)
+                marks.fill(0L)
+                marks[0] = SystemClock.elapsedRealtimeNanos()
+                val result = pipeline.process(notification, input) {
+                    marks[1] = SystemClock.elapsedRealtimeNanos()
+                    read()
+                }
                 if (result is PipelineResult.Accepted) {
                     signals.add(checkNotNull(result.acceptedEventSignal(uid, 1)))
-                    queue.enqueue(SpeechItem(result.transaction.id, checkNotNull(result.announcementText), false))
+                    check(queue.enqueue(SpeechItem(result.transaction.id, checkNotNull(result.announcementText), false)))
+                    marks[4] = SystemClock.elapsedRealtimeNanos()
                 }
                 queue.drain(sink)
+                if (result is PipelineResult.Accepted) {
+                    check(marks.all { it > 0L })
+                    timings += marks.toList().zipWithNext { start, end -> (end - start).also { check(it >= 0L) } }
+                }
                 return result
             }
             post(payload.copy(signingCertSha256 = "11".repeat(32)), context) { error("Untrusted source read") }
@@ -173,9 +243,22 @@ class LocalDatabaseTestRunner : Instrumentation() {
             val accepted = post(payload, context, payment)
             check(accepted is PipelineResult.Accepted) { accepted.toString() }
             check(post(payload, context, payment) is PipelineResult.Duplicate)
+            check(post(payload.copy(postTimeMs = now + 1), context, payment) is PipelineResult.Duplicate)
             val row = repository.transactionsFlow(uid).first().single()
             check(signals.single() == AcceptedEventSignal(row.id, uid, 1))
             check(phrases.single() == "Thông báo nhận một trăm nghìn đồng.")
+            repeat(31) { index ->
+                check(post(payload.copy(notificationKey = "burst-$index"), context, payment) is PipelineResult.Accepted)
+            }
+            val rows = repository.transactionsFlow(uid).first()
+            check(rows.size == 32 && rows.all { it.sessionId == shift.sessionId })
+            check(rows.sumOf { it.amountVnd } == 3_200_000L)
+            check(phrases.size == 32 && phrases.distinct().size == 1)
+            val medianPhaseMicros = timings.first().indices.map { phase ->
+                timings.map { it[phase] }.sorted()[timings.size / 2] / 1_000
+            }
+            performanceEvidence = "Synthetic events: ${timings.size}; phase medians (us, in order): $medianPhaseMicros; " +
+                "max total (us): ${timings.maxOf { it.sum() } / 1_000}"
         }
     }
 
@@ -201,4 +284,9 @@ class LocalDatabaseTestRunner : Instrumentation() {
         } finally {
             close()
         }
+
+    companion object {
+        private const val REBOOT_DATABASE = "p37-reboot-synthetic.db"
+        private const val REBOOT_ACCOUNT = "synthetic-reboot"
+    }
 }

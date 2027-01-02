@@ -1,0 +1,29 @@
+# bank_id|parser_version|data|title|text|classification|vnd|decision_or_reason|dedup
+mbbank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận được 50.000 VND|INCOMING_TRANSACTION|50000|ACCEPT|SAME_CALLBACK
+vietcombank|0.1.0-exp|SYNTHETIC|Thông báo|Ghi có 50,000 VND|INCOMING_TRANSACTION|50000|ACCEPT|SAME_CALLBACK
+techcombank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận 50 000 đ|INCOMING_TRANSACTION|50000|ACCEPT|SAME_CALLBACK
+bidv|0.1.0-exp|SYNTHETIC|Thông báo|Chuyển đến 50000đ|INCOMING_TRANSACTION|50000|ACCEPT|SAME_CALLBACK
+vietinbank|0.1.0-exp|SYNTHETIC|Thông báo|+150.000đ|INCOMING_TRANSACTION|150000|ACCEPT|SAME_CALLBACK
+mbbank|0.1.0-exp|SYNTHETIC|Thông báo|NHẬN TIỀN 1.000.000 VNĐ|INCOMING_TRANSACTION|1000000|ACCEPT|SAME_CALLBACK
+vietcombank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận được 50 000 vnd|INCOMING_TRANSACTION|50000|ACCEPT|SAME_CALLBACK
+techcombank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận được +100.000.000.000 VND|INCOMING_TRANSACTION|100000000000|ACCEPT|SAME_CALLBACK
+bidv|0.1.0-exp|SYNTHETIC|Thông báo|Nhận 50 000 đ. Số dư: +1 000 000 đ|INCOMING_TRANSACTION|50000|ACCEPT|SAME_CALLBACK
+vietinbank|0.1.0-exp|SYNTHETIC|Thông báo|Chuyển đi -50.000 VND|OUTGOING_TRANSACTION||classification_OUTGOING_TRANSACTION|NONE
+mbbank|0.1.0-exp|SYNTHETIC|Thông báo|Hoàn tiền +50.000đ|REVERSAL_OR_CORRECTION||classification_REVERSAL_OR_CORRECTION|NONE
+vietcombank|0.1.0-exp|SYNTHETIC|Thông báo|Hoàn giao dịch +50.000đ|REVERSAL_OR_CORRECTION||classification_REVERSAL_OR_CORRECTION|NONE
+techcombank|0.1.0-exp|SYNTHETIC|Thông báo|Mã OTP: 000000 để nhận +50.000đ|OTP||classification_OTP|NONE
+bidv|0.1.0-exp|SYNTHETIC|Thông báo|Ưu đãi nhận +50.000đ|PROMOTIONAL||classification_PROMOTIONAL|NONE
+vietinbank|0.1.0-exp|SYNTHETIC|Thông báo|Số dư hiện tại: +50 000 đ|BALANCE_UPDATE||classification_BALANCE_UPDATE|NONE
+mbbank|0.1.0-exp|SYNTHETIC|Thông báo|Phí dịch vụ +50.000đ|UNSUPPORTED||classification_UNSUPPORTED|NONE
+vietcombank|0.1.0-exp|SYNTHETIC|Thông báo|Ghi có +50.000đ thất bại|UNSUPPORTED||classification_UNSUPPORTED|NONE
+techcombank|0.1.0-exp|SYNTHETIC|Thông báo|Chuyển đến +50.000đ đang xử lý|UNSUPPORTED||classification_UNSUPPORTED|NONE
+bidv|0.1.0-exp|SYNTHETIC|Thông báo|Nhận được +50 USD|INCOMING_TRANSACTION||ambiguous_or_missing_amount|NONE
+vietinbank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận tiền|INCOMING_TRANSACTION||ambiguous_or_missing_amount|NONE
+mbbank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận tiền +50.000 VND hay +100.000 VND|INCOMING_TRANSACTION||ambiguous_or_missing_amount|NONE
+vietcombank|0.1.0-exp|SYNTHETIC|Thông báo|Hệ thống bảo trì 50.000 VND|UNKNOWN||classification_UNKNOWN|NONE
+techcombank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận được +0 VND|INCOMING_TRANSACTION||ambiguous_or_missing_amount|NONE
+bidv|0.1.0-exp|SYNTHETIC|Thông báo|−50 000 VND|OUTGOING_TRANSACTION||classification_OUTGOING_TRANSACTION|NONE
+vietinbank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận 50 000,50 đ|INCOMING_TRANSACTION||ambiguous_or_missing_amount|NONE
+mbbank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận 9223372036854775808 VND|INCOMING_TRANSACTION||ambiguous_or_missing_amount|NONE
+vietcombank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận 100.000.000.001 VND|INCOMING_TRANSACTION||ambiguous_or_missing_amount|NONE
+techcombank|0.1.0-exp|SYNTHETIC|Thông báo|Nhận 50 00 đ|INCOMING_TRANSACTION||ambiguous_or_missing_amount|NONE

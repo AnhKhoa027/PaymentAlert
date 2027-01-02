@@ -41,6 +41,22 @@ class TransactionClassifierAndParserTest {
     }
 
     @Test
+    fun transactionOutcomeAndBalanceFieldsTakePrecedenceOverPlusSign() {
+        val cases = mapOf(
+            "Hoàn tiền +50.000đ" to TransactionClassification.REVERSAL_OR_CORRECTION,
+            "Phí dịch vụ +50.000đ" to TransactionClassification.UNSUPPORTED,
+            "Ghi có +50.000đ thất bại" to TransactionClassification.UNSUPPORTED,
+            "Ghi có +50.000đ đang xử lý" to TransactionClassification.UNSUPPORTED,
+            "Số dư hiện tại: +50 000 đ" to TransactionClassification.BALANCE_UPDATE,
+        )
+        for ((text, expected) in cases) {
+            assertEquals(text, expected, TransactionClassifier.classify(text))
+        }
+        assertEquals(TransactionClassification.INCOMING_TRANSACTION, TransactionClassifier.classify("Nhận 50 000 đ"))
+        assertEquals(50_000L, TransactionClassifier.extractIncomingAmountVnd("Nhận 50 000 đ. Số dư: +1 000 000 đ"))
+    }
+
+    @Test
     fun parsesClearIncomingSyntheticNotificationAndMasksAccount() {
         val payload = NotificationPayload(
             packageName = "com.example.synthetic.bank",

@@ -16,10 +16,25 @@ class IncomingAmountRegressionTest {
     }
 
     @Test
-    fun rejectsSpaceSeparatedAmountsInsteadOfReadingTheLastGroup() {
-        for (notification in listOf("Nhan duoc 1 500 VND", "Nhan duoc 12\u202f345 VND", "Nhan duoc +1 500 VND")) {
+    fun acceptsProperlyGroupedSpacesIncludingUnicodeSeparators() {
+        assertEquals(1_500L, TransactionClassifier.extractIncomingAmountVnd("Nhan duoc 1 500 VND"))
+        assertEquals(12_345L, TransactionClassifier.extractIncomingAmountVnd("Nhan duoc 12\u202f345 VND"))
+        assertEquals(1_500L, TransactionClassifier.extractIncomingAmountVnd("Nhan duoc +1 500 VND"))
+    }
+
+    @Test
+    fun rejectsMalformedOrMixedGroupsInsteadOfReadingTheLastGroup() {
+        for (notification in listOf("Nhan duoc 50 00 đ", "Nhan duoc +50 000,50 đ", "Nhan duoc +1.000 000 VND")) {
             assertNull(notification, TransactionClassifier.extractIncomingAmountVnd(notification))
         }
+    }
+
+    @Test
+    fun rejectsLongMalformedTokensAndIgnoresLongBalanceFields() {
+        val groups = "1 ".repeat(1_950).trim()
+        assertNull(TransactionClassifier.extractIncomingAmountVnd("Nhận được +$groups VND"))
+        val balance = "Số dư: +$groups VND"
+        assertEquals(50_000L, TransactionClassifier.extractIncomingAmountVnd("Nhận 50 000 đ. $balance"))
     }
 
     @Test

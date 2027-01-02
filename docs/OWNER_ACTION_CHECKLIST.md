@@ -1,5 +1,12 @@
 # Payment Alert v1.0 · Checklist chủ dự án
 
+## Pipeline #37
+
+1. B01. Thu thập package, signer hiện tại và mẫu ẩn danh được phép cho từng ngân hàng. Chạy ca âm/dương, nghiệm thu app ngân hàng trên thiết bị và gửi Security Reviewer xác nhận.
+2. B02. Xác minh checksum APK #37. Cài trên thiết bị được duyệt cùng LAN và bật Notification Access qua Cài đặt Android theo lựa chọn của người thử. Đối chiếu Google Sign-In, Firebase Auth, Android HTTPS, UID, hạn trial 7 ngày và màn Admin Web với tài khoản thử đã được cấp quyền.
+3. Cài giọng tiếng Việt ngoại tuyến. Thử tiền tổng hợp, thu hồi từng quyền và ghi ba mốc UTC gồm backend commit revision, Android áp dụng revision và âm thanh thực tế dừng. Ghi riêng foreground, background, tắt màn hình, mất mạng, reboot, Doze và Battery Saver.
+4. B03. Dùng tài khoản license tester và Play sandbox đã được duyệt. Hoàn tất review bảo mật độc lập và audit advisory trên runner được phép trước khi duyệt release.
+
 ## Pipeline #36
 
 1. Dùng APK và checksum tại build/pipeline36/handoff/ trên D. Cài đè trên thiết bị thử cùng LAN, chọn tài khoản Google trực tiếp. Kiểm Firebase Auth, giữ phiên, logout, đổi UID, tái tạo tiến trình và reconnect. Giữ mật khẩu, OTP và token ngoài chat.

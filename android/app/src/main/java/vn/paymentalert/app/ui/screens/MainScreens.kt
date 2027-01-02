@@ -79,6 +79,7 @@ import vn.paymentalert.app.ui.DiagnosticStatus
 import vn.paymentalert.app.ui.MainUiState
 import vn.paymentalert.app.ui.MainViewModel
 import vn.paymentalert.app.ui.bankAppInstalled
+import vn.paymentalert.app.ui.bankSupportReading
 import vn.paymentalert.app.ui.enabledVerifiedBankIds
 import vn.paymentalert.app.ui.listenerStatus
 import vn.paymentalert.app.ui.theme.LocalPaColors
@@ -502,7 +503,8 @@ fun DiagnosticsScreen(
                         ?: items.first()
                     val tone = when (summary.status) {
                         DiagnosticStatus.READY -> PaBadgeTone.GREEN
-                        DiagnosticStatus.WARNING, DiagnosticStatus.ERROR, DiagnosticStatus.NOT_CONFIGURED -> PaBadgeTone.AMBER
+                        DiagnosticStatus.WARNING, DiagnosticStatus.ERROR, DiagnosticStatus.BLOCKED,
+                        DiagnosticStatus.NOT_CONFIGURED, DiagnosticStatus.NOT_VERIFIED -> PaBadgeTone.AMBER
                         else -> PaBadgeTone.GRAY
                     }
                     PaListRow(
@@ -588,6 +590,7 @@ private fun diagnosticChecks(
     val tts = state.ttsStatus.readiness
     val facts = state.deviceDiagnostics
     val banksEnabled = state.enabledVerifiedBankIds.isNotEmpty()
+    val bankSupport = bankSupportReading(state.banks.any { it.status == ParserStatus.VERIFIED }, banksEnabled)
     return listOf(
         DiagnosticCheck(
             DiagnosticGroup.NOTIFICATIONS, "Quyền truy cập thông báo", configured(access),
@@ -675,12 +678,11 @@ private fun diagnosticChecks(
         ),
         DiagnosticCheck(
             DiagnosticGroup.ACCOUNT, "Quyền thuê bao",
-            if (signedIn && !state.entitlementActive) DiagnosticStatus.WARNING else configured(state.entitlementActive),
+            if (signedIn && !state.entitlementActive) DiagnosticStatus.BLOCKED else configured(state.entitlementActive),
             state.entitlementStatusLabel,
         ),
         DiagnosticCheck(
-            DiagnosticGroup.BANK, "Ngân hàng hỗ trợ", configured(banksEnabled),
-            if (banksEnabled) "Đã bật cấu hình được xác minh." else "Chưa bật ngân hàng được xác minh.",
+            DiagnosticGroup.BANK, "Ngân hàng hỗ trợ", bankSupport.status, bankSupport.reason,
         ),
         DiagnosticCheck(
             DiagnosticGroup.BANK, "Ứng dụng ngân hàng",
@@ -720,7 +722,7 @@ private fun DiagnosticRow(title: String, status: DiagnosticStatus, reason: Strin
             val (icon, color) = when (status) {
                 DiagnosticStatus.READY -> Icons.Outlined.CheckCircle to LocalPaColors.current.accentGreen
                 DiagnosticStatus.WARNING -> Icons.Outlined.Warning to MaterialTheme.colorScheme.tertiary
-                DiagnosticStatus.ERROR -> Icons.Outlined.Error to MaterialTheme.colorScheme.error
+                DiagnosticStatus.ERROR, DiagnosticStatus.BLOCKED -> Icons.Outlined.Error to MaterialTheme.colorScheme.error
                 else -> Icons.Outlined.Info to MaterialTheme.colorScheme.onSurfaceVariant
             }
             Icon(icon, contentDescription = null, tint = color)

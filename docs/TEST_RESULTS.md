@@ -1,5 +1,23 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #37
+
+Baseline `520c5ab69a53feb4607182700b6bbc002804ad82` khớp `main` cục bộ. Merge #36 chứa đủ sáu tài liệu và 10/10 checksum hồ sơ #36 khớp. GitHub PR #30 và HEAD từ xa còn BLOCKED. Probe host tới HTTPS Development, dùng CA #35 và kiểm hostname, trả /health 200 và /ready 200.
+
+| Gate | Môi trường | Kết quả |
+| --- | --- | --- |
+| Engine baseline và hồi quy parser | JVM | Baseline PASS. Hai ca mới FAIL trước bản sửa. Bản cuối PASS 83/83, gồm 28 fixture tổng hợp. |
+| App Debug / Release | JVM | PASS 84/84 mỗi variant. Không có ca bỏ qua trong các suite JVM. |
+| Android lint | Dev LAN Debug / Release | PASS, 0 lỗi. Còn 18 cảnh báo Debug và 19 cảnh báo Release, ở tài nguyên và mã cũ. |
+| Firebase preflight, build, signing, endpoint và CA | Dev LAN Debug | PASS. APK #37 khớp signer #36. |
+| Room, ca bán, chống trùng và TTS test double | Emulator API 36 | PASS 3/3 sau lượt đầu FAIL vì ANR khởi động tiến trình. Lượt cài lại đúng APK bàn giao cũng PASS 3/3. |
+| Room qua reboot | Emulator API 36 | PASS 1/1 ghi trước reboot và PASS 1/1 đọc lại sau reboot. Lượt đọc ngay sau boot FAIL vì ANR khởi động tiến trình. Lượt chạy lại từ chối khóa lặp và nhận sự kiện khác cùng số tiền. |
+| Foreground, chuyển Home, tắt và mở tiến trình | Emulator API 36 | PASS cho mở app và đổi PID. |
+| Listener có quyền, âm thanh thật và B02 đầy đủ | Thiết bị thật | BLOCKED. Còn yêu cầu mẫu ngân hàng, thiết bị và các tài khoản thử được duyệt. |
+| Backend và Web regression | Development | NOT_EXECUTED. Không có diff backend hoặc web. |
+
+APK `PaymentAlert-P37-Dev-LAN.apk` có SHA-256 `eecc914ed8e550fbf2b5090ce552fb5fbb62c32347d6544c6916200a7d634659`. Hồ sơ, APK và checksum đặt tại `build/pipeline37/handoff/` trên D, log tại `build/pipeline37/logs/`. B01–B03 và review bảo mật độc lập còn mở. [Checklist](OWNER_ACTION_CHECKLIST.md#pipeline-37)
+
 ## Pipeline #36
 
 | Kiểm tra | Kết quả |

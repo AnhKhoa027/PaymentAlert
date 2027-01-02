@@ -6,8 +6,8 @@ import vn.paymentalert.engine.model.ParserStatus
 /**
  * Registry of target Vietnamese banks.
  *
- * All default entries are intentionally marked [ParserStatus.EXPERIMENTAL] with NO
- * fabricated package names or signing certificates. A bank may only be marked
+ * Default entries are [ParserStatus.EXPERIMENTAL] or [ParserStatus.DISABLED].
+ * A bank may only be marked
  * [ParserStatus.VERIFIED] after authorized, sanitized real notification samples and
  * verified app signing certificates are validated.
  */

@@ -1,5 +1,11 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #37
+
+- **B01 mở · BANK_SAMPLE_VALIDATION_REQUIRED.** Cần package và signer hiện tại có bằng chứng, mẫu thật ẩn danh được phép dùng, ca dương và ca âm, nghiệm thu thiết bị và xác nhận Security Reviewer cho từng nguồn.
+- **B02 mở.** HTTPS Development /health và /ready đã trả 200 từ host với CA #35. Còn thiếu Android HTTPS, Google Sign-In, Firebase Auth, UID/trial 7 ngày và đồng bộ Admin Web trên thiết bị thật. Độ trễ thu hồi quyền và dừng âm thanh cần đo riêng.
+- **B03 mở.** Cần Play Billing sandbox được duyệt. Review độc lập và kiểm tra advisory cũng đang chờ. [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-37)
+
 ## Pipeline #36
 
 - **B02 mở · OWNER_ACTION_REQUIRED.** HTTPS backend và readiness đã đạt trên host. APK Dev LAN đã xác minh. Chờ Google Sign-In/Firebase Auth thực tế, Android TLS, UID/trial Cloud Firestore và Admin live, xác minh IAM/Rules/indexes đã triển khai, cùng vòng đời phiên và âm thanh TTS thật. Xóa tài khoản đã thử với UID tổng hợp trên Emulator. Hàng đợi Development tiếp tục tắt, xóa live cần môi trường cô lập và UID được duyệt riêng.
