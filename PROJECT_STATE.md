@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #34
+
+`PARTIALLY_COMPLETE_BLOCKED` · `OWNER_ACTION_REQUIRED`. Firebase Debug preflight và APK Firebase-only đạt. APK dùng đúng signer #32 và có `default_web_client_id` từ cấu hình ổn định trên D. Hồ sơ bàn giao tại `build/pipeline34/handoff/` trên D do đường dẫn bàn giao chỉ định bị từ chối quyền ghi. Audit advisory, xác minh PR #27 từ xa và nghiệm thu trên thiết bị/HTTPS còn mở. B01–B03 tiếp tục mở. [Kết quả kiểm thử](docs/TEST_RESULTS.md#pipeline-34) · [Checklist nghiệm thu](docs/OWNER_ACTION_CHECKLIST.md)
+
 ## Pipeline #33
 
 `OWNER_ACTION_REQUIRED` · Gate bắt buộc còn thiếu bằng chứng, trạng thái kỹ thuật `PARTIALLY_COMPLETE_BLOCKED`. Mã chạy v1.0 khớp #32 và 13/13 checksum bàn giao đạt. Hồi quy JVM phạm vi quyền và TTS đạt 23/23. Cấu hình Firebase Debug, audit advisory, E2E thiết bị và review bàn giao còn mở. B01–B03 chờ nghiệm thu được phê duyệt. [Nghiệm thu #33](docs/PIPELINE_33_ACCEPTANCE.md) · [Việc chủ dự án cần làm](docs/OWNER_ACTION_CHECKLIST.md)

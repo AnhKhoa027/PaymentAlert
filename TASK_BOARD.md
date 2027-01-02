@@ -1,5 +1,16 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #34 · Firebase và nghiệm thu bên ngoài
+
+| Hạng mục | Kết quả |
+| --- | --- |
+| Baseline #33 | PASS tại chỗ. Xác minh 9 Markdown, phạm vi mã chạy #32 và 13 checksum. Xác minh PR #27 và HEAD từ xa BLOCKED. |
+| Firebase-only | PASS. Preflight, tài nguyên trong APK và signer đã xác minh. Cài đè và đăng nhập Google/Firebase trên thiết bị NOT_EXECUTED. |
+| Audit dependency | BLOCKED. Đã kiểm kê cả ba lockfile. Chờ runner có quyền đọc advisory. |
+| HTTPS, Dev APK và B02 | BLOCKED. Chờ HTTPS dev, IAM, cấu hình Web và tài khoản/thiết bị thử. |
+| Thiết bị, B01 và B03 | BLOCKED. Chờ bằng chứng dừng TTS/TalkBack, hồ sơ nguồn ngân hàng và Play sandbox. |
+| Review | Diff và bằng chứng đã được người thực hiện kiểm tra. Review độc lập đang chờ. |
+
 ## Pipeline #33 · Tích hợp và nghiệm thu
 
 | Hạng mục | Kết quả |

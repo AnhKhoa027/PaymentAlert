@@ -12,6 +12,15 @@ Dùng [mẫu cấu hình gốc](../.env.example) làm bảng tham chiếu. Stand
 
 Android Firebase dùng `PAYMENTALERT_FIREBASE_CONFIG_DIR` hoặc `-PpaymentalertFirebaseConfigDir=…`. Ghim một thư mục riêng ngoài Git trên D, có `debug/google-services.json` và `release/google-services.json` theo từng biến thể. Profile `dev` yêu cầu backend HTTPS. `firebase-only` dùng cấu hình Firebase với API URL rỗng. Preview và Emulator dùng cấu hình riêng.
 
+Từ Pipeline #34, dùng lại thư mục chính thức `D:\PaymentAlert-Config` trong các phiên build. Gradle đọc `D:\PaymentAlert-Config\debug\google-services.json` cho Debug. Tệp Release được cung cấp riêng tại `release\google-services.json` khi cần build Release. Đặt `TEMP`, `TMP` và cache ghi Gradle trên D trước khi chạy lệnh. Từ thư mục `android`, với signer Debug đã đăng ký và JDK 21:
+
+```powershell
+$env:PAYMENTALERT_FIREBASE_CONFIG_DIR = 'D:\PaymentAlert-Config'
+$env:PAYMENTALERT_API_BASE_URL = ''
+$env:PAYMENTALERT_AUTH_EMULATOR = 'false'
+.\gradlew.bat '-PpaymentalertBuildProfile=firebase-only' :app:preflightDebugFirebase
+```
+
 Cấu hình thật hiện chỉ chấp nhận project development `paymentalert-dfcad` cho Android, Admin và Landing. Hai Web còn kiểm Auth domain `paymentalert-dfcad.firebaseapp.com`. Project staging và production riêng cần cập nhật chính sách allowlist và kiểm tra đăng nhập Admin, xóa tài khoản Landing và đăng nhập Android trước nghiệm thu #32.
 
 Đặt bí mật ký, danh tính runtime và token vận hành trong cơ chế quản lý bí mật của môi trường. Giới hạn người được truy cập theo vai trò, thu hồi quyền khi đổi nhiệm vụ và lọc các giá trị này khỏi log.

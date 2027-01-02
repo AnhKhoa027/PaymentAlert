@@ -1,5 +1,13 @@
 # Payment Alert v1.0 · Nghiệm thu tích hợp bên ngoài
 
+## Pipeline #34
+
+- Đã xác minh JSON Debug tại `D:\PaymentAlert-Config\debug\google-services.json`, Android/Web OAuth, signer #32 và preflight điện thoại Debug. Xem [kết quả build và kiểm thử #34](TEST_RESULTS.md#pipeline-34).
+- Google Sign-In, Firebase Authentication, Backend xác minh ID token và Firestore ghi tài khoản có gate riêng. Cần thiết bị và tài khoản thử được duyệt để kiểm phiên Google/Firebase. Hai gate API và Firestore cần thêm URL HTTPS, runtime IAM, CORS, health/readiness và Rules/indexes đã triển khai.
+- B01–B03 còn mở. E2E B cần ba mốc UTC của cùng revision, xác nhận âm thanh TTS thực tế dừng, hàng đợi rỗng và callback cũ bị bỏ. [Checklist nghiệm thu](OWNER_ACTION_CHECKLIST.md)
+
+## Hồ sơ lịch sử #33
+
 ## B02 · Firebase Debug và Backend HTTPS
 
 - #20 ghi nhận Firebase-only Debug đạt preflight và tích hợp OAuth trong APK. Đã rà hữu hạn worktree #20, #24, #26–#28, #30–#32, bản chính trên D và kho bàn giao. Chỉ thấy `D:/PaymentAlert/android/app/google-services.json` của `paymentalert-dfcad` với client `vn.paymentalert.app` và một Android OAuth, một Web OAuth. Thiếu client `vn.paymentalert.app.debug` và chưa xác minh được Android OAuth hoặc resource `default_web_client_id` của biến thể Debug. Preflight fail-closed được kế thừa từ #32. Điều kiện build Firebase-only chưa đạt.
