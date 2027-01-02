@@ -1,5 +1,14 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #36
+
+| Phạm vi | Bằng chứng |
+| --- | --- |
+| Firebase OAuth và Dev LAN | Debug package, signer #34, Web OAuth và tài nguyên APK đã đối chiếu. Probe HTTPS host đạt với CA công khai, IP SAN và hostname verification. |
+| UID, trial và tài khoản | Auth/Firestore Emulator 13/13, Backend 67/67. Bao phủ token, cách ly UID, tạo trial nguyên tử, bảo toàn quyền trả phí và xóa tổng hợp. Cloud ghi và đối chiếu Admin chờ UID thử. |
+| Entitlement và TTS | 133 JVM và một fixture bổ sung, có mốc revision, hàng đợi rỗng, stop và callback cũ. Âm thanh thử trên thiết bị còn mở. |
+| RBAC, support, CORS, audit | Emulator xác minh quyền và audit, host chặn origin fixture và request thiếu token. Admin live và advisory npm chờ runner được duyệt. |
+
 ## Pipeline #35 · Xác minh Development
 
 | Phạm vi | Bằng chứng |

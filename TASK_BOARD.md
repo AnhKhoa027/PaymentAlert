@@ -1,5 +1,15 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #36
+
+| Hạng mục | Kết quả |
+| --- | --- |
+| Baseline | PASS cục bộ · ffacd27, sáu tài liệu #35 và 13 checksum #32 khớp. PR #29 từ xa chưa xác minh. |
+| Dev LAN APK | PASS · Firebase preflight, apksigner v2, CA và tài nguyên APK. Bàn giao ở build/pipeline36/handoff/. |
+| HTTPS Backend | PASS trên host · /health và /ready HTTP 200 với verify CA và hostname. |
+| Backend và Android | PASS · Backend 67/67, Emulator 13/13, Android 133/133 JVM, fixture thu hồi/TTS 1/1, lint 0 lỗi và 18 cảnh báo. |
+| Nghiệm thu ngoài | BLOCKED · Chờ thiết bị, UID thử, origin và quyền Admin, âm thanh thật, advisory npm và review độc lập. |
+
 ## Pipeline #35 · Backend HTTPS và đồng bộ Development
 
 | Hạng mục | Kết quả |

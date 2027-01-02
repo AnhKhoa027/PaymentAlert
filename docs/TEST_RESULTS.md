@@ -1,5 +1,19 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #36
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Baseline | ffacd274f32cad1ce419c239517d7b358f5d9aeb trùng main cục bộ. Merge #35 chỉ đổi sáu tài liệu. Mã chạy, CI và lockfile khớp SHA build #32 và kiểm lại 13 checksum bàn giao. |
+| Android | Preflight, assembleDebug, apksigner và kiểm tài nguyên APK PASS. Engine 51/51, App 82/82, fixture TTS 1/1, 0 bỏ qua. Lint 0 lỗi, 18 cảnh báo, gồm cảnh báo CA bị coi là không dùng. AAPT2 xác nhận XML APK tham chiếu đúng resource CA. Hai thư viện native được đóng gói nguyên bản sau lỗi quyền llvm-strip. |
+| HTTPS và Firebase Emulator | Probe agent với TLS kiểm chứng /health 200, /ready 200, 401 token thiếu/sai, hostname sai bị từ chối và CORS origin ngoài allowlist trả 403. Backend build/test 67/67, Auth/Firestore Emulator 13/13, xóa chỉ trên UID tổng hợp. |
+| Hai Web | Tái sử dụng build/test #35 cho cùng source và lockfile, Admin 16/16 và Landing 6/6. Live Admin chờ origin, trust CA và vai trò thử. |
+| Nghiệm thu ngoài | Chưa có thiết bị ADB. Google Sign-In, ghi Firestore live, PR #29 từ xa, advisory và review độc lập chờ bằng chứng. |
+
+APK SHA-256 bac7c64fe925e19a5865c75b12b6f71b2fe03a6063a6ce77ea4e4a91ff7b7f92. Bàn giao tại build/pipeline36/handoff/ và log tại build/pipeline36/logs/ trên D. [Checklist](OWNER_ACTION_CHECKLIST.md#pipeline-36)
+
+Integrator chạy lại preflight `dev-lan`, biên dịch Android và kiểm tra 133 test JVM (App 82/82 chạy lại, Engine 51/51 từ đầu ra Gradle còn hiệu lực). Backend build và 67/67 test chạy lại. Kiểm lại APK bàn giao bằng `apksigner`, `aapt2` và 10 checksum. Probe HTTPS host đạt với CA #35 và kiểm hostname. Hai Web dùng kết quả #35 sau khi so khớp toàn bộ tệp được Git theo dõi của mỗi Web và các module dùng chung. `git diff --check` đạt, index không có xung đột và rà mẫu bí mật trên diff không có kết quả. Log chạy lại nằm trong `build/pipeline36/logs/integrator-android.log` và `integrator-backend.log`.
+
 ## Pipeline #35
 
 Baseline `af44ac4f670cfdf629119fcb896370580818cd13` trùng `main` cục bộ và merge #34 chứa đúng 9 Markdown. Đối chiếu GitHub HEAD/PR #28 vướng kết nối cổng 443 và `approval request failed`. Diff mã chạy/CI/runtimes với nguồn #32 rỗng, 13/13 checksum bàn giao #32 khớp.

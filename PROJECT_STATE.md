@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #36
+
+OWNER_ACTION_REQUIRED · Dev LAN APK đã build và xác minh package Debug, project paymentalert-dfcad, endpoint https://192.168.1.203:8443 và signer #34. HTTPS host và Firebase readiness đã đạt theo chủ dự án và probe agent. Bàn giao trên D tại build/pipeline36/handoff/. B02 mở để nghiệm thu Google Sign-In, kết nối Android, phiên Firebase và đồng bộ UID/trial qua Firestore/Admin live. B01 và B03 giữ nguyên. [Kết quả](docs/TEST_RESULTS.md#pipeline-36) · [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-36)
+
 ## Pipeline #35
 
 `PARTIALLY_COMPLETE_BLOCKED` · `OWNER_ACTION_REQUIRED`. Baseline cục bộ `af44ac4f670cfdf629119fcb896370580818cd13` có đủ 9 Markdown của #34. Mã chạy và lockfile khớp #32. Backend build đạt, 67/67 test, `/health` 200 trên loopback và `/ready` 503. Admin Web và Landing Web build đạt, lần lượt 16/16 và 6/6 test. ADC/Auth gặp `EACCES`, Firestore hết thời gian chờ và Caddy báo `Access is denied`. B01–B03 đều mở. Bàn giao ở `build/pipeline35/handoff/` trên D. [Kết quả](docs/TEST_RESULTS.md#pipeline-35) · [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-35)
