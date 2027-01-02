@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #37
+
+`OWNER_ACTION_REQUIRED` · Baseline cục bộ `520c5ab69a53feb4607182700b6bbc002804ad82`. Android nhận VND phân nhóm bằng khoảng trắng và chặn thêm thông báo hoàn tiền, phí, thất bại hoặc đang xử lý. Giọng đọc yêu cầu audio focus. Chẩn đoán phân biệt nguồn chưa xác minh với nguồn chưa bật. Registry có 5 nguồn EXPERIMENTAL, 7 DISABLED. B01–B03 còn mở. [Kết quả](docs/TEST_RESULTS.md#pipeline-37) · [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-37)
+
 ## Pipeline #36
 
 OWNER_ACTION_REQUIRED · Dev LAN APK đã build và xác minh package Debug, project paymentalert-dfcad, endpoint https://192.168.1.203:8443 và signer #34. HTTPS host và Firebase readiness đã đạt theo chủ dự án và probe agent. Bàn giao trên D tại build/pipeline36/handoff/. B02 mở để nghiệm thu Google Sign-In, kết nối Android, phiên Firebase và đồng bộ UID/trial qua Firestore/Admin live. B01 và B03 giữ nguyên. [Kết quả](docs/TEST_RESULTS.md#pipeline-36) · [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-36)

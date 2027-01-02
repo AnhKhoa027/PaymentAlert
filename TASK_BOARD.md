@@ -1,5 +1,14 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #37
+
+| Phạm vi | Trạng thái |
+| --- | --- |
+| Registry, classifier, parser | Đã cập nhật kiểm kê 12 nguồn và fixture tổng hợp. Kết quả xác minh thật chờ B01. |
+| Room, TTS, chẩn đoán | Kiểm thử luồng Android, ghi nguyên tử, xử lý audio focus, hủy và cách báo trạng thái. [Bằng chứng](docs/TEST_RESULTS.md#pipeline-37) |
+| Chạy nền, Firebase, âm thanh và Play | OWNER_ACTION_REQUIRED. Ghi nhận theo từng máy và từng bản cài. [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-37) |
+| Review và bàn giao | Tách kết quả Gradle, Emulator và thiết bị. Đối chiếu APK với cấu hình #36. |
+
 ## Pipeline #36
 
 | Hạng mục | Kết quả |

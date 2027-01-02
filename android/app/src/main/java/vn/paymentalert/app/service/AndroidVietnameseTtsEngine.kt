@@ -43,6 +43,8 @@ data class TtsStatus(
 internal fun isInstalledOfflineVietnameseVoice(language: String, requiresNetwork: Boolean, isInstalled: Boolean): Boolean =
     language == "vi" && !requiresNetwork && isInstalled
 
+internal fun hasPlaybackFocus(result: Int): Boolean = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+
 class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val audioAttributes = AudioAttributes.Builder()
@@ -152,7 +154,8 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
         }
         if (!_status.value.vietnameseAvailable || instance.voice?.isOfflineVietnamese() != true) return false
 
-        activeFocus.set(ActiveFocus(utteranceId, requestTransientAudioFocus()))
+        val focusRequest = requestTransientAudioFocus(utteranceId) ?: return false
+        activeFocus.set(ActiveFocus(utteranceId, focusRequest))
         val started = try {
             instance.setSpeechRate(voice?.rate?.coerceIn(0.6f, 1.8f) ?: speechRate)
             instance.setPitch(voice?.pitch?.coerceIn(0.7f, 1.5f) ?: speechPitch)
@@ -201,12 +204,21 @@ class AndroidVietnameseTtsEngine(private val context: Context) : SpeechSink {
             TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features.orEmpty(),
         )
 
-    private fun requestTransientAudioFocus(): AudioFocusRequest {
+    private fun requestTransientAudioFocus(utteranceId: String): AudioFocusRequest? {
         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(audioAttributes)
+            .setOnAudioFocusChangeListener({ focus ->
+                if (focus == AudioManager.AUDIOFOCUS_LOSS || focus == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    stopOnFocusLoss(utteranceId)
+                }
+            }, handler)
             .build()
-        audioManager.requestAudioFocus(req)
-        return req
+        return req.takeIf { hasPlaybackFocus(audioManager.requestAudioFocus(it)) }
+    }
+
+    @Synchronized
+    private fun stopOnFocusLoss(utteranceId: String) {
+        if (activeFocus.get()?.utteranceId == utteranceId) stop()
     }
 
     fun getMediaVolumePercent(): Int {

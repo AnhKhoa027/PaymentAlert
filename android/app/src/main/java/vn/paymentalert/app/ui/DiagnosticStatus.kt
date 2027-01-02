@@ -5,17 +5,19 @@ import vn.paymentalert.app.data.remote.ApiResult
 enum class DiagnosticStatus(val label: String) {
     READY("Sẵn sàng"),
     WARNING("Cần chú ý"),
+    BLOCKED("Đang bị chặn"),
     ERROR("Lỗi"),
     CHECKING("Đang kiểm tra"),
     NOT_CONFIGURED("Chưa thiết lập"),
+    NOT_VERIFIED("Chưa xác minh"),
     NOT_APPLICABLE("Không áp dụng"),
     UNKNOWN("Chưa xác định");
 
-    val needsAttention: Boolean get() = this == WARNING || this == ERROR
+    val needsAttention: Boolean get() = this == WARNING || this == ERROR || this == BLOCKED || this == NOT_VERIFIED
 }
 
 internal fun listenerStatus(accessGranted: Boolean, connected: Boolean): DiagnosticStatus = when {
-    !accessGranted -> DiagnosticStatus.NOT_APPLICABLE
+    !accessGranted -> DiagnosticStatus.BLOCKED
     connected -> DiagnosticStatus.READY
     else -> DiagnosticStatus.WARNING
 }
@@ -29,6 +31,12 @@ data class DeviceDiagnosticFacts(
 )
 
 data class DiagnosticReading(val status: DiagnosticStatus, val reason: String)
+
+internal fun bankSupportReading(hasVerifiedSource: Boolean, hasEnabledVerifiedSource: Boolean): DiagnosticReading = when {
+    !hasVerifiedSource -> DiagnosticReading(DiagnosticStatus.NOT_VERIFIED, "Chưa có nguồn ngân hàng được xác minh.")
+    !hasEnabledVerifiedSource -> DiagnosticReading(DiagnosticStatus.NOT_CONFIGURED, "Bật một nguồn đã xác minh trong Cài đặt.")
+    else -> DiagnosticReading(DiagnosticStatus.READY, "Đã bật nguồn ngân hàng được xác minh.")
+}
 
 internal fun bankAppInstalled(enabledVerifiedBankIds: Set<String>, installedVerifiedBankIds: Set<String>?): Boolean? =
     installedVerifiedBankIds?.takeIf { enabledVerifiedBankIds.isNotEmpty() }

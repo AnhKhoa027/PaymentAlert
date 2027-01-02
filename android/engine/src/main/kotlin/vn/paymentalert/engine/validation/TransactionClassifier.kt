@@ -11,6 +11,7 @@ import java.text.Normalizer
  * Rejects OTP, promotional, outgoing, reversal, balance-only, and ambiguous messages.
  */
 object TransactionClassifier {
+    private const val NUMBER_TOKEN = """\d[\d.,]*+(?: \d[\d.,]*+)*+"""
     private val OTP_KEYWORDS = listOf(
         "otp", "ma xac thuc", "ma xac nhan", "smart otp", "soft otp", "verification code", "khong chia se ma",
     )
@@ -19,15 +20,19 @@ object TransactionClassifier {
         "mo the", "vay nhanh", "trung thuong", "dac quyen", "quang cao", "cashback",
     )
     private val REVERSAL_KEYWORDS = listOf(
-        "hoan giao dich", "huy giao dich", "dieu chinh", "reversal", "chargeback", "thu hoi",
+        "hoan tien", "hoan giao dich", "huy giao dich", "dieu chinh", "reversal", "chargeback", "thu hoi",
+    )
+    private val UNSUPPORTED_EVENT = Regex(
+        """\b(?:phi dich vu|thu phi|that bai|bi tu choi|(?:khong|chua) thanh cong|(?:dang|cho) xu ly|failed|pending)\b""",
     )
     private val OUTGOING_PATTERNS = listOf(
-        Regex("""-\s*\d[\d.,]*\s*(vnd|d|đ|dong)"""),
+        Regex("""-\s*(?:₫\s*)?$NUMBER_TOKEN\s*(?:(?:vnd|d|dong)\b|₫)"""),
         Regex("""\b(tru|bi tru|chuyen di|thanh toan|rut tien|ghi no|debit)\b"""),
     )
     private val INCOMING_PATTERNS = listOf(
         Regex("""\+\s*\d[\d.,]*"""),
         Regex("""\b(nhan duoc|nhan tien|chuyen den|cong tien|ghi co|credit)\b"""),
+        Regex("""\bnhan\s*[:=]?\s*[+-]?\s*[₫]?\s*\d"""),
     )
     private val BALANCE_KEYWORDS = listOf("so du", "sd:", "sd ", "balance", "du:", "du ")
 
@@ -35,18 +40,18 @@ object TransactionClassifier {
     private val CURRENCY_CODES = java.util.Currency.getAvailableCurrencies()
         .mapTo(mutableSetOf()) { it.currencyCode.lowercase(java.util.Locale.ROOT) }
     private val BALANCE_AMOUNT = Regex(
-        """\b(?:so du(?: hien tai| kha dung)?|sd|balance)\s*[:=-]?\s*[+-]?\s*[\p{Sc}]?\s*\d[\d.,]*(?:\s*(?:(?:vnd|dong|d)\b|₫))?""",
+        """\b(?:so du(?: hien tai| kha dung)?|sd|balance|du(?=\s*:))\s*[:=]?\s*[+-]?\s*(?:₫\s*)?$NUMBER_TOKEN(?:\s*(?:(?:vnd|dong|d)\b|₫))?""",
     )
     private val AMOUNT_TOKEN = Regex(
-        """(?:(?<sign>[+-])\s*|(?<![\p{L}\p{N}.,]))(?:(?<symbol>\p{Sc})\s*)?(?<num>\d[\d.,]*(?: \d[\d.,]*)*)""",
+        """(?:(?<sign>[+-])\s*|(?<![\p{L}\p{N}.,]))(?:(?<symbol>\p{Sc})\s*)?(?<num>$NUMBER_TOKEN)""",
     )
     private val AMOUNT_SUFFIX = Regex("""\s*(?:[\p{L}\p{N}_]+|\p{Sc})""")
     private val CURRENCY_PREFIX = Regex("""(?<![\p{L}\p{N}_])([a-z]{3})\s*[+-]?\s*$""")
     private val INCOMING_AMOUNT_LABEL = Regex(
-        """\b(?:nhan duoc|nhan tien|chuyen den|cong tien|ghi co|credit)\s*[:=]?\s*$""",
+        """\b(?:nhan(?: duoc| tien)?|chuyen den|cong tien|ghi co|credit)\s*[:=]?\s*$""",
     )
-    // Accepts plain digits or properly grouped thousands using ONE consistent separator (',' or '.').
-    private val STRICT_INTEGER_VND_REGEX = Regex("""^(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:\.\d{3})+)$""")
+    // A grouped amount uses the same separator between every group of three digits.
+    private val STRICT_INTEGER_VND_REGEX = Regex("""\d+|\d{1,3}([., ])\d{3}(?:\1\d{3})*+""")
 
     fun normalize(input: String): String {
         val decomposed = Normalizer.normalize(input.lowercase(), Normalizer.Form.NFD)
@@ -72,9 +77,13 @@ object TransactionClassifier {
         if (REVERSAL_KEYWORDS.any { norm.contains(it) }) {
             return TransactionClassification.REVERSAL_OR_CORRECTION
         }
+        if (UNSUPPORTED_EVENT.containsMatchIn(norm)) {
+            return TransactionClassification.UNSUPPORTED
+        }
 
-        val hasOutgoing = OUTGOING_PATTERNS.any { it.containsMatchIn(norm) }
-        val hasIncoming = INCOMING_PATTERNS.any { it.containsMatchIn(norm) }
+        val transactionText = BALANCE_AMOUNT.replace(norm, " ")
+        val hasOutgoing = OUTGOING_PATTERNS.any { it.containsMatchIn(transactionText) }
+        val hasIncoming = INCOMING_PATTERNS.any { it.containsMatchIn(transactionText) }
 
         return when {
             hasOutgoing && hasIncoming -> TransactionClassification.UNKNOWN
@@ -126,7 +135,7 @@ object TransactionClassifier {
     internal fun parseIntegerVnd(digitsWithSeparators: String): Long? {
         val cleaned = digitsWithSeparators.trim()
         if (!STRICT_INTEGER_VND_REGEX.matches(cleaned)) return null
-        val digitsOnly = cleaned.replace(".", "").replace(",", "")
+        val digitsOnly = cleaned.filter(Char::isDigit)
         return digitsOnly.toLongOrNull()?.takeIf { it > 0L }
     }
 

@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #37
+
+| Yêu cầu | Bằng chứng |
+| --- | --- |
+| Verify nguồn trước khi đọc nội dung | `BankRegistry`, `NotificationProcessingPipelineTest`, kiểm quyền và signer hiện tại trong listener. Thiết bị và nguồn thật chờ B01. |
+| VND, từ chối thông báo mơ hồ | `IncomingAmountRegressionTest`, `TransactionClassifierAndParserTest`, 28 dòng dữ liệu trong `bank-fixtures/pipeline37.txt`. |
+| Chống trùng, lịch sử, ca bán hàng | `DeduplicationKeyBuilderTest`, `NotificationProcessingPipelineTest`, `LocalDatabaseTestRunner` với Room và TTS test double. |
+| TTS, hủy, mẫu câu, chẩn đoán | `SpeechQueueCoordinatorTest`, `SpeechCancellationIntegrationTest`, `SpeechTemplateValidatorTest`, `DiagnosticStatusTest`, `OfflineVoiceTest`. |
+| Thiết bị thật, vận hành và quyền riêng tư | [Kết quả theo môi trường](docs/TEST_RESULTS.md#pipeline-37) · [Checklist](docs/OWNER_ACTION_CHECKLIST.md#pipeline-37) |
+
 ## Pipeline #36
 
 | Phạm vi | Bằng chứng |

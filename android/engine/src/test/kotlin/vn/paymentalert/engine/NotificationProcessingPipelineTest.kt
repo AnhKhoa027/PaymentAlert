@@ -199,6 +199,27 @@ class NotificationProcessingPipelineTest {
     }
 
     @Test
+    fun refusesUnavailableParserAndRevokedAccessBeforeReadingText() = runTest {
+        val store = FakeStore()
+        val registry = BankRegistry(listOf(syntheticBank))
+        val pipeline = NotificationProcessingPipeline(
+            registry, { ExperimentalVietnameseBankParser(syntheticBank) }, store, { now },
+        )
+        val noParser = NotificationProcessingPipeline(registry, { null }, store, { now })
+        val unread = { error("Notification content was read") }
+        assertEquals(PipelineResult.Ignored("parser_unavailable"), noParser.process(validPayload(), baseContext(), unread))
+        assertEquals(
+            PipelineResult.Ignored("authorization_changed"),
+            pipeline.process(validPayload(), baseContext().copy(stillAuthorized = { false }), unread),
+        )
+        assertEquals(
+            PipelineResult.Ignored("untrusted_or_unverified_source"),
+            pipeline.process(validPayload().copy(packageName = "example.synthetic.unknown"), baseContext(), unread),
+        )
+        assertTrue(store.records.isEmpty())
+    }
+
+    @Test
     fun pausedMerchantModeRejectsBeforeReadingAndRecording() = runTest {
         val store = FakeStore()
         val pipeline = NotificationProcessingPipeline(
