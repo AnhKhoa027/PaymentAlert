@@ -1,5 +1,24 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #34
+
+Baseline cục bộ `bb9442666fa58e25009679e1acfc97d1e97bd13c` trùng `main`. Merge #33 đổi đúng 9 Markdown. Diff mã chạy với SHA build #32 `7a93c248082382452cd0745765890f4e136084c9` rỗng trong Android, Backend, hai Web, CI và module Web dùng chung. 13/13 checksum #32 đạt. Kiểm chứng PR #27 và HEAD GitHub BLOCKED do nguồn từ xa chưa truy cập được.
+
+| Gate | Kết quả |
+| --- | --- |
+| Firebase Debug | PASS. `:app:preflightDebugFirebase :app:signingReport` với profile `firebase-only`, JDK 21, Gradle 8.13 và SDK 36. JSON tại `D:\PaymentAlert-Config\debug\google-services.json`. |
+| Build, test và lint Firebase-only | PASS. `:app:assembleDebug :app:testDebugUnitTest :app:lintDebug` chạy ngoại tuyến, 82/82 test, 0 bỏ qua. Lint 0 lỗi và 17 cảnh báo hiện có. SDK bị từ chối quyền khi Javac đóng ZIP JAR hệ thống và khi gọi `llvm-strip`. Gradle báo thành công và đóng gói hai thư viện native theo cơ chế dự phòng của AGP. |
+| APK Firebase-only | PASS. `aapt2` xác minh package, project, app ID và Web OAuth. `apksigner` xác nhận chữ ký v2 khớp #32. SHA-256 APK `9ec8c658d3c3c22d25859e852762f0b1b2c6107d899267fdbfc8bb5f2c3b8fa8`. |
+| Tái sử dụng #32–33 | PASS trong phạm vi nguồn đã đối chiếu. Engine 51/51, Release JVM 82/82, Backend 67/67, Admin Web 16/16, Landing Web 6/6, Auth/Firestore Emulator 13/13, instrumentation 3/3 và hồi quy quyền/TTS #33 23/23. |
+| Advisory, HTTPS và E2E B | BLOCKED. Kiểm kê lockfile đạt. Chờ registry hoặc snapshot advisory đã duyệt, URL HTTPS và runtime, thiết bị được phép có giọng `vi-VN`. |
+| Cài đè, Google Sign-In, Firebase Auth, xác minh ID token và Firestore ghi | NOT_EXECUTED. Các gate runtime cần bằng chứng riêng trên thiết bị và môi trường thử. |
+
+Integrator chạy lại `:app:preflightDebugFirebase :app:signingReport` ngoại tuyến với signer đã đăng ký và xác minh lại chữ ký APK #32/#34 cùng tài nguyên Firebase trong APK #34. Đối chiếu 7/7 checksum bàn giao #34, 13/13 checksum #32 và 82 test từ báo cáo JUnit. Diff chỉ gồm 9 Markdown, `git diff --check` đạt và index không có xung đột. Các gate build/test khác dùng bằng chứng ghi trong bảng. Review Code Reviewer và Security Agent đang chờ.
+
+Đầu ra và báo cáo tại `build/pipeline34/handoff/`, log tại `build/pipeline34/logs/` trên ổ D.
+
+Dung lượng trống trước và sau lượt tích hợp là 33.804.754.944 → 33.804.111.872 B trên C và 66.634.166.272 → 66.633.801.728 B trên D. Checkpoint lưu tại `build/pipeline34/checkpoint.patch` vì Git bị từ chối ghi `index.lock` và hệ thống phê duyệt đã từ chối yêu cầu ghi ngoài worktree.
+
 ## Pipeline #33
 
 Mã chạy khớp bàn giao #32. Dùng lại kết quả Android build/lint và JVM, Backend 67/67, Auth/Firestore 13/13, Admin 16/16, Landing 6/6 và instrumentation 3/3 trong `D:/.aio-worktrees/PaymentAlert-job32/build/pipeline32/handoff/TEST_RESULTS.md`. Hồ sơ #33 không có thay đổi build hoặc mã chạy.

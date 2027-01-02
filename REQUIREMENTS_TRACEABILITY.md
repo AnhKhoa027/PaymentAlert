@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #34 · Firebase và nghiệm thu ngoài
+
+| Phạm vi | Bằng chứng và giới hạn |
+| --- | --- |
+| Cấu hình bền vững | Gradle dùng `PAYMENTALERT_FIREBASE_CONFIG_DIR`. Đường dẫn Debug chính thức và lệnh preflight được ghi tại [Cấu hình môi trường](docs/ENVIRONMENT_CONFIGURATION.md). |
+| OAuth và ký APK | Preflight, signingReport, chữ ký v2, package, project và `default_web_client_id` đã xác minh. Kết quả trên thiết bị đang chờ. |
+| Audit và hồi quy | Kiểm kê mới ba lockfile, advisory BLOCKED. Tái dùng gate #32–33 theo SHA/phạm vi và chạy lại Android Debug cho profile Firebase. [Kết quả kiểm thử](docs/TEST_RESULTS.md#pipeline-34) |
+| B02, entitlement và TTS | HTTPS, xác minh ID token, ghi Firestore, đối chiếu UID/revision và âm thanh dừng thực tế còn mở. [Nghiệm thu ngoài](docs/EXTERNAL_VALIDATION_REPORT.md) |
+| B01 và B03 | Xác minh nguồn ngân hàng và Billing sandbox theo [checklist chủ dự án](docs/OWNER_ACTION_CHECKLIST.md). |
+
 ## Pipeline #33 · Bằng chứng theo yêu cầu
 
 | Phạm vi | Bằng chứng và giới hạn |
