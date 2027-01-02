@@ -1,5 +1,21 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #35
+
+Baseline `af44ac4f670cfdf629119fcb896370580818cd13` trùng `main` cục bộ và merge #34 chứa đúng 9 Markdown. Đối chiếu GitHub HEAD/PR #28 vướng kết nối cổng 443 và `approval request failed`. Diff mã chạy/CI/runtimes với nguồn #32 rỗng, 13/13 checksum bàn giao #32 khớp.
+
+| Gate | Kết quả |
+| --- | --- |
+| Backend Node 22.13.0 / npm 10.9.2 | Cài 208 gói từ cache #32 bằng `npm ci --offline --engine-strict --no-audit --no-fund`. `npm run build:prod` và `npm test` đạt, 67/67 test, 0 bỏ qua. |
+| Admin Web và Landing Web | Với Node 24.21.0, cài từ cache #32, build TypeScript/Vite và Vitest đạt. Admin 16/16, Landing 6/6. |
+| Probe standalone Development | `/health` 200 trên loopback với `paymentalert-dfcad`. Thiếu token hoặc token sai trả 401. CORS chỉ cấp header cho origin thử trong allowlist. `/ready` 503. |
+| Cloud Development | ADC/Auth trả `EACCES`. Firestore chưa trả kết quả trong ngân sách 14 giây. Caddy báo `Access is denied`. TLS host và thiết bị chưa có bằng chứng. |
+| Android JDK 21.0.13.1 / Gradle 8.13 | Sau lỗi quyền đọc JAR ở bản Gradle trên C, dùng lại bản Gradle trên D. Compile Debug, preflight `firebase-only`, 82/82 App test và lint đạt. Lint 0 lỗi, 17 cảnh báo. `:engine:test` up-to-date với JUnit XML 51/51. Gradle dùng phương án dự phòng khi Kotlin daemon vướng quyền. APK #34 vắng ở nơi bàn giao, ADB chưa thấy thiết bị. APK #35 chờ HTTPS. |
+| Tái sử dụng theo SHA | #32 Engine 51/51, Auth/Firestore Emulator và Rules 13/13, instrumentation 3/3. #34 Firebase-only 82/82 và lint 0 lỗi, 17 cảnh báo. #33 hồi quy quyền/TTS 23/23. |
+| Nghiệm thu và audit | E2E 01–10 BLOCKED. Advisory và review độc lập còn chờ. [Checklist](OWNER_ACTION_CHECKLIST.md#pipeline-35) |
+
+Integrator chạy lại Backend build/test, xác nhận cú pháp ba script PowerShell Dev LAN và `probe-dev-lan.mjs`. Git index rỗng ở danh sách xung đột, `git diff --check` đạt và rà soát nhanh không phát hiện dấu hiệu bí mật hay tệp log trong phạm vi bàn giao Git. Thay đổi được giới hạn ở tài liệu. Log tại `build/pipeline35/logs/` trên D.
+
 ## Pipeline #34
 
 Baseline cục bộ `bb9442666fa58e25009679e1acfc97d1e97bd13c` trùng `main`. Merge #33 đổi đúng 9 Markdown. Diff mã chạy với SHA build #32 `7a93c248082382452cd0745765890f4e136084c9` rỗng trong Android, Backend, hai Web, CI và module Web dùng chung. 13/13 checksum #32 đạt. Kiểm chứng PR #27 và HEAD GitHub BLOCKED do nguồn từ xa chưa truy cập được.

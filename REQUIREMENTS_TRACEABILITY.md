@@ -1,5 +1,15 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #35 · Xác minh Development
+
+| Phạm vi | Bằng chứng |
+| --- | --- |
+| OAuth, Firebase và APK | JSON Debug và signer cục bộ khớp #34. Đăng nhập thực tế và APK Development còn mở. |
+| API, TLS, Auth và Firestore | Build/test 67/67 và probe loopback kiểm health, xác thực, CORS. Readiness 503. TLS, token thật và Rules/indexes đã triển khai còn chờ xác minh. |
+| Tài khoản, trial, Admin | Backend test kiểm cấp theo giờ server, đồng thời, retry, hết hạn và giữ entitlement trả phí. Admin Web build đạt và 16/16 test. Bằng chứng #32 cho Auth/Firestore Emulator áp dụng cho cùng mã chạy. E2E Development còn mở. |
+| Entitlement và TTS | Bằng chứng #33 trên cùng mã Android kiểm UID, revision, reconnect, dừng phát mô phỏng và bỏ callback cũ. Cần đo TTS trên thiết bị với revision thu hồi. |
+| Audit, B01 và B03 | Advisory npm, nguồn ngân hàng thực và Billing sandbox cần môi trường đã duyệt. [Kết quả](docs/TEST_RESULTS.md#pipeline-35) |
+
 ## Pipeline #34 · Firebase và nghiệm thu ngoài
 
 | Phạm vi | Bằng chứng và giới hạn |
