@@ -1,5 +1,12 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #34
+
+- `FIREBASE_DEBUG_CONFIG_BLOCKED` **đóng**. Preflight và APK Firebase-only khớp project, OAuth, tài nguyên và chữ ký tại chỗ.
+- `DEPENDENCY_AUDIT_EXTERNAL_BLOCKED` **mở**. Chờ dữ liệu advisory bao phủ Backend, Admin Web và Landing Web.
+- **B02 mở**. Google Sign-In, Firebase Auth, xác minh ID token ở Backend và Firestore ghi dữ liệu còn chờ bằng chứng riêng. Thiếu HTTPS đã xác minh, thiết bị thử và giọng `vi-VN` được xác nhận. Dev APK, E2E B và ma trận thiết bị đang chờ.
+- **B01 và B03 mở**. Cần bằng chứng nguồn ngân hàng được phép và Play Billing sandbox. Xác minh GitHub PR #27/HEAD và review độc lập còn mở. [Điều kiện nghiệm thu](docs/FINAL_RELEASE_BLOCKERS.md)
+
 ## Pipeline #33
 
 `OWNER_ACTION_REQUIRED`. Firebase Debug và audit chưa đạt. E2E B còn thiếu mốc Android áp dụng revision và xác nhận âm thanh thực tế. B01, B02 và B03 tiếp tục mở. Xem [trạng thái và bằng chứng còn thiếu](docs/FINAL_RELEASE_BLOCKERS.md) và [checklist theo thứ tự mở khóa](docs/OWNER_ACTION_CHECKLIST.md).
