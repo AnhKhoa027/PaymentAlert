@@ -240,11 +240,9 @@ class PaymentAlertApplication : Application() {
         if (session.currentAccount != account) {
             return ApiResult.Error("ACCOUNT_CHANGED", "Quyền sử dụng đã thay đổi. Vui lòng thử lại.")
         }
-        val verified = mutation?.invoke(token)
-        if (verified != null && (verified !is ApiResult.Success || verified.data.state != EntitlementState.TRIAL_ACTIVE)) {
-            return verified
-        }
-        return entitlementApiClient.synchronizeAccount(token)
+        val mutationResult = mutation?.invoke(token)
+        if (mutationResult is ApiResult.Error) return@refresh mutationResult
+        entitlementApiClient.synchronizeAccount(token)
     }
 
     override fun onCreate() {
