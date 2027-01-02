@@ -1,5 +1,38 @@
 # TEST_RESULTS.md — Kết quả kiểm chứng thực tế
 
+## Pipeline #33
+
+Mã chạy khớp bàn giao #32. Dùng lại kết quả Android build/lint và JVM, Backend 67/67, Auth/Firestore 13/13, Admin 16/16, Landing 6/6 và instrumentation 3/3 trong `D:/.aio-worktrees/PaymentAlert-job32/build/pipeline32/handoff/TEST_RESULTS.md`. Hồ sơ #33 không có thay đổi build hoặc mã chạy.
+
+| Kiểm tra #33 | Kết quả |
+| --- | --- |
+| JVM có phạm vi | Kotlin 2.3.21 và JUnit 4.13.2, chạy trực tiếp từ nguồn hiện tại bằng thư viện cache. `AccountEntitlementCoordinatorTest` 16/16, `SpeechQueueCoordinatorTest` 4/4, `SpeechCancellationIntegrationTest` 3/3. Đã kiểm các ca revision đảo thứ tự, đổi UID, tái tạo coordinator, reconnect, dừng bộ phát mô phỏng, xóa hàng đợi và bỏ callback cũ. |
+| AVD API 36 và APK Preview #32 | Cài APK có checksum đã xác minh, tới Trang chủ từ Welcome. Force-stop và mở lại trở về Welcome, lặp lại quan sát #32. Luồng này là Preview. Phiên đăng nhập Emulator sau force-stop có bằng chứng #32. |
+| TalkBack | Xác nhận TalkBack trong `Bound services` trên AVD và khôi phục cấu hình sau thử. Điều hướng toàn luồng và đầu ra âm thanh còn mở. |
+| Phiên Auth/Firestore và Backend cục bộ cho AVD | Hệ thống phê duyệt tự động từ chối lệnh khởi động bộ dịch vụ demo với `approval request failed`. Đổi tài khoản, khôi phục phiên thật và reconnect trên AVD chưa có bằng chứng mới. |
+| Firebase-only Debug | `FIREBASE_DEBUG_CONFIG_BLOCKED`. Lượt rà thấy duy nhất JSON Release. Kết quả Gradle preflight fail-closed kế thừa #32. [Chi tiết cấu hình](EXTERNAL_VALIDATION_REPORT.md) |
+| Tính toàn vẹn artifact | 13/13 checksum bàn giao khớp. APK Signer SDK 36 xác minh lại chữ ký v2 của Preview và Emulator. |
+
+### E2E B · Thu hồi
+
+| Mốc UTC | Bằng chứng |
+| --- | --- |
+| Backend commit | **2027-01-01T14:50:32.309Z** trong Firestore #32, revision 2 → 3. Admin Web hiển thị trạng thái thu hồi đúng UID của fixture. |
+| Android nhận và áp dụng revision | Chưa đo trong tiến trình. #32 ghi Backend hoàn thành `PUT /v1/account` lúc **14:50:41.256Z**, runner thấy nhãn thu hồi trên Android lúc **14:50:44.522Z**. Khoảng commit đến nhãn UI là 12,213 giây và có thao tác refresh thủ công. |
+| Âm thanh TTS dừng | Chưa đo. AVD #32 thiếu giọng Việt ngoại tuyến, AVD headless #33 chạy với âm thanh tắt. JUnit đạt dừng bộ phát mô phỏng, bỏ mục chờ và từ chối callback cũ. Nghiệm thu âm thanh thật còn mở. |
+
+### Audit ba lockfile
+
+`DEPENDENCY_AUDIT_EXTERNAL_BLOCKED`. Ba lockfile khớp #32. Kiểm kê #33 gồm các bản ghi đã khóa, loại trừ bản ghi root. Giữ các phiên bản #31.
+
+| Module | Tổng | Production-reachable | Chỉ dev | Phụ thuộc gián tiếp |
+| --- | ---: | ---: | ---: | ---: |
+| Backend | 208 | 207 | 1 | 202 |
+| Admin Web | 151 | 10 | 141 | 138 |
+| Landing Web | 151 | 10 | 141 | 138 |
+
+#32 nhận mã 1 ở cả ba lượt `npm audit --json` từ endpoint Quick Audit. Hệ thống phê duyệt tự động từ chối lượt chạy ngoài sandbox với `approval request failed`. #33 chỉ thăm dò kết nối tới `https://registry.npmjs.org/-/npm/v1/security/advisories/bulk` bằng HEAD và nhận curl **7** tại cổng 443, trước khi có phản hồi HTTP. Bằng chứng xác định bước kết nối thất bại, thiếu dữ liệu để quy về DNS, proxy hay firewall cụ thể. Chưa có nguồn snapshot npm được duyệt trong phạm vi rà. Cần kết quả mới đủ ba lockfile trên runner được phép hoặc từ bộ dữ liệu advisory đã duyệt. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/) · [OSV-Scanner offline](https://google.github.io/osv-scanner/usage/offline-mode/)
+
 ## Pipeline #31
 
 Baseline Git `914e726ca57666d30611864e4755036ff1e2de96`. SHA của checkpoint, danh sách tệp và log theo lệnh có trong `build/pipeline31/handoff`. Kết quả dưới đây dùng source của #31.

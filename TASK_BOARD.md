@@ -1,5 +1,15 @@
 # TASK_BOARD.md — PaymentAlert
 
+## Pipeline #33 · Tích hợp và nghiệm thu
+
+| Hạng mục | Kết quả |
+| --- | --- |
+| Baseline và lưu trữ | Đã xác minh merge cục bộ, phạm vi nguồn và checksum #32. Tái dùng hai APK và hai ZIP theo profile. PR #26 và HEAD trực tuyến còn chờ đối chiếu. |
+| Firebase Debug và audit | Đã kết thúc rà cấu hình cục bộ và kiểm kê ba lockfile. Chờ JSON Debug cùng signer được cấp quyền và nguồn advisory đầy đủ. |
+| Android | Hồi quy quyền, hàng đợi và callback 23/23. AVD tới Trang chủ Preview và xác nhận TalkBack đã bind. E2E B âm thanh và ma trận Android còn mở. |
+| B01–B03 | Đã đối chiếu sẵn sàng và điều kiện nghiệm thu. Thực hiện theo [checklist chủ dự án](docs/OWNER_ACTION_CHECKLIST.md). |
+| Review | Review độc lập hồ sơ #32 và diff tài liệu #33 còn chờ. [Hồ sơ nghiệm thu](docs/PIPELINE_33_ACCEPTANCE.md) |
+
 ## Pipeline #31
 
 - [x] Đối chiếu đủ 27 tệp và tree #30 ở baseline cục bộ.
