@@ -1,8 +1,5 @@
-import {
-  ADMIN_ENTITLEMENT_HISTORY_LIMIT, entitlementChange, hasPaidEntitlement, planAutomaticTrial,
-  planPurchaseEvent, planTrialActivation, resolveEffectiveEntitlement,
-} from "./entitlement.js";
-import { AccountDeletionRequestedError, canUpdateBankStatus, canUpdateSupportStatus } from "./types.js";
+import { hasPaidEntitlement, planPurchaseEvent, planTrialActivation } from "./entitlement.js";
+import { AccountDeletionRequestedError } from "./types.js";
 import type {
   AdminAuditEvent,
   AdminCollection,
@@ -96,18 +93,12 @@ export class InMemoryBackendStore implements BackendStore {
     if (this.deletions.has(uid)) throw new AccountDeletionRequestedError();
     return { entitlement: this.entitlements.get(uid) ?? null, hasTrial: this.trials.has(uid) };
   }
-  async readAccount(uid: string, initializeAtMs?: number, autoTrial = false) {
+  async readAccount(uid: string, initializeAtMs?: number) {
     if (this.deletions.has(uid)) throw new AccountDeletionRequestedError();
     const createdAtMs = this.accounts.get(uid) ?? initializeAtMs;
     if (createdAtMs === undefined) return null;
     this.accounts.set(uid, createdAtMs);
-    if (autoTrial && initializeAtMs !== undefined && !this.trials.has(uid) && !this.entitlements.has(uid)) {
-      const result = planAutomaticTrial(uid, initializeAtMs);
-      this.trials.set(uid, result.trial);
-      this.writeEntitlement(result.entitlement);
-    }
-    const trial = this.trials.get(uid) ?? null;
-    return { createdAtMs, entitlement: this.entitlements.get(uid) ?? null, hasTrial: trial !== null, trial };
+    return { createdAtMs, entitlement: this.entitlements.get(uid) ?? null, hasTrial: this.trials.has(uid) };
   }
   async activateTrial(record: TrialRecord) {
     if (this.deletions.has(record.uid)) throw new AccountDeletionRequestedError();
