@@ -1,5 +1,14 @@
 # REQUIREMENTS_TRACEABILITY.md — PaymentAlert
 
+## Pipeline #33 · Bằng chứng theo yêu cầu
+
+| Phạm vi | Bằng chứng và giới hạn |
+| --- | --- |
+| Đồng bộ thuê bao và dừng TTS | #32 có commit Firestore và trạng thái thu hồi ở Android/Admin. #33 chạy lại hồi quy JVM cho revision, phạm vi phiên, dừng bộ phát mô phỏng, hàng đợi và callback cũ. Nghiệm thu âm thanh trên thiết bị còn mở. |
+| Tái tạo tiến trình và nối lại mạng | #32 có khôi phục phiên Emulator sau force-stop. #33 có hồi quy JVM theo UID, lần boot và nối mạng. Ma trận E2E Android còn mở. |
+| Nguồn ngân hàng, OAuth, HTTPS và Billing | B01–B03 cần bằng chứng môi trường được phê duyệt. [Điều kiện nghiệm thu](docs/EXTERNAL_VALIDATION_REPORT.md) |
+| Audit, ký và bàn giao | Hai APK #32 qua chữ ký v2 và 13/13 checksum khớp. Audit đủ phạm vi, xác nhận GitHub và review độc lập hồ sơ còn mở. [Nghiệm thu #33](docs/PIPELINE_33_ACCEPTANCE.md) |
+
 ## Pipeline #31
 
 | Yêu cầu | Bằng chứng |

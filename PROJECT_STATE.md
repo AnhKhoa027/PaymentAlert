@@ -1,5 +1,9 @@
 # PROJECT_STATE.md — PaymentAlert
 
+## Pipeline #33
+
+`OWNER_ACTION_REQUIRED` · Gate bắt buộc còn thiếu bằng chứng, trạng thái kỹ thuật `PARTIALLY_COMPLETE_BLOCKED`. Mã chạy v1.0 khớp #32 và 13/13 checksum bàn giao đạt. Hồi quy JVM phạm vi quyền và TTS đạt 23/23. Cấu hình Firebase Debug, audit advisory, E2E thiết bị và review bàn giao còn mở. B01–B03 chờ nghiệm thu được phê duyệt. [Nghiệm thu #33](docs/PIPELINE_33_ACCEPTANCE.md) · [Việc chủ dự án cần làm](docs/OWNER_ACTION_CHECKLIST.md)
+
 ## Pipeline #31
 
 `PARTIALLY_COMPLETE_BLOCKED`. Build và unit hai Web chạy trên Node 24. Đã nâng toolchain Web, giảm warning lint Android và kiểm chứng Auth/Firestore trên Emulator. [Nghiệm thu #31](docs/PIPELINE_31_ACCEPTANCE.md). B01–B03 tiếp tục mở.
