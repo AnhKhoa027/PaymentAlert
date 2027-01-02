@@ -1,5 +1,9 @@
 # BLOCKERS.md — PaymentAlert
 
+## Pipeline #33
+
+`OWNER_ACTION_REQUIRED`. Firebase Debug và audit chưa đạt. E2E B còn thiếu mốc Android áp dụng revision và xác nhận âm thanh thực tế. B01, B02 và B03 tiếp tục mở. Xem [trạng thái và bằng chứng còn thiếu](docs/FINAL_RELEASE_BLOCKERS.md) và [checklist theo thứ tự mở khóa](docs/OWNER_ACTION_CHECKLIST.md).
+
 ## Pipeline #31
 
 Audit npm registry, đối chiếu GitHub, Firebase Debug và các ca nghiệm thu liên module/thiết bị còn mở. B01–B03 tiếp tục ở trạng thái `EXTERNAL_BLOCKED`. [Ma trận RC](docs/RELEASE_BLOCKER_MATRIX.md).
